@@ -1,0 +1,51 @@
+import { HttpError } from './errors.js';
+import { DEFAULTS, LISTS, validateCombination } from './schema.js';
+
+/** Keeps the first item with the same key. */
+const unique = (items, key) => {
+  const seen = new Set();
+  return items.filter((x) => !seen.has(key(x)) && seen.add(key(x)));
+};
+const text = (x) => (typeof x === 'string' ? x : JSON.stringify(x));
+
+/** Checks a list of profile ids from outside; the order is the priority, highest first. */
+export function checkIds(store, ids) {
+  if (!Array.isArray(ids) || !ids.length) throw new HttpError(400, 'Choose at least one profile');
+  if (new Set(ids).size !== ids.length || !ids.every((id) => store.data.profiles.some((p) => p.id === id))) throw new HttpError(400, 'Profile not found');
+  return [...ids];
+}
+
+/**
+ * Combines profiles, highest priority first. A profile only stores the settings it takes care of, also when the value is the default.
+ * Lists (apps, websites, files, wifi, certificates) are added together; for anything else the highest profile that sets it wins.
+ * `from` tells per setting which profiles set it.
+ */
+export function merge(profiles) {
+  const config = {};
+  const from = {};
+  for (const p of profiles) {
+    for (const [k, v] of Object.entries(p.config)) {
+      if (!Object.hasOwn(DEFAULTS, k)) continue;
+      (from[k] ??= []).push(p.id);
+      if (!Object.hasOwn(config, k)) config[k] = v;
+      else if (LISTS.has(k)) config[k] = unique([...config[k], ...v], text);
+    }
+  }
+  const all = (k) => profiles.flatMap((p) => p[k] || []);
+  return {
+    config, from,
+    files: unique(all('files'), (f) => f.path.toLowerCase()),
+    wifi: unique(all('wifi'), (w) => w.ssid),
+    certs: unique(all('certs'), (c) => c.id),
+  };
+}
+
+/** Profiles that are fine by themselves can still contradict each other on a tablet. */
+export function checkTogether(name, profiles, overrides = {}) {
+  try {
+    validateCombination({ ...DEFAULTS, ...merge(profiles).config, ...overrides });
+  } catch (e) {
+    if (e.params?.package) throw new HttpError(400, 'Tablet {name}: {package} is both installed and removed or hidden by its profiles and settings', { params: { name, package: e.params.package } });
+    throw new HttpError(400, 'Tablet {name}: the profiles and settings do not fit together. {$reason}', { params: { name, $reason: e.template || e.message } });
+  }
+}

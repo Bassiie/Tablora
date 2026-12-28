@@ -1,0 +1,149 @@
+# Tablora
+
+Self-hosted management for Android tablets, made for wall tablets that show a [Home Assistant](https://www.home-assistant.io) dashboard.
+One server in Docker, one app on the tablets, no cloud and no accounts elsewhere.
+
+![Overview of the tablets](docs/images/tablets.png)
+
+> **Status:** young project. It has automated tests for the server, and the app was tried out on an emulator with Android 16. Experience on
+> real tablets is still limited, so try it on one tablet first.
+
+## Features
+
+- **Kiosk:** one web page, or a menu with several apps and pages. A PIN unlocks the tablet, also without a network.
+- **Remote control:** watch and operate the screen, show or speak a message, restart, and manage files.
+- **Profiles:** combine several per tablet, for example one for wifi, one for the kiosk and one for apps.
+- **Apps and updates:** install, update, hide and remove apps silently. Update the app itself over the air, in stages if you like, and
+  plan the updates of Android.
+- **Wake up:** turn on the screen when the camera sees motion or something comes near.
+- **Home Assistant:** every tablet appears by itself as a device, through MQTT.
+- **Set up with a QR code** after a factory reset; no Google account needed.
+- **Keep an eye on things:** compliance rules, diagnostics, charts, a log and alerts by e-mail.
+- **Access:** user accounts with permissions per tablet, two-factor authentication and encrypted backups.
+- **Languages:** English, Dutch, German, French and Spanish.
+
+| Control a tablet | Combine profiles |
+|---|---|
+| ![Page of a tablet](docs/images/tablet.png) | ![Profiles of a tablet](docs/images/profiles.png) |
+
+## What you need
+
+- A computer, NAS or server that is always on, with Docker.
+- Tablets with Android 13 or newer that you may **reset to factory settings**. Android only gives an app full control during setup.
+- To build the app: [Android Studio](https://developer.android.com/studio) and Windows with PowerShell. On Linux or macOS you can build
+  with Gradle directly.
+- For Home Assistant: an MQTT broker, such as the Mosquitto add-on.
+
+## Quick start
+
+### 1. Start the server
+
+```
+git clone https://github.com/Bassiie/Tablora.git
+cd Tablora
+docker compose up -d --build
+```
+
+Open `https://<address of the server>:8443` and accept the warning about the certificate; the server made that certificate itself.
+The setup page helps you create the administrator, choose the address and certificate, and connect Home Assistant.
+
+![Setup page](docs/images/setup.png)
+
+> Do the setup before you make the server reachable from outside: whoever gets there first creates the administrator.
+
+On Linux or a NAS, first give the container its backup folder: `mkdir backups && sudo chown 1000 backups`.
+To change the ports or the backup folder, copy `.env.example` to `.env`.
+
+### 2. Build the app
+
+Android only accepts updates that are signed with the same key, so you create your own key once:
+
+```powershell
+.\scripts\create-key.ps1
+.\scripts\build.ps1 -VersionCode 1 -VersionName 1.0.0
+```
+
+**Keep a copy of `android/release.jks` and `android/keystore.properties` somewhere safe, and never publish them.** Without this key you
+can only update your tablets by resetting them.
+
+Upload `dist/tablora.apk` in the web UI under **Updates & apps**. For every new version, build with a higher `-VersionCode`.
+
+<details><summary>Linux or macOS</summary>
+
+```
+cd android
+keytool -genkeypair -keystore release.jks -storetype PKCS12 -alias tablora -keyalg RSA -keysize 4096 -validity 10000
+printf 'storeFile=release.jks\nstorePassword=YOUR_PASSWORD\nkeyAlias=tablora\n' > keystore.properties
+ANDROID_HOME=~/Android/Sdk ./gradlew assembleRelease -PversionCode=1 -PversionName=1.0.0
+```
+
+The APK ends up in `app/build/outputs/apk/release/`. This route has not been tested yet.
+</details>
+
+### 3. Set up a tablet
+
+1. Choose **Add tablet**, pick the profiles and create the QR code.
+2. Reset the tablet to factory settings.
+3. Tap the same empty spot on the first welcome screen 6 times and scan the code.
+4. Follow the steps, and grant the last permissions that the app asks for. Android does not let an app do that by itself.
+
+Without a QR code it also works over USB, with `scripts/provision.ps1`. If Android cannot connect to the wifi from the code, try the
+checkbox for quotes around the network name.
+
+## Home Assistant
+
+Turn on the connection in the setup or under **Settings**, and test it there. You get battery, charging, wifi signal, screen on/off,
+brightness, volume, start page, kiosk mode, reload, restart, speak, message, motion, proximity, compliance and app updates.
+
+## Documentation
+
+The [guide](docs/guide.md) covers certificates, reverse proxies, profiles, updates, the kiosk menu, compliance, alerts, backups and a
+lost password.
+
+## Security
+
+- Meant for a home network or VPN. Do not open the ports to the internet: the server has full control over the tablets.
+- Management only works over https. The QR code contains the fingerprint of the certificate, so a tablet only trusts your server.
+- Tablets that still use http can be moved to https on their own page. With QR setup the app itself is downloaded over http; Android
+  checks the signature with the QR code.
+- Enrollment codes expire and work for a limited number of tablets; every tablet then gets its own key.
+- If you fill in wifi details for a QR code, the password is readable in that code. The server does not store that one.
+- MQTT bypasses the user accounts: whoever can log in to the broker can control the tablets. So use a password there.
+
+Found a vulnerability? Please report it privately to the maintainer instead of opening a public issue.
+
+## Limitations
+
+- Remote control gets about 3 images per second (a limit of Android) and carries no sound.
+- File management sees the shared storage, not the private data of other apps.
+- Camera and microphone in the web app only work if it runs over https (a browser requirement).
+- Wifi with a user name (802.1X) and client certificates are not supported.
+
+## Development
+
+| Folder | Contents |
+|---|---|
+| `android/` | Kotlin app (Device Owner): kiosk, browser, remote control, files, updates |
+| `server/` | Node server with the web UI (plain JavaScript, no build step), MQTT and a JSON file as database |
+| `scripts/` | Create a key, build the app, set up a tablet over USB |
+
+```
+cd server
+npm install
+npm test
+npm start      # https://localhost:8443, data in server/data
+```
+
+Texts of the web UI are in `server/public/i18n/`, with the English text as key; the tests check that no translation is missing. Texts of
+the app are in `android/app/src/main/res/values*/`.
+
+## License
+
+Copyright (C) 2026 the Tablora authors. Licensed under the [GNU Affero General Public License, version 3](LICENSE).
+
+You may use, change and share Tablora. If you distribute a changed version, or let others use one over a network, you have to offer them
+its source code under the same license. Tablora comes without any warranty.
+
+---
+
+Tablora is not affiliated with Google, Android, Home Assistant or the Open Home Foundation.

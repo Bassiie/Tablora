@@ -1,0 +1,160 @@
+package nl.tablora.agent
+
+import android.app.Application
+import android.content.Context
+import android.content.SharedPreferences
+import org.json.JSONObject
+
+class App : Application() {
+    override fun onCreate() {
+        super.onCreate()
+        Prefs.init(this)
+        Setup.check(this)
+    }
+}
+
+/** Local storage: enrollment and the last configuration received, so the kiosk also works without the server. */
+object Prefs {
+    private lateinit var sp: SharedPreferences
+
+    fun init(ctx: Context) {
+        sp = ctx.getSharedPreferences("mdm", Context.MODE_PRIVATE)
+    }
+
+    private fun str(key: String) = sp.getString(key, "").orEmpty()
+
+    val server get() = str("server")
+    /** Fingerprint of the server certificate; empty for http or a publicly trusted certificate. */
+    val serverPin get() = str("serverPin")
+    val enrollToken get() = str("enrollToken")
+    val name get() = str("name")
+    val deviceId get() = str("deviceId")
+    val credentials get() = "Bearer $deviceId:${str("deviceToken")}"
+    val enrolled get() = deviceId.isNotEmpty()
+
+    /** Permissions have been handled; until then the kiosk does not lock, otherwise the settings cannot be reached. */
+    var setupDone
+        get() = sp.getBoolean("setupDone", false)
+        set(v) { sp.edit().putBoolean("setupDone", v).commit() }
+
+    /** Same server and enrollment, different address. */
+    fun move(server: String, pin: String) = sp.edit().putString("server", server.trimEnd('/')).putString("serverPin", pin).commit()
+
+    fun provision(server: String, token: String, name: String, pin: String) {
+        unlockedNow = false
+        cache = null
+        sp.edit().clear().putString("server", server.trimEnd('/')).putString("serverPin", pin)
+            .putString("enrollToken", token).putString("name", name).commit()
+    }
+
+    fun enrolled(id: String, token: String) = sp.edit()
+        .putString("deviceId", id).putString("deviceToken", token).remove("enrollToken").commit()
+
+    @Volatile private var cache: JSONObject? = null
+    var config: JSONObject
+        get() = cache ?: JSONObject(sp.getString("config", "{}")!!).also { cache = it }
+        set(v) {
+            cache = v
+            sp.edit().putString("config", v.toString()).commit()
+        }
+
+    /** Rotation was fixed by us and has to be released again for "auto". */
+    var rotationSet
+        get() = sp.getBoolean("rotationSet", false)
+        set(v) { sp.edit().putBoolean("rotationSet", v).apply() }
+
+    /** What Sync added itself, so it can clean up later. */
+    var managed: JSONObject
+        get() = JSONObject(sp.getString("managed", "{}")!!)
+        set(v) { sp.edit().putString("managed", v.toString()).commit() }
+
+    /** Apps that we hid and have to show again once they leave the list. */
+    var hiddenNow: Set<String>
+        get() = sp.getStringSet("hiddenNow", emptySet())!!.toSet()
+        set(v) { sp.edit().putStringSet("hiddenNow", v).apply() }
+
+    // ---------- unlocking with the PIN ----------
+    @Volatile private var unlockedNow = false
+
+    /** Time to lock again; 0 is never automatically. */
+    val relockAt get() = if (unlocked) sp.getLong("relockAt", 0) else 0L
+
+    var unlocked: Boolean
+        get() {
+            if (!unlockedNow && !(unlockPersistent && sp.getBoolean("unlocked", false))) return false
+            val until = sp.getLong("relockAt", 0)
+            return until == 0L || System.currentTimeMillis() < until
+        }
+        set(v) {
+            unlockedNow = v
+            val min = config.optLong("unlockMinutes")
+            sp.edit().putBoolean("unlocked", v)
+                .putLong("relockAt", if (v && min > 0) System.currentTimeMillis() + min * 60_000 else 0).commit()
+        }
+
+    // ---------- settings; defaults equal to server/src/schema.js ----------
+    private fun list(key: String) = config.optJSONArray(key)?.let { a -> List(a.length()) { a.getString(it) } }.orEmpty()
+
+    val url get() = config.optString("url")
+    val zoom get() = config.optInt("zoom", 100)
+    val idleReturnSec get() = config.optLong("idleReturnSec")
+    val autoReloadMin get() = config.optLong("autoReloadMin")
+    val loadTimeoutSec get() = config.optLong("loadTimeoutSec", 20)
+    val retrySec get() = config.optLong("retrySec", 10)
+    val allowedHosts get() = list("allowedHosts")
+    val userAgent get() = config.optString("userAgent")
+    val autoplay get() = config.optBoolean("autoplay", true)
+    val webCamera get() = config.optBoolean("webCamera", true)
+    val webMicrophone get() = config.optBoolean("webMicrophone", true)
+
+    val kioskWanted get() = config.optBoolean("kiosk")
+    val kiosk get() = kioskWanted && setupDone && !unlocked
+    val pin get() = config.optString("pin")
+    val unlockTaps get() = config.optInt("unlockTaps", 7)
+    val unlockCorner get() = config.optString("unlockCorner", "tl")
+    private val unlockPersistent get() = config.optBoolean("unlockPersistent")
+    val allowedApps get() = list("allowedApps")
+    val showStatusBar get() = config.optBoolean("showStatusBar")
+    val powerMenu get() = config.optBoolean("powerMenu")
+    val launcher get() = config.optString("kioskMode") == "launcher"
+    val launcherTitle get() = config.optString("launcherTitle")
+    /** Name and address of the web pages in the menu. */
+    val launcherLinks get() = list("launcherLinks").map { it.substringBefore('|').trim() to it.substringAfter('|').trim() }
+    val requiredApps get() = list("requiredApps")
+    val hiddenApps get() = list("hiddenApps")
+
+    val keepScreenOn get() = config.optBoolean("keepScreenOn", true)
+    val screenTimeoutSec get() = config.optLong("screenTimeoutSec")
+    val screenOnAt get() = config.optString("screenOnAt")
+    val screenOffAt get() = config.optString("screenOffAt")
+    val orientation get() = config.optString("orientation", "auto")
+    val autoBrightness get() = config.optBoolean("autoBrightness")
+
+    val motionEnabled get() = config.optBoolean("motionEnabled")
+    val motionWake get() = config.optBoolean("motionWake", true)
+    val motionOffSec get() = config.optLong("motionOffSec")
+    val motionSensitivity get() = config.optInt("motionSensitivity", 60)
+    val motionCamera get() = config.optString("motionCamera", "front")
+    val motionFrom get() = config.optString("motionFrom")
+    val motionUntil get() = config.optString("motionUntil")
+    val proximityWake get() = config.optBoolean("proximityWake")
+    val motionOnBattery get() = config.optBoolean("motionOnBattery")
+
+    val remoteEnabled get() = config.optBoolean("remoteEnabled", true)
+    val remoteNotice get() = config.optBoolean("remoteNotice")
+    val remoteQuality get() = config.optInt("remoteQuality", 65)
+    val remoteMaxSide get() = config.optInt("remoteMaxSide", 1280)
+    val remoteIntervalMs get() = config.optLong("remoteIntervalMs", 340)
+    val filesEnabled get() = config.optBoolean("filesEnabled", true)
+
+    val systemUpdates get() = config.optString("systemUpdates", "default")
+    val updateFrom get() = config.optString("updateFrom", "02:00")
+    val updateUntil get() = config.optString("updateUntil", "05:00")
+    val freezeFrom get() = config.optString("freezeFrom")
+    val freezeUntil get() = config.optString("freezeUntil")
+    val timeZone get() = config.optString("timeZone")
+    val speechLanguage get() = config.optString("speechLanguage", "en-US")
+    val stateIntervalSec get() = config.optLong("stateIntervalSec", 60)
+    val stayConnected get() = config.optBoolean("stayConnected", true)
+    fun blocked(key: String) = config.optBoolean(key)
+}

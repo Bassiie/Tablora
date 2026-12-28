@@ -1,0 +1,581 @@
+package nl.tablora.agent
+
+import android.app.ActivityManager
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
+import android.database.ContentObserver
+import android.media.AudioManager
+import android.net.ConnectivityManager
+import android.net.LinkProperties
+import android.net.Network
+import android.net.wifi.WifiManager
+import android.os.BatteryManager
+import android.os.Build
+import android.os.Environment
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.os.PowerManager
+import android.os.StatFs
+import android.provider.Settings
+import android.speech.tts.TextToSpeech
+import android.util.Log
+import android.webkit.WebView
+import android.widget.Toast
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.asRequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okio.ByteString.Companion.toByteString
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.net.Inet4Address
+import java.net.URLEncoder
+import java.util.Locale
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import kotlin.math.roundToInt
+
+/** Keeps the connection to the server open and executes commands. */
+class MdmService : Service() {
+    private val main = Handler(Looper.getMainLooper())
+    private val pool = Executors.newCachedThreadPool()
+    @Volatile private var http = OkHttpClient()
+    @Volatile private var transferHttp = http
+
+    private fun newClients() {
+        http = Net.client(Prefs.serverPin)
+        transferHttp = http.newBuilder().readTimeout(0, TimeUnit.SECONDS).writeTimeout(0, TimeUnit.SECONDS).build()
+    }
+
+    @Volatile private var socket: WebSocket? = null
+    @Volatile private var open = false
+    private var generation = 0
+    private var backoffMs = 1000L
+    private var ip = ""
+    private var watching = false
+    private var tts: TextToSpeech? = null
+    private lateinit var cpuLock: PowerManager.WakeLock
+    private lateinit var wifiLock: WifiManager.WifiLock
+
+    private val connectTask = Runnable { connect() }
+    private val stateTask = object : Runnable {
+        override fun run() {
+            sendState()
+            main.removeCallbacks(this)
+            main.postDelayed(this, Prefs.stateIntervalSec * 1000)
+        }
+    }
+
+    /** Also a second chance when Android still refuses the camera right after booting. */
+    private val motionTask = object : Runnable {
+        override fun run() {
+            MotionService.sync(this@MdmService)
+            presence.sync()
+            main.removeCallbacks(this)
+            if (Prefs.motionEnabled) main.postDelayed(this, 60_000)
+        }
+    }
+
+    val isWatched get() = watching
+    private lateinit var presence: Presence
+
+    /** Someone is there: seen by the camera, or a touch. May be called from any thread. */
+    fun seen(wake: Boolean) { main.post { if (wake) presence.wake() else presence.activity() } }
+
+    private val relockTask = Runnable { relock() }
+
+    /** After the setup wizard (QR setup) come to the front to finish. */
+    private val wizardDone = object : ContentObserver(main) {
+        override fun onChange(selfChange: Boolean) {
+            if (wizardFinished()) main.postDelayed({ KioskActivity.show(this@MdmService) }, 1500)
+        }
+    }
+
+    private fun wizardFinished() = Settings.Global.getInt(contentResolver, Settings.Global.DEVICE_PROVISIONED, 0) == 1
+
+    private val systemEvents = object : BroadcastReceiver() {
+        override fun onReceive(ctx: Context, intent: Intent) {
+            if (intent.action == Intent.ACTION_POWER_CONNECTED || intent.action == Intent.ACTION_POWER_DISCONNECTED) {
+                updateLocks()
+                main.postDelayed(motionTask, 1000)
+            }
+            // Restarts the timers for the screen and for returning to the start screen.
+            if (intent.action == Intent.ACTION_SCREEN_ON) KioskActivity.instance?.onUserInteraction() ?: presence.activity()
+            stateSoon()
+        }
+    }
+
+    private val packagesChanged = Runnable {
+        Policy.apply(this)
+        hello()
+        KioskActivity.refresh()
+    }
+
+    /** An app was installed, updated or removed. */
+    private val packageEvents = object : BroadcastReceiver() {
+        override fun onReceive(ctx: Context, intent: Intent) {
+            main.removeCallbacks(packagesChanged)
+            main.postDelayed(packagesChanged, 1500)
+        }
+    }
+
+    private val networkEvents = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            main.post { if (!open) { backoffMs = 1000; reconnect(0) } }
+        }
+
+        override fun onLinkPropertiesChanged(network: Network, lp: LinkProperties) {
+            ip = lp.linkAddresses.map { it.address }.firstOrNull { it is Inet4Address }?.hostAddress.orEmpty()
+            stateSoon()
+        }
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    @Suppress("DEPRECATION")
+    override fun onCreate() {
+        super.onCreate()
+        instance = this
+        presence = Presence(this, main)
+        newClients()
+        getSystemService(NotificationManager::class.java)
+            .createNotificationChannel(NotificationChannel("mdm", getString(R.string.channel), NotificationManager.IMPORTANCE_LOW))
+        val note = Notification.Builder(this, "mdm").setSmallIcon(R.drawable.ic_launcher)
+            .setContentTitle(getString(R.string.active)).setOngoing(true).build()
+        startForeground(1, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+
+        cpuLock = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "tablora:cpu")
+        wifiLock = getSystemService(WifiManager::class.java).createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "tablora:wifi")
+        updateLocks()
+        Policy.apply(this)
+        registerReceiver(systemEvents, IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_POWER_CONNECTED)
+            addAction(Intent.ACTION_POWER_DISCONNECTED)
+        })
+        registerReceiver(packageEvents, IntentFilter().apply {
+            addAction(Intent.ACTION_PACKAGE_ADDED)
+            addAction(Intent.ACTION_PACKAGE_REMOVED)
+            addDataScheme("package")
+        })
+        getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(networkEvents)
+        tts = TextToSpeech(this) { }
+        contentResolver.registerContentObserver(Settings.Global.getUriFor(Settings.Global.DEVICE_PROVISIONED), false, wizardDone)
+        ScheduleReceiver.schedule(this)
+        main.postDelayed(motionTask, 3000)
+        scheduleRelock()
+        reconnect(0)
+        main.postDelayed(stateTask, Prefs.stateIntervalSec * 1000)
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.getBooleanExtra("restart", false) == true) {
+            Policy.apply(this)
+            newClients()
+            backoffMs = 1000
+            reconnect(0)
+        }
+        return START_STICKY
+    }
+
+    override fun onDestroy() {
+        instance = null
+        presence.stop()
+        generation++
+        main.removeCallbacksAndMessages(null)
+        socket?.cancel()
+        unregisterReceiver(systemEvents)
+        unregisterReceiver(packageEvents)
+        contentResolver.unregisterContentObserver(wizardDone)
+        getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(networkEvents)
+        tts?.shutdown()
+        if (cpuLock.isHeld) cpuLock.release()
+        if (wifiLock.isHeld) wifiLock.release()
+        pool.shutdownNow()
+        super.onDestroy()
+    }
+
+    /** Stay reachable on the charger with the screen off; on battery the tablet may sleep. */
+    @Suppress("WakelockTimeout")
+    private fun updateLocks() {
+        val battery = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val plugged = Prefs.stayConnected && (battery?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0
+        if (plugged && !cpuLock.isHeld) { cpuLock.acquire(); wifiLock.acquire() }
+        if (!plugged && cpuLock.isHeld) { cpuLock.release(); wifiLock.release() }
+    }
+
+    // ---------- connection (all on the main thread) ----------
+    private fun reconnect(delayMs: Long) {
+        main.removeCallbacks(connectTask)
+        main.postDelayed(connectTask, delayMs)
+    }
+
+    private fun retry() {
+        reconnect(backoffMs)
+        backoffMs = (backoffMs * 2).coerceAtMost(30_000)
+    }
+
+    private fun connect() {
+        val gen = ++generation
+        socket?.cancel()
+        open = false
+        if (Prefs.server.isEmpty()) return
+        if (!Prefs.enrolled) {
+            pool.execute { enroll(gen) }
+            return
+        }
+        val request = Request.Builder().url("${Prefs.server}/device/ws").header("Authorization", Prefs.credentials).build()
+        socket = http.newWebSocket(request, object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) = post(gen) {
+                open = true
+                backoffMs = 1000
+                hello()
+                sendState()
+                KioskActivity.refresh()
+            }
+
+            override fun onMessage(webSocket: WebSocket, text: String) = post(gen) { onCommand(JSONObject(text)) }
+            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) { webSocket.close(1000, null) }
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = post(gen) { lost("closed: $reason") }
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) = post(gen) { lost("${t.message}") }
+        })
+    }
+
+    private fun post(gen: Int, block: () -> Unit) { main.post { if (gen == generation) block() } }
+
+    private fun lost(why: String) {
+        Log.w(TAG, "Connection lost: $why")
+        open = false
+        stopWatching()
+        retry()
+    }
+
+    private fun enroll(gen: Int) {
+        try {
+            val body = JSONObject().put("token", Prefs.enrollToken).put("name", Prefs.name).toString()
+            val req = Request.Builder().url("${Prefs.server}/device/enroll").post(body.toRequestBody("application/json".toMediaType())).build()
+            http.newCall(req).execute().use { r ->
+                check(r.isSuccessful) { "server answers ${r.code}" }
+                val j = JSONObject(r.body!!.string())
+                Prefs.enrolled(j.getString("deviceId"), j.getString("deviceToken"))
+            }
+            Log.i(TAG, "Enrolled as ${Prefs.deviceId}")
+            post(gen) { reconnect(0) }
+        } catch (e: Exception) {
+            Log.w(TAG, "Enrolling failed: ${e.message}")
+            post(gen) { retry() }
+        }
+    }
+
+    private fun hello() = send(JSONObject().put("type", "hello").put("info", info()))
+
+    private fun send(m: JSONObject) { if (open) socket?.send(m.toString()) }
+
+    /** [status] is installed, removed, failed or waiting (for confirmation on the tablet). */
+    fun reportInstall(status: String, pkg: String, reason: String) =
+        send(JSONObject().put("type", "install").put("status", status).put("package", pkg).put("reason", reason))
+
+    fun stateSoon() {
+        main.removeCallbacks(stateTask)
+        main.postDelayed(stateTask, 400)
+    }
+
+    private fun sendState() {
+        if (open) send(JSONObject().put("type", "state").put("state", state()))
+    }
+
+    fun onRemoteReady() {
+        main.post {
+            hello()
+            if (watching) startWatching()
+        }
+    }
+
+    // ---------- commands ----------
+    private fun onCommand(m: JSONObject) {
+        val id = m.optString("id")
+        val cmd = m.getString("cmd")
+        val args = m.optJSONObject("args") ?: JSONObject()
+        val onMain = cmd !in BACKGROUND
+        val task = Runnable {
+            val reply = JSONObject().put("type", "result").put("id", id)
+            try {
+                val data = if (onMain) runMain(cmd, args) else runBackground(cmd, args)
+                reply.put("ok", true)
+                if (data != Unit) reply.put("data", data)
+            } catch (e: Exception) {
+                Log.w(TAG, "Command $cmd failed", e)
+                reply.put("ok", false).put("error", e.message ?: e.javaClass.simpleName)
+            }
+            if (id.isNotEmpty()) send(reply)
+        }
+        if (onMain) task.run() else pool.execute(task)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun runMain(cmd: String, a: JSONObject): Any {
+        val dpm = Policy.dpm(this)
+        when (cmd) {
+            "config" -> {
+                val wasKiosk = Prefs.kioskWanted
+                Prefs.config = a
+                if (!wasKiosk && Prefs.kioskWanted) Prefs.unlocked = false
+                try {
+                    Policy.apply(this)
+                } finally {
+                    ScheduleReceiver.schedule(this)
+                    updateLocks()
+                    motionTask.run()
+                    if (!Prefs.remoteEnabled) stopWatching()
+                    // Showing turns the screen on and leaves an allowed app, and the configuration also arrives after every reconnect.
+                    val locked = getSystemService(ActivityManager::class.java).lockTaskModeState == ActivityManager.LOCK_TASK_MODE_LOCKED
+                    val awake = getSystemService(PowerManager::class.java).isInteractive
+                    if (Prefs.kiosk && (!wasKiosk || KioskActivity.instance == null || (awake && !locked))) KioskActivity.show(this)
+                    KioskActivity.refresh()
+                }
+            }
+            "reload" -> activity().reload()
+            "home" -> { KioskActivity.show(this); KioskActivity.instance?.goHome() }
+            "clearWebData" -> activity().clearWebData()
+            "loadUrl" -> { KioskActivity.show(this); activity().load(a.getString("url")) }
+            "screen" -> setScreen(a.getBoolean("on"))
+            "relock" -> relock()
+            "wipe" -> {
+                Policy.requireOwner(this)
+                // Answer first, then erase.
+                main.postDelayed({ try { Policy.wipe(this) } catch (e: Exception) { Log.e(TAG, "Erasing failed", e) } }, 1000)
+            }
+            "brightness" -> {
+                Policy.requireOwner(this)
+                check(!Prefs.autoBrightness) { "Automatic brightness is on" }
+                dpm.setSystemSetting(Policy.admin(this), Settings.System.SCREEN_BRIGHTNESS, (a.getInt("value") * 2.55).roundToInt().coerceAtLeast(1).toString())
+            }
+            "volume" -> {
+                val am = getSystemService(AudioManager::class.java)
+                val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                am.setStreamVolume(AudioManager.STREAM_MUSIC, (a.getInt("value") * max / 100.0).roundToInt(), 0)
+            }
+            "speak" -> tts?.setLanguage(Locale.forLanguageTag(Prefs.speechLanguage)).let { check(tts?.speak(a.getString("text"), TextToSpeech.QUEUE_ADD, null, "mdm") == TextToSpeech.SUCCESS) { "No speech engine available on the tablet" } }
+            "message" -> { wake(); KioskActivity.show(this); KioskActivity.message(a.getString("text")) }
+            "reboot" -> {
+                Policy.requireOwner(this)
+                main.postDelayed({ dpm.reboot(Policy.admin(this)) }, 500)
+            }
+            "releaseOwner" -> { Policy.release(this); KioskActivity.refresh(); onRemoteReady() }
+            "apps.open" -> {
+                val pkg = a.getString("package")
+                check(!Prefs.kiosk || pkg == packageName || pkg in Prefs.allowedApps) { "This app is not allowed in kiosk mode" }
+                startActivity(packageManager.getLaunchIntentForPackage(pkg)?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) ?: error("The app cannot be opened"))
+            }
+            "apps.uninstall" -> Installer.uninstall(this, a.getString("package"))
+            "screen.start" -> {
+                check(Prefs.remoteEnabled) { "The remote screen is turned off in the settings" }
+                wake()
+                watching = true
+                startWatching()
+                if (Prefs.remoteNotice) Toast.makeText(this, R.string.being_watched, Toast.LENGTH_LONG).show()
+            }
+            "screen.stop" -> stopWatching()
+            "input.tap", "input.path", "input.text", "input.key" -> if (watching) RemoteService.instance?.input(cmd, a)
+            else -> error("Unknown command; update the app")
+        }
+        if (!cmd.startsWith("input.")) stateSoon()
+        return Unit
+    }
+
+    fun setScreen(on: Boolean) {
+        if (on) return wake()
+        check(Policy.dpm(this).isAdminActive(Policy.admin(this))) { "The app is not a device administrator" }
+        Policy.dpm(this).lockNow()
+    }
+
+    /** Ends an unlock with the PIN. */
+    private fun relock() {
+        Prefs.unlocked = false
+        Policy.apply(this)
+        if (Prefs.kiosk) KioskActivity.show(this)
+        KioskActivity.refresh()
+        stateSoon()
+    }
+
+    fun scheduleRelock() {
+        main.removeCallbacks(relockTask)
+        val at = Prefs.relockAt
+        if (at > 0) main.postDelayed(relockTask, (at - System.currentTimeMillis()).coerceAtLeast(0) + 200)
+    }
+
+    private fun runBackground(cmd: String, a: JSONObject): Any {
+        check(Prefs.filesEnabled || !cmd.startsWith("fs.")) { "File management is turned off in the settings" }
+        return background(cmd, a)
+    }
+
+    /** Only switch when the server answers on the new address and knows this tablet. */
+    private fun moveServer(url: String, pin: String) {
+        val req = Request.Builder().url("$url/device/ping").header("Authorization", Prefs.credentials).build()
+        Net.client(pin).newBuilder().readTimeout(10, TimeUnit.SECONDS).build().newCall(req).execute().use { r ->
+            check(r.isSuccessful && JSONObject(r.body!!.string()).optBoolean("ok")) { "The server answers ${r.code} at $url" }
+        }
+        Prefs.move(url, pin)
+        main.postDelayed({ newClients(); backoffMs = 1000; reconnect(0) }, 1000)
+    }
+
+    private fun background(cmd: String, a: JSONObject): Any = when (cmd) {
+        "server" -> moveServer(a.getString("url"), a.optString("pin"))
+        "apps.list" -> apps()
+        "diagnostics" -> Diagnostics.run(this, http)
+        "sync" -> Sync.run(this, a) { id, file -> call(request("files/$id").build()) { r -> file.outputStream().use { r.body!!.byteStream().copyTo(it) } } }
+        "fs.list" -> Files.list(a.getString("path"))
+        "fs.mkdir" -> Files.mkdir(a.getString("path"))
+        "fs.delete" -> Files.delete(a.getString("path"))
+        "fs.rename" -> Files.rename(a.getString("path"), a.getString("to"))
+        "fs.send" -> {
+            val f = Files.resolve(a.getString("path"))
+            check(f.isFile && f.canRead()) { "The file does not exist or cannot be read" }
+            call(request("transfers/${a.getString("transferId")}?name=${URLEncoder.encode(f.name, "UTF-8")}")
+                .put(f.asRequestBody("application/octet-stream".toMediaType())).build()) { }
+        }
+        "fs.receive" -> {
+            val f = Files.resolve(a.getString("path"))
+            f.parentFile!!.mkdirs()
+            download("transfers/${a.getString("transferId")}", File(f.parentFile, ".${f.name}.part"), f)
+        }
+        "install" -> {
+            val apk = File(cacheDir, "update.apk")
+            synchronized(Installer) {
+                download("releases/${a.getString("releaseId")}/apk", File(cacheDir, "update.part"), apk)
+                Installer.install(this, apk, a.getString("sha256"), a.getString("package"))
+                apk.delete()
+            }
+            Unit
+        }
+        else -> error("Unknown command; update the app")
+    }
+
+    private fun activity() = KioskActivity.instance ?: run { KioskActivity.show(this); error("The browser is starting, try again") }
+
+    private fun request(path: String) = Request.Builder().url("${Prefs.server}/device/$path").header("Authorization", Prefs.credentials)
+
+    private fun call(req: Request, block: (Response) -> Unit) = transferHttp.newCall(req).execute().use { r ->
+        check(r.isSuccessful) { "The server answers ${r.code}" }
+        block(r)
+    }
+
+    /** To a temporary file first, so an interrupted transfer damages nothing. */
+    private fun download(path: String, tmp: File, target: File) {
+        try {
+            call(request(path).build()) { r -> tmp.outputStream().use { r.body!!.byteStream().copyTo(it) } }
+            check(tmp.renameTo(target)) { "The file cannot be saved" }
+        } finally {
+            tmp.delete()
+        }
+    }
+
+    private fun startWatching() {
+        val remote = RemoteService.instance ?: error("The accessibility service is off on the tablet")
+        remote.startCapture { jpeg ->
+            val s = socket
+            open && s != null && s.queueSize() < 400_000 && s.send(jpeg.toByteString())
+        }
+    }
+
+    private fun stopWatching() {
+        watching = false
+        RemoteService.instance?.stopCapture()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun wake() {
+        getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP, "tablora:wake").acquire(3000)
+    }
+
+    // ---------- data ----------
+    private fun info() = JSONObject()
+        .put("manufacturer", Build.MANUFACTURER).put("model", Build.MODEL)
+        .put("android", "${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
+        .put("versionCode", BuildConfig.VERSION_CODE).put("versionName", BuildConfig.VERSION_NAME)
+        .put("webview", WebView.getCurrentWebViewPackage()?.versionName)
+        .put("deviceOwner", Policy.isOwner(this)).put("remote", RemoteService.instance != null)
+        .put("files", Environment.isExternalStorageManager()).put("proximity", presence.hasSensor)
+        .put("sdk", Build.VERSION.SDK_INT).put("patch", Build.VERSION.SECURITY_PATCH)
+        .put("adb", Settings.Global.getInt(contentResolver, Settings.Global.ADB_ENABLED, 0) == 1)
+        .put("features", JSONArray(listOf("sync"))).put("packages", packages())
+
+    /** Version per app, without the apps that came with the tablet unless they are updated or required. */
+    private fun packages() = JSONObject().also { o ->
+        val required = Prefs.requiredApps
+        for (p in packageManager.getInstalledPackages(0)) {
+            val flags = p.applicationInfo!!.flags
+            val own = flags and ApplicationInfo.FLAG_SYSTEM == 0 || flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP != 0
+            if (own || p.packageName in required) o.put(p.packageName, p.longVersionCode)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun state(): JSONObject {
+        val battery = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val am = getSystemService(AudioManager::class.java)
+        val ram = ActivityManager.MemoryInfo().also { getSystemService(ActivityManager::class.java).getMemoryInfo(it) }
+        val disk = StatFs(Environment.getDataDirectory().path)
+        return JSONObject()
+            .put("battery", getSystemService(BatteryManager::class.java).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY))
+            .put("charging", (battery?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0)
+            .put("batteryTemp", (battery?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0) / 10.0)
+            .put("screen", getSystemService(PowerManager::class.java).isInteractive)
+            .put("brightness", (Settings.System.getInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS, 0) / 2.55).roundToInt())
+            .put("volume", am.getStreamVolume(AudioManager.STREAM_MUSIC) * 100 / am.getStreamMaxVolume(AudioManager.STREAM_MUSIC))
+            .put("locked", getSystemService(ActivityManager::class.java).lockTaskModeState == ActivityManager.LOCK_TASK_MODE_LOCKED)
+            .put("unlocked", Prefs.kioskWanted && Prefs.unlocked).put("setupDone", Prefs.setupDone)
+            .put("motion", MotionService.motion).put("motionError", MotionService.error)
+            .put("near", presence.near).put("proximityError", presence.error)
+            .put("currentUrl", KioskActivity.instance?.currentUrl.orEmpty())
+            .put("ip", ip)
+            .put("wifiRssi", getSystemService(WifiManager::class.java).connectionInfo.rssi)
+            .put("storageFree", disk.availableBytes).put("storageTotal", disk.totalBytes)
+            .put("ramFree", ram.availMem).put("ramTotal", ram.totalMem)
+            .put("pendingUpdate", Policy.pendingUpdate(this))
+    }
+
+    private fun apps(): JSONArray {
+        val launchable = packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
+            .map { it.activityInfo.packageName }.toSet()
+        return JSONArray(packageManager.getInstalledPackages(0).filter { it.packageName in launchable }.map {
+            val app = it.applicationInfo!!
+            JSONObject().put("package", it.packageName).put("version", it.versionName)
+                .put("label", app.loadLabel(packageManager).toString())
+                .put("system", app.flags and ApplicationInfo.FLAG_SYSTEM != 0)
+        } + Prefs.hiddenNow.mapNotNull { pkg ->
+            // Android reports hidden apps as uninstalled.
+            val flag = PackageManager.PackageInfoFlags.of(PackageManager.MATCH_UNINSTALLED_PACKAGES.toLong())
+            val p = try { packageManager.getPackageInfo(pkg, flag) } catch (e: PackageManager.NameNotFoundException) { return@mapNotNull null }
+            JSONObject().put("package", pkg).put("version", p.versionName).put("label", p.applicationInfo!!.loadLabel(packageManager).toString())
+                .put("system", true).put("hidden", true)
+        })
+    }
+
+    companion object {
+        private const val TAG = "Tablora"
+        private val BACKGROUND = setOf("sync", "diagnostics", "server", "apps.list", "fs.list", "fs.mkdir", "fs.delete", "fs.rename", "fs.send", "fs.receive", "install")
+        @Volatile var instance: MdmService? = null
+
+        fun start(ctx: Context, restart: Boolean = false) {
+            ctx.startForegroundService(Intent(ctx, MdmService::class.java).putExtra("restart", restart))
+        }
+    }
+}

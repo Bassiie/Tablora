@@ -1,0 +1,336 @@
+import crypto from 'node:crypto';
+import { EventEmitter } from 'node:events';
+import { isDeepStrictEqual } from 'node:util';
+import { randomToken, safeEqual, sha256 } from './store.js';
+import { HttpError } from './errors.js';
+import { DEFAULTS, validateCombination, validateConfig } from './schema.js';
+import { compliance } from './compliance.js';
+import { Resources } from './resources.js';
+import { checkIds, checkTogether, merge } from './profiles.js';
+
+export const AGENT_PACKAGE = 'nl.tablora.agent';
+const INSTALL_TIMEOUT = 15 * 60_000; // includes the download by the tablet
+const INSTALLED_SHOWN = 10 * 60_000;
+
+/** Keeps track of tablet connections and sends commands. Events: change, removed, frame, hello, applied, installFailed, installed. */
+export class Devices extends EventEmitter {
+  constructor(store, enrollments) {
+    super();
+    this.store = store;
+    this.enrollments = enrollments;
+    this.resources = new Resources(store, this);
+    this.conns = new Map(); // deviceId -> { ws, pending }
+    this.viewers = new Map(); // deviceId -> Set<ws>
+    this.installs = new Map(); // deviceId -> { at, msg, params, ok }
+  }
+
+  get(id) {
+    const d = Object.hasOwn(this.store.data.devices, id) && this.store.data.devices[id];
+    if (!d) throw new HttpError(404, 'Tablet not found');
+    return d;
+  }
+
+  profile(id) {
+    const p = this.store.data.profiles.find((x) => x.id === id);
+    if (!p) throw new HttpError(404, 'Profile not found');
+    return p;
+  }
+
+  /** Everything the profiles of this tablet say together. */
+  merged(d) {
+    return merge(d.profileIds.map((id) => this.profile(id)));
+  }
+
+  /** Defaults, then the profiles, then the deviations of this tablet. */
+  config(d) {
+    return { ...DEFAULTS, ...this.merged(d).config, ...d.overrides };
+  }
+
+  /** Without a PIN the admin menu would be open to everyone. */
+  ensurePin(d) {
+    if (!this.config(d).pin) d.overrides.pin = String(crypto.randomInt(100000, 1000000));
+  }
+
+  compliance(id) {
+    const d = this.get(id);
+    return compliance(d, this.config(d), this.store, this.conns.has(id));
+  }
+
+  view(id) {
+    const { tokenHash, queue = [], ...d } = this.get(id);
+    const latest = this.store.latest(AGENT_PACKAGE);
+    const install = this.installs.get(id);
+    const { config: base, from } = this.merged(d);
+    return {
+      ...d,
+      base, from,
+      config: this.config(d),
+      online: this.conns.has(id),
+      secure: this.conns.has(id) ? d.secure : null,
+      alerts: Object.values(this.store.data.alerts?.[id] || {}),
+      queue: queue.filter((q) => q.expiresAt > Date.now()).map(({ args, ...q }) => ({ ...q, package: args.package })),
+      compliance: this.compliance(id),
+      install: install && !(install.ok && Date.now() - install.at > INSTALLED_SHOWN) ? { msg: install.msg, params: install.params } : null,
+      update: latest && latest.versionCode > (d.info?.versionCode || 0) ? latest : null,
+    };
+  }
+
+  list() {
+    return Object.keys(this.store.data.devices).map((id) => this.view(id));
+  }
+
+  enroll({ token, name }) {
+    const e = this.enrollments.valid(token);
+    if (!e) throw new HttpError(401, 'Enrollment code is invalid, expired or already used');
+    e.uses++;
+    const suffix = e.maxUses > 1 ? ` ${e.uses}` : '';
+    const id = crypto.randomBytes(6).toString('hex');
+    const deviceToken = randomToken(32);
+    const known = e.profileIds.filter((x) => this.store.data.profiles.some((p) => p.id === x));
+    const d = {
+      id,
+      name: String(name || e.name + suffix).slice(0, 60),
+      tokenHash: sha256(deviceToken),
+      enrolledAt: Date.now(),
+      lastSeen: null,
+      info: {},
+      state: {},
+      profileIds: known.length ? known : ['default'],
+      overrides: {},
+    };
+    this.ensurePin(d);
+    this.store.data.devices[id] = d;
+    this.store.audit(d.name, 'Tablet enrolled', e.createdBy);
+    this.store.flush();
+    this.emit('change', id);
+    return { deviceId: id, deviceToken };
+  }
+
+  /** Authorization: Bearer <deviceId>:<token> */
+  authenticate(req) {
+    const m = /^Bearer ([0-9a-f]{12}):([\w-]+)$/.exec(req.headers.authorization || '');
+    const d = m && Object.hasOwn(this.store.data.devices, m[1]) && this.store.data.devices[m[1]];
+    return d && safeEqual(sha256(m[2]), d.tokenHash) ? d.id : null;
+  }
+
+  attach(id, ws, secure = false) {
+    this.conns.get(id)?.ws.terminate();
+    const conn = { ws, pending: new Map() };
+    this.conns.set(id, conn);
+    this.get(id).secure = secure;
+    ws.isAlive = true;
+    ws.on('pong', () => (ws.isAlive = true));
+    ws.on('error', () => ws.terminate());
+    ws.on('message', (data, isBinary) => {
+      ws.isAlive = true;
+      if (isBinary) return this.emit('frame', id, data);
+      try {
+        this.onMessage(id, conn, JSON.parse(data.toString()));
+      } catch (e) {
+        console.warn(`[${id}] message ignored: ${e.message}`);
+      }
+    });
+    ws.on('close', () => {
+      for (const p of conn.pending.values()) p.reject(new HttpError(504, 'Connection to the tablet was lost'));
+      if (this.conns.get(id) !== conn) return;
+      this.conns.delete(id);
+      if (this.store.data.devices[id]) {
+        this.touch(id);
+        this.emit('change', id);
+      }
+    });
+    this.pushConfig(id);
+    if (this.viewers.get(id)?.size) this.send(id, 'screen.start').catch(() => {});
+  }
+
+  touch(id) {
+    this.store.data.devices[id].lastSeen = Date.now();
+    this.store.save();
+  }
+
+  onMessage(id, conn, m) {
+    const d = this.store.data.devices[id];
+    if (!d) return;
+    if (m.type === 'result') {
+      const p = conn.pending.get(m.id);
+      if (!p) return;
+      conn.pending.delete(m.id);
+      m.ok ? p.resolve(m.data ?? null) : p.reject(new HttpError(502, m.error || 'The command failed on the tablet'));
+      return;
+    }
+    if (m.type === 'hello') {
+      const before = d.info.versionCode;
+      d.info = m.info || {};
+      if (before && before !== d.info.versionCode) this.installs.delete(id);
+    } else if (m.type === 'state') {
+      d.state = m.state || {};
+    } else if (m.type === 'install') {
+      this.onInstall(id, m);
+    } else return;
+    this.touch(id);
+    this.emit('change', id);
+    if (m.type === 'hello') this.emit('hello', id);
+  }
+
+  /** Result of installing or uninstalling an app, reported by the tablet. */
+  onInstall(id, m) {
+    // Versions of the app before 0.5 only send a Dutch sentence.
+    const status = m.status || (/mislukt/i.test(m.message) ? 'failed' : 'installed');
+    const params = { package: String(m.package || String(m.message).split(':')[0]).slice(0, 200), reason: String(m.reason || m.message || '').slice(0, 300) };
+    const msg = {
+      installed: '{package}: installed', removed: '{package}: uninstalled', waiting: '{package}: waiting for confirmation on the tablet',
+    }[status] || '{package}: failed, {reason}';
+    const ok = status === 'installed' || status === 'removed';
+    this.installs.set(id, { at: Date.now(), msg, params, ok });
+    if (status === 'failed') this.emit('installFailed', id, params.package, params.reason);
+    if (ok) this.emit('installed', id, params.package);
+  }
+
+  send(id, cmd, args = {}, timeoutMs = 15000) {
+    this.get(id);
+    const conn = this.conns.get(id);
+    if (!conn) return Promise.reject(new HttpError(409, 'Tablet is offline'));
+    const rid = randomToken(9);
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        conn.pending.delete(rid);
+        reject(new HttpError(504, 'Tablet does not respond'));
+      }, timeoutMs);
+      conn.pending.set(rid, {
+        resolve: (v) => (clearTimeout(timer), resolve(v)),
+        reject: (e) => (clearTimeout(timer), reject(e)),
+      });
+      conn.ws.send(JSON.stringify({ id: rid, cmd, args }));
+    });
+  }
+
+  /** Without an answer, for mouse and keyboard input. */
+  cast(id, cmd, args) {
+    this.conns.get(id)?.ws.send(JSON.stringify({ cmd, args }));
+  }
+
+  pushConfig(id) {
+    if (this.conns.has(id)) {
+      this.send(id, 'config', this.config(this.get(id))).catch((e) => console.warn(`[${id}] config: ${e.message}`));
+    }
+  }
+
+  /** Values equal to those of the profiles are not stored as deviations, so they keep following the profiles. */
+  setConfig(id, patch, profileIds) {
+    const d = this.get(id);
+    validateConfig(patch || {});
+    const ids = checkIds(this.store, profileIds ?? d.profileIds);
+    const profiles = ids.map((x) => this.profile(x));
+    const base = { ...DEFAULTS, ...merge(profiles).config };
+    const overrides = Object.fromEntries(Object.entries({ ...d.overrides, ...patch }).filter(([k, v]) => k in DEFAULTS && !isDeepStrictEqual(v, base[k])));
+    checkTogether(d.name, profiles, overrides);
+    Object.assign(d, { profileIds: ids, overrides });
+    this.ensurePin(d);
+    this.store.flush();
+    this.applied(id);
+  }
+
+  applied(id) {
+    this.pushConfig(id);
+    this.emit('change', id);
+    this.emit('applied', id);
+  }
+
+  /** Stores the settings that this profile takes care of; null takes a setting out of the profile. */
+  saveProfile(id, { name, config, ...resources }) {
+    const clean = String(name ?? '').trim().slice(0, 60);
+    if (!clean) throw new HttpError(400, 'The name cannot be empty');
+    const patch = Object.entries(config || {});
+    validateConfig(Object.fromEntries(patch.filter(([, v]) => v !== null)));
+    const p = id ? this.profile(id) : { id: randomToken(6), config: {} };
+    const next = Object.fromEntries(Object.entries({ ...p.config, ...config }).filter(([k, v]) => Object.hasOwn(DEFAULTS, k) && v !== null));
+    validateCombination({ ...DEFAULTS, ...next });
+    const draft = { ...p, name: clean, config: next, ...this.resources.read(resources, p) };
+    const users = id ? Object.values(this.store.data.devices).filter((d) => d.profileIds.includes(id)) : [];
+    for (const x of [...users, ...this.enrollments.views().filter((e) => e.profileIds.includes(id))]) {
+      const profiles = x.profileIds.flatMap((i) => (i === id ? draft : this.store.data.profiles.find((q) => q.id === i) || []));
+      checkTogether(x.name, profiles, x.overrides);
+    }
+    Object.assign(p, draft);
+    if (!id) this.store.data.profiles.push(p);
+    users.forEach((d) => this.ensurePin(d));
+    this.store.flush();
+    users.forEach((d) => this.applied(d.id));
+    return p;
+  }
+
+  removeProfile(id) {
+    if (id === 'default') throw new HttpError(409, 'The default profile cannot be removed');
+    const p = this.profile(id);
+    const users = Object.values(this.store.data.devices).filter((d) => d.profileIds.includes(id));
+    if (users.length) throw new HttpError(409, 'Still in use by {names}', { params: { names: users.map((d) => d.name).join(', ') } });
+    this.store.data.profiles = this.store.data.profiles.filter((x) => x !== p);
+    this.store.flush();
+    return p;
+  }
+
+  rename(id, name) {
+    const clean = String(name || '').trim().slice(0, 60);
+    if (!clean) throw new HttpError(400, 'The name cannot be empty');
+    this.get(id).name = clean;
+    this.store.flush();
+    this.emit('change', id);
+  }
+
+  remove(id) {
+    this.get(id);
+    delete this.store.data.devices[id];
+    for (const u of this.store.data.users) if (u.devices !== 'all') u.devices = u.devices.filter((x) => x !== id);
+    this.store.flush();
+    this.conns.get(id)?.ws.close(4001, 'removed');
+    this.conns.delete(id);
+    this.emit('removed', id);
+  }
+
+  /** Resolves when the tablet has downloaded the app and handed it to Android; the result follows in onInstall. */
+  async install(id, release) {
+    this.installs.set(id, { at: Date.now(), msg: 'Sending {package} {version}', params: { package: release.package, version: release.versionName } });
+    this.emit('change', id);
+    try {
+      await this.send(id, 'install', { releaseId: release.id, sha256: release.sha256, package: release.package }, INSTALL_TIMEOUT);
+    } catch (e) {
+      this.installs.set(id, { at: Date.now(), msg: '{package}: failed, {reason}', params: { package: release.package, reason: e.message } });
+      if (this.store.data.devices[id]) {
+        this.emit('installFailed', id, release.package, e.message, e.status);
+        this.emit('change', id);
+      }
+      throw e;
+    }
+  }
+
+  watch(id, viewer) {
+    this.get(id);
+    const set = this.viewers.get(id) || new Set();
+    this.viewers.set(id, set);
+    set.add(viewer);
+    return this.send(id, 'screen.start');
+  }
+
+  unwatch(id, viewer) {
+    const set = this.viewers.get(id);
+    if (!set?.delete(viewer) || set.size) return;
+    this.viewers.delete(id);
+    this.cast(id, 'screen.stop', {});
+  }
+
+  /** After restoring a backup: let everyone connect again. */
+  disconnectAll() {
+    for (const { ws } of this.conns.values()) ws.terminate();
+    this.installs.clear();
+  }
+
+  heartbeat() {
+    for (const { ws } of this.conns.values()) {
+      if (!ws.isAlive) ws.terminate();
+      else {
+        ws.isAlive = false;
+        ws.ping();
+      }
+    }
+  }
+}

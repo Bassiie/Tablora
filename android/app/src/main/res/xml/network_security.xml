@@ -1,0 +1,7 @@
+<!-- Cleartext is allowed because Home Assistant at home usually runs on http. Certificates that the
+     administrator installs are trusted, so a server with its own certificate authority works in the kiosk. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors><certificates src="system" /><certificates src="user" /></trust-anchors>
+    </base-config>
+</network-security-config>
