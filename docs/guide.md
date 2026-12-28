@@ -9,9 +9,10 @@ Back to the [README](../README.md).
   trusted root certificate authority. Tablets trust it by themselves.
 - **Your own certificate:** upload the certificate with its chain and the key as PEM files. Android has to trust it, such as one from
   Let's Encrypt. Upload a new one before it expires.
-- **Reverse proxy:** forward to port 8080 (http). The proxy has to allow websockets, send `Host` and `X-Forwarded-Proto`, and have no
-  limit on the upload size. Do the setup directly on `https://<ip>:8443` and choose the reverse proxy there. Only let the proxy
-  reach port 8080.
+- **Reverse proxy:** forward to port 8080 (http). The proxy has to allow websockets, send `Host`, `X-Forwarded-Proto` and
+  `X-Forwarded-For`, and have no limit on the upload size. Nginx Proxy Manager sends these headers by itself. Open the address of the
+  proxy to do the setup; Tablora then fills in the address and the certificate choice. A proxy that you add later is chosen under
+  **Settings**, through `https://<ip>:8443`. Only let the proxy reach port 8080.
 - **Lost the password** or the phone with the authenticator app? This prints a new password and turns off two-factor authentication:
   ```powershell
   docker compose exec tablora node src/reset.js

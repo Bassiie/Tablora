@@ -12,7 +12,7 @@ import { Aedes } from 'aedes';
 import 'reflect-metadata';
 import * as x509 from '@peculiar/x509';
 import { createApp } from '../src/app.js';
-import { isLocal } from '../src/network.js';
+import { isLocal, isNeighbour } from '../src/network.js';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tablora-'));
 test.after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -44,6 +44,37 @@ async function broker(login) {
   const { port } = s.address();
   return { b, kept, port, stop: () => new Promise((r) => b.close(() => s.close(r))) };
 }
+
+test('setup through a reverse proxy', async () => {
+  const s = await start({ tls: true, allowHttp: false });
+  const me = { username: 'boss', password: 'long enough' };
+  const via = (ip, more) => ({ 'X-Forwarded-Proto': 'https', ...(ip && { 'X-Forwarded-For': ip }), Origin: 'https://127.0.0.1', ...more });
+  assert.equal((await s.api('GET', 'setup')).status, 403, 'plain http stays closed');
+  assert.equal((await s.api('GET', 'setup', undefined, { 'X-Forwarded-Proto': 'http' })).status, 403);
+  assert.deepEqual((await s.api('GET', 'setup', undefined, via('192.168.1.5'))).body, { needed: true, allowed: true });
+  assert.equal((await fetch(s.base, { headers: via('192.168.1.5'), redirect: 'manual' })).status, 200, 'the page itself');
+  for (const [name, h] of [['internet', via('203.0.113.9')], ['tunnel in front of the proxy', via('203.0.113.9, 172.18.0.3')], ['Cloudflare', via('172.18.0.3', { 'CF-Connecting-IP': '203.0.113.9' })], ['unknown visitor', via()]]) {
+    assert.equal((await s.api('GET', 'setup', undefined, h)).body.allowed, false, name);
+    assert.equal((await s.api('POST', 'setup', me, h)).status, 403, name);
+  }
+  assert.equal((await s.api('GET', 'settings', undefined, via('192.168.1.5'))).status, 401);
+  assert.equal(s.settings.all.trustProxy, false, 'a refused attempt changes nothing');
+  const r = await fetch(`${s.base}/api/setup`, { method: 'POST', headers: { 'X-MDM': '1', 'content-type': 'application/json', ...via('192.168.1.5', { Origin: 'https://127.0.0.1:18444' }) }, body: JSON.stringify(me) });
+  assert.equal(r.status, 200);
+  assert.match(r.headers.get('set-cookie'), /Secure/);
+  assert.deepEqual([s.settings.all.trustProxy, s.settings.all.httpsUrl], [true, 'https://127.0.0.1:18444']);
+  assert.equal((await s.api('POST', 'login', me, via('203.0.113.9'))).status, 200, 'afterwards the proxy is trusted');
+  assert.equal((await s.api('POST', 'login', me)).status, 403, 'http without the proxy is not');
+  await s.stop();
+
+  const direct = await start({ tls: true, allowHttp: false });
+  await direct.auth.first(me);
+  assert.equal((await direct.api('POST', 'login', me, via('192.168.1.5'))).status, 403, 'only a new server opens up like this');
+  await direct.stop();
+
+  const nets = { eth0: [{ address: '172.10.1.2', family: 'IPv4', cidr: '172.10.1.2/24' }], eth1: [{ address: '2001:db8::2', family: 'IPv6', cidr: '2001:db8::2/64' }] };
+  for (const [ip, yes] of [['::ffff:172.10.1.9', true], ['172.10.3.9', false], ['2001:db8::9', true], ['2001:db9::9', false], ['', false]]) assert.equal(isNeighbour(ip, nets), yes, ip);
+});
 
 async function certificate(name, { days = 30 } = {}) {
   const alg = { name: 'ECDSA', namedCurve: 'P-256', hash: 'SHA-256' };
