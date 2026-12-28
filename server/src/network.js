@@ -1,4 +1,5 @@
 import net from 'node:net';
+import os from 'node:os';
 
 const LOCAL = new net.BlockList();
 for (const [a, n] of [['10.0.0.0', 8], ['172.16.0.0', 12], ['192.168.0.0', 16], ['127.0.0.0', 8], ['169.254.0.0', 16], ['100.64.0.0', 10]]) LOCAL.addSubnet(a, n);
@@ -10,6 +11,26 @@ export function isLocal(address) {
   return v > 0 && LOCAL.check(ip, v === 6 ? 'ipv6' : 'ipv4');
 }
 
-/** Also looks at what a proxy in between says, even if that proxy is not trusted (yet): it can only make the answer stricter. */
-export const fromLocalNetwork = (req) =>
-  isLocal(req.socket.remoteAddress) && String(req.headers['x-forwarded-for'] || '').split(',').filter((x) => x.trim()).every(isLocal);
+/** In a network that this server is part of itself, such as a Docker network with its own address range. */
+export function isNeighbour(address, interfaces = os.networkInterfaces()) {
+  const ip = String(address || '').replace(/^::ffff:(?=\d+\.)/i, '').replace(/%.*$/, '');
+  const type = { 4: 'ipv4', 6: 'ipv6' }[net.isIP(ip)];
+  if (!type) return false;
+  const own = new net.BlockList();
+  for (const { address: a, family, cidr } of Object.values(interfaces).flat()) if (cidr) own.addSubnet(a.replace(/%.*$/, ''), Number(cidr.split('/')[1]), family.toLowerCase());
+  return own.check(ip, type);
+}
+
+/** What a proxy says about the browser's connection. Anyone can send this header, so it proves nothing by itself. */
+export const forwardedHttps = (req) => /(^|,)\s*https\s*$/i.test(req.headers['x-forwarded-proto'] || '');
+
+/**
+ * Also looks at what a proxy in between says, even if that proxy is not trusted (yet): it can only make the answer stricter.
+ * A proxy that does not name the visitor is refused, because that visitor could come from anywhere.
+ */
+export function fromLocalNetwork(req) {
+  const { 'x-forwarded-for': via = '', 'x-forwarded-proto': proto, 'cf-connecting-ip': cloudflare } = req.headers;
+  const visitors = [...via.split(','), cloudflare || ''].filter((x) => x.trim());
+  const peer = req.socket.remoteAddress;
+  return (isLocal(peer) || isNeighbour(peer)) && (visitors.length > 0 || !proto) && visitors.every(isLocal);
+}

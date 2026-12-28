@@ -8,7 +8,7 @@ const { server, httpsServer, store, auth } = await createApp({
 });
 server.listen(Number(PORT), () => console.log(`Tablora listens on port ${PORT} (http, for tablets)`));
 httpsServer.listen(Number(HTTPS_PORT), () => console.log(`Admin page on port ${HTTPS_PORT} (https)`));
-if (auth.needsSetup) console.log(`\n  New server: open https://<address of this server>:${PUBLIC_HTTPS_PORT} to set it up.\n`);
+if (auth.needsSetup) console.log(`\n  New server: open https://<address of this server>:${PUBLIC_HTTPS_PORT} to set it up,\n  or open the address of your https reverse proxy.\n`);
 
 for (const sig of ['SIGINT', 'SIGTERM']) {
   process.on(sig, () => {

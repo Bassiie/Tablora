@@ -26,7 +26,7 @@ import { Resources } from './resources.js';
 import { History } from './history.js';
 import { LANGUAGES, translate } from './i18n.js';
 import { HomeAssistant, testMqtt } from './mqtt.js';
-import { fromLocalNetwork } from './network.js';
+import { forwardedHttps, fromLocalNetwork } from './network.js';
 
 const PUBLIC = path.join(import.meta.dirname, '..', 'public');
 const TRANSFER_WAIT = 20000;
@@ -78,6 +78,8 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
   });
   // Management over https only; tablets and the setup wizard may use http as well.
   app.use((req, res, next) => {
+    // A new server does not know its proxy yet. The setup page may be opened through it; without users there is nothing else to reach.
+    if (auth.needsSetup && forwardedHttps(req)) return next();
     if (req.secure || allowHttp || /^\/(device|enroll)\//.test(req.path)) return next();
     if (req.path.startsWith('/api/') || req.method !== 'GET') throw new HttpError(403, 'Open the admin page over https');
     const host = req.hostname?.includes(':') && !req.hostname.startsWith('[') ? `[${req.hostname}]` : req.hostname;
@@ -152,12 +154,19 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     if (!auth.needsSetup) throw new HttpError(409, 'This server has already been set up');
     if (!fromLocalNetwork(req)) throw new HttpError(403, 'The first setup is only possible from your own network');
     const { language } = req.body || {};
-    if (language !== undefined) settings.merged({ language });
-    const user = await auth.first(req.body || {});
-    if (language !== undefined) {
-      user.language = language;
-      settings.save({ language });
+    // Set up through an https proxy: from now on that proxy is trusted, and its address is the address of this server.
+    let proxy = {};
+    if (!req.socket.encrypted && forwardedHttps(req)) {
+      const from = URL.canParse(req.headers.origin) && new URL(req.headers.origin);
+      // Proxies often leave the port out of Host; the browser does mention it.
+      proxy = { trustProxy: true, httpsUrl: from && from.protocol === 'https:' && from.hostname === req.hostname ? from.origin : `https://${req.headers.host}` };
     }
+    const patch = { ...proxy, ...(language !== undefined && { language }) };
+    settings.merged(patch);
+    const user = await auth.first(req.body || {});
+    if (language !== undefined) user.language = language;
+    settings.save(patch);
+    await applySettings();
     store.data.setup = true; // the other steps follow; see /api/setup/finish
     store.audit(user.username, 'Set up this server', req.ip);
     store.flush();

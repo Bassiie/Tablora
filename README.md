@@ -44,7 +44,8 @@ cd Tablora
 docker compose up -d --build
 ```
 
-Open `https://<address of the server>:8443` and accept the warning about the certificate; the server made that certificate itself.
+Open `https://<address of the server>:8443` and accept the warning about the certificate; the server made that certificate itself. Already have a
+reverse proxy with https? Forward it to port 8080 and open that address instead.
 The setup page helps you create the administrator, choose the address and certificate, and connect Home Assistant.
 
 ![Setup page](docs/images/setup.png)
