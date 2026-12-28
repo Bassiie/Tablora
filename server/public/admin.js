@@ -1,4 +1,4 @@
-import { $, LANGUAGES, S, T, api, enc, esc, on, profileNames, reload, run, size, t, toast, when } from './core.js';
+import { $, LANGUAGES, S, T, api, enc, esc, on, pickFile, profileNames, reload, run, size, t, toast, when } from './core.js';
 import { box, field, homeAssistantPanel, names, select, serverPanel } from './connect.js';
 import { profilePicker } from './picker.js';
 
@@ -78,19 +78,36 @@ export function add(main) {
       <label class="check"><input type="checkbox" name="quoted"><span>${T('Network name in quotes (only if connecting to wifi fails)')}</span></label></div>
       <button class="primary">${T('Create QR code')}</button></form>
     <div id="result"></div>
-    ${db.enrollments.length ? `<section class="card scroll"><h2>${T('Open codes')}</h2><table><tr><th>${T('Name')}</th><th>${T('Profiles')}</th><th>${T('Used')}</th><th>${T('Valid until')}</th><th></th></tr>${db.enrollments.map((x) => `<tr><td>${esc(x.name)}</td><td>${esc(profileNames(x.profileIds))}</td><td>${T('{uses} of {max}', { uses: x.uses, max: x.maxUses })}</td><td>${esc(when(x.expiresAt))}</td><td><button class="danger" data-d="${x.id}">${T('Withdraw')}</button></td></tr>`).join('')}</table></section>` : ''}</div>`;
-  on('[data-d]', 'click', (b) => run(b, async () => { await api('DELETE', `enrollments/${b.dataset.d}`); await reload(); }));
+    <div id="codes"></div></div>`;
+  const show = (r) => {
+    const steps = ['Reset the tablet to factory settings.', 'Tap the same empty spot on the first welcome screen 6 times. The QR scanner opens.', 'Scan this code and follow the steps. The app is loaded from this server.', 'Grant the last permissions that Tablora asks for on the tablet.'];
+    $('#result').dataset.id = r.id;
+    $('#result').innerHTML = `<section class="card stack"><h2>${esc(r.name)}</h2>${r.qr ? `<div class="qr"><img alt="${T('QR code for setting up a tablet')}" src="data:image/svg+xml,${enc(r.qr)}"><ol>${steps.map((x) => `<li>${T(x)}</li>`).join('')}</ol></div>
+      ${r.wifiPassword ? `<p class="note">${T('This QR code contains your wifi password. Do not share it or take a picture of it.')}</p>` : ''}` : `<p class="note">${T('No QR code: upload the MDM app first. The code below does work over USB.')}</p>`}
+      <details><summary>${T('Set up over USB instead')}</summary><p>${T('Reset the tablet without a Google account, turn on USB debugging and run this in the project folder:')}</p><pre>.\\scripts\\provision.ps1 -Server ${esc(r.server)} -Token ${esc(r.token)}${r.pin ? ` -Pin ${esc(r.pin)}` : ''}</pre></details></section>`;
+    $('#result').scrollIntoView({ behavior: 'smooth' });
+  };
+  const codes = () => {
+    const list = S.db.enrollments;
+    $('#codes').innerHTML = list.length ? `<section class="card scroll"><h2>${T('Open codes')}</h2><table><tr><th>${T('Name')}</th><th>${T('Profiles')}</th><th>${T('Used')}</th><th>${T('Valid until')}</th><th></th></tr>${list.map((x) => `<tr><td>${esc(x.name)}</td><td>${esc(profileNames(x.profileIds))}</td><td>${T('{uses} of {max}', { uses: x.uses, max: x.maxUses })}</td><td>${esc(when(x.expiresAt))}</td><td>${x.canShow ? `<button data-show="${x.id}">${T('Show QR code')}</button>` : `<span class="small dim">${T('Cannot be shown again')}</span>`} <button class="danger" data-d="${x.id}">${T('Withdraw')}</button></td></tr>`).join('')}</table></section>` : '';
+    on('[data-show]', 'click', (b) => run(b, async () => show(await api('GET', `enrollments/${b.dataset.show}`))));
+    on('[data-d]', 'click', (b) => run(b, async () => {
+      await api('DELETE', `enrollments/${b.dataset.d}`);
+      if ($('#result').dataset.id === b.dataset.d) $('#result').innerHTML = '';
+      await refetch();
+      codes();
+    }));
+  };
+  codes();
   const picked = profilePicker($('#picks'), ['default']);
   on('#en', 'submit', (f, e) => {
     e.preventDefault();
     const v = f.elements;
     run($('.primary', f), async () => {
       const r = await api('POST', 'enrollments', { server: v.server.value, name: v.name.value, profileIds: picked(), maxUses: +v.uses.value, hours: +v.hours.value, wifi: { ssid: v.ssid.value, password: v.wpw.value, hidden: v.hidden.checked, quoted: v.quoted.checked } });
-      const steps = ['Reset the tablet to factory settings.', 'Tap the same empty spot on the first welcome screen 6 times. The QR scanner opens.', 'Scan this code and follow the steps. The app is loaded from this server.', 'Grant the last permissions that Tablora asks for on the tablet.'];
-      $('#result').innerHTML = `<section class="card stack">${r.qr ? `<div class="qr"><img alt="${T('QR code for setting up a tablet')}" src="data:image/svg+xml,${enc(r.qr)}"><ol>${steps.map((x) => `<li>${T(x)}</li>`).join('')}</ol></div>
-        ${v.ssid.value ? `<p class="note">${T('This QR code contains your wifi password. Do not share it or take a picture of it.')}</p>` : ''}` : `<p class="note">${T('No QR code: upload the MDM app first. The code below does work over USB.')}</p>`}
-        <details><summary>${T('Set up over USB instead')}</summary><p>${T('Reset the tablet without a Google account, turn on USB debugging and run this in the project folder:')}</p><pre>.\\scripts\\provision.ps1 -Server ${esc(r.server)} -Token ${esc(r.token)}${r.pin ? ` -Pin ${esc(r.pin)}` : ''}</pre></details></section>`;
-      $('#result').scrollIntoView({ behavior: 'smooth' });
+      await refetch();
+      codes();
+      show(r);
     });
   });
 }
@@ -192,6 +209,6 @@ export async function settingsPage(main) {
     });
   };
   on('[data-restore]', 'click', (x) => restore(x, (passphrase) => api('POST', `backups/${enc(x.dataset.restore)}/restore`, { passphrase })));
-  on('#up', 'click', () => $('#bfile').click());
+  on('#up', 'click', () => pickFile('#bfile'));
   on('#bfile', 'change', (f) => f.files[0] && restore($('#up'), (pw) => api('PUT', 'restore', f.files[0], { 'X-Passphrase': enc(pw) })));
 }

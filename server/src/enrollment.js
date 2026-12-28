@@ -40,8 +40,39 @@ export class Enrollments {
     return this.list.find((e) => e.tokenHash === h && e.expiresAt > Date.now() && e.uses < e.maxUses);
   }
 
+  /** Drops codes that are used up or expired, along with the secrets in them. */
+  purge() {
+    const open = this.list.filter((e) => e.expiresAt > Date.now() && e.uses < e.maxUses);
+    if (open.length === this.list.length) return;
+    this.store.data.enrollments = open;
+    this.store.flush();
+  }
+
+  /** For the web UI, without secrets. Codes from before 0.8.2 were not kept and cannot be shown again. */
   views() {
-    return this.list.filter((e) => e.expiresAt > Date.now() && e.uses < e.maxUses).map(({ tokenHash, ...e }) => e);
+    this.purge();
+    return this.list.map(({ tokenHash, token, wifi, ...e }) => ({ ...e, canShow: !!token }));
+  }
+
+  /** The QR code of an open code. Made anew each time, so it fits the current certificate and address settings. */
+  async show(id) {
+    this.purge();
+    const e = this.list.find((x) => x.id === id);
+    if (!e) throw new HttpError(404, 'This code has expired or was already used');
+    if (!e.token) throw new HttpError(409, 'This code cannot be shown again. Withdraw it and create a new one.');
+    const { token, server, wifi, name } = e;
+    const { pin, httpUrl } = this.trusted(server);
+    const cert = this.store.latest(AGENT_PACKAGE, true)?.cert;
+    const qr = cert
+      ? await QRCode.toString(JSON.stringify(qrPayload({ server, apkServer: pin ? httpUrl : server, pin, token, cert, wifi })), { type: 'svg', errorCorrectionLevel: 'L', margin: 3 })
+      : null;
+    return { id, token, server, pin, name, qr, wifiPassword: !!wifi?.password };
+  }
+
+  trusted(url) {
+    const r = this.trust(url);
+    if (r.pin && !r.httpUrl) throw new HttpError(400, 'Also fill in the http address under Settings: Android downloads the app there');
+    return r;
   }
 
   async create({ name, profileIds = ['default'], hours = 24, maxUses = 1, server, wifi }, createdBy) {
@@ -54,23 +85,18 @@ export class Enrollments {
     if (!Number.isInteger(maxUses) || maxUses < 1 || maxUses > 500) throw new HttpError(400, 'Number of tablets: 1 to 500');
     if (wifi?.ssid && (typeof wifi.ssid !== 'string' || wifi.ssid.length > 32 || String(wifi.password || '').length > 63)) throw new HttpError(400, 'Invalid wifi details');
 
-    const { pin, httpUrl } = this.trust(url);
-    if (pin && !httpUrl) throw new HttpError(400, 'Also fill in the http address under Settings: Android downloads the app there');
+    this.trusted(url);
+    this.purge();
     const token = randomToken();
-    const now = Date.now();
-    this.store.data.enrollments = this.list.filter((e) => e.expiresAt > now && e.uses < e.maxUses);
     const e = {
       id: randomToken(6), tokenHash: sha256(token), name: String(name || '').trim().slice(0, 50) || 'Tablet',
-      profileIds, maxUses, uses: 0, expiresAt: now + hours * 3600_000, createdBy,
+      profileIds, maxUses, uses: 0, expiresAt: Date.now() + hours * 3600_000, createdBy,
+      // Kept only as long as the code is open, to be able to show the QR code again.
+      token, server: url, ...(wifi?.ssid && { wifi: { ssid: wifi.ssid, password: String(wifi.password || ''), hidden: wifi.hidden === true, quoted: wifi.quoted === true } }),
     };
     this.list.push(e);
     this.store.flush();
-    // The wifi password only ends up in the QR code and is not stored.
-    const cert = this.store.latest(AGENT_PACKAGE, true)?.cert;
-    const qr = cert
-      ? await QRCode.toString(JSON.stringify(qrPayload({ server: url, apkServer: pin ? httpUrl : url, pin, token, cert, wifi })), { type: 'svg', errorCorrectionLevel: 'L', margin: 3 })
-      : null;
-    return { id: e.id, token, server: url, pin, name: e.name, qr };
+    return this.show(e.id);
   }
 
   remove(id) {

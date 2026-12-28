@@ -1,4 +1,4 @@
-import { $, S, T, act, api, enc, esc, may, on, profileNames, reload, run, send, size, t, toast, when } from './core.js';
+import { $, S, T, act, api, enc, esc, may, on, pickFile, profileNames, reload, run, send, size, t, toast, when } from './core.js';
 import { charts } from './charts.js';
 import { profilePicker } from './picker.js';
 import { configFields, defaults, openInvalid, readConfig } from './fields.js';
@@ -171,13 +171,11 @@ function tabFiles(el, d) {
     const n = prompt(t('Name of the folder'));
     if (n) run(b, async () => { await act(d.id, 'fs.mkdir', { path: join(n) }); await go(path); });
   });
-  on('#up', 'click', () => $('#file').click());
+  on('#up', 'click', () => pickFile('#file'));
   on('#file', 'change', (inp) => run($('#up'), async () => {
     for (const f of inp.files) {
-      toast(t('Uploading {name}', { name: f.name }));
       await api('PUT', `devices/${d.id}/file?path=${enc(join(f.name))}`, f);
     }
-    inp.value = '';
     await go(path);
   }, t('Upload finished')));
   go('');
