@@ -108,7 +108,8 @@ lost password.
 - Tablets that still use http can be moved to https on their own page. With QR setup the app itself is downloaded over http; Android
   checks the signature with the QR code.
 - Enrollment codes expire and work for a limited number of tablets; every tablet then gets its own key.
-- If you fill in wifi details for a QR code, the password is readable in that code. The server does not store that one.
+- If you fill in wifi details for a QR code, the password is readable in that code. The server keeps it until the code is used up,
+  expired or withdrawn, so that administrators can open the QR code again.
 - MQTT bypasses the user accounts: whoever can log in to the broker can control the tablets. So use a password there.
 
 Found a vulnerability? Please report it privately to the maintainer instead of opening a public issue.

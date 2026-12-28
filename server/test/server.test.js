@@ -166,7 +166,7 @@ test('server', async (t) => {
     assert.equal((await api('POST', `devices/${id}/actions/reload`)).status, 200);
     for (const [m, u, b] of [['POST', `devices/${id}/actions/fs.list`], ['POST', `devices/${id}/actions/apps.list`], ['POST', `devices/${id}/actions/loadUrl`, { url: 'http://x' }],
       ['POST', `devices/${id}/actions/wipe`], ['GET', `devices/${id}/file?path=a`], ['PUT', `devices/${id}/file?path=a`, 'x'], ['PATCH', `devices/${id}`, { config: { kiosk: false } }],
-      ['DELETE', `devices/${id}`], ['GET', 'audit'], ['POST', 'users', {}], ['PATCH', `users/${kid.id}`, { admin: true }], ['POST', 'enrollments', {}], ['POST', 'profiles', {}], ['PUT', 'releases', 'x'], ['DELETE', 'releases/x']]) {
+      ['DELETE', `devices/${id}`], ['GET', 'audit'], ['POST', 'users', {}], ['PATCH', `users/${kid.id}`, { admin: true }], ['POST', 'enrollments', {}], ['GET', 'enrollments/x'], ['POST', 'profiles', {}], ['PUT', 'releases', 'x'], ['DELETE', 'releases/x']]) {
       assert.equal((await api(m, u, b)).status, 403, `${m} ${u}`);
     }
     const ui = new WebSocket(`${base.replace('http', 'ws')}/api/ws`, { headers: { cookie, origin: base } });
@@ -199,6 +199,20 @@ test('server', async (t) => {
     const d = await enrollments.create({ server: 'http://10.0.0.2:8080' }, 'test');
     store.data.enrollments.at(-1).expiresAt = Date.now() - 1;
     assert.throws(() => devices.enroll({ token: d.token }));
+    // Open codes can be shown again, by administrators only, and leave no secrets behind.
+    const wifi = { ssid: 'Home', password: 'wifi-secret', quoted: true };
+    const o = await (await api('POST', 'enrollments', { name: 'Again', maxUses: 2, server: 'http://10.0.0.2:8080', wifi })).json();
+    devices.enroll({ token: o.token });
+    const again = await (await api('GET', `enrollments/${o.id}`)).json();
+    assert.deepEqual([again, again.wifiPassword], [o, true]);
+    const overview = await (await api('GET', 'overview')).text();
+    assert.ok(overview.includes(o.id) && !overview.includes(o.token) && !overview.includes('wifi-secret'), 'no secrets in the list');
+    devices.enroll({ token: o.token });
+    assert.ok(!JSON.stringify(store.data.enrollments).includes('wifi-secret'), 'the wifi password is gone with the code');
+    assert.equal((await api('GET', `enrollments/${o.id}`)).status, 404, 'used up');
+    store.data.enrollments.push({ id: 'old', tokenHash: 'x', name: 'Old', profileIds: ['default'], maxUses: 1, uses: 0, expiresAt: Date.now() + 9e6 });
+    assert.equal((await api('GET', 'enrollments/old')).status, 409, 'made by an older version');
+    enrollments.remove('old');
     assert.equal((await fetch(`${base}/enroll/${d.token}/tablora.apk`)).status, 404);
     const q = qrPayload({ server: 'http://s', token: 't', cert: 'c', wifi: { ssid: 'home', password: 'secret12' } });
     assert.equal(q['android.app.extra.PROVISIONING_WIFI_SECURITY_TYPE'], 'WPA');

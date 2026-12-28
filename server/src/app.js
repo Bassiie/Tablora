@@ -379,6 +379,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     log(req, 'Created enrollment code', e.name);
     res.json(e);
   });
+  app.get('/api/enrollments/:id', adminOnly, async (req, res) => res.set('Cache-Control', 'no-store').json(await enrollments.show(req.params.id)));
   app.delete('/api/enrollments/:id', adminOnly, (req, res) => {
     enrollments.remove(req.params.id);
     log(req, 'Withdrew enrollment code');
@@ -689,6 +690,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     kick((c) => !auth.user(c.sid));
   }, 25000);
   const minute = setInterval(async () => {
+    enrollments.purge();
     history.tick();
     rollouts.tick();
     software.syncAll();

@@ -1,4 +1,4 @@
-import { $, S, T, api, byName, enc, esc, on, profileOptions, reload, run, size, t, toast, when } from './core.js';
+import { $, S, T, api, byName, enc, esc, on, pickFile, profileOptions, reload, run, size, t, toast, when } from './core.js';
 
 const STATUS = { running: 'In progress', paused: 'Paused', done: 'Finished', stopped: 'Stopped' };
 const TABLET = { waiting: 'Waiting', sent: 'Installing', ok: 'Installed', failed: 'Failed' };
@@ -42,7 +42,7 @@ export function releases(main) {
         <button class="primary">${T('Start rollout')}</button></form></details>` : ''}</section>
     <section class="card stack"><div class="row between"><h2>${T('Files for profiles')}</h2><div><button id="fup">${T('Upload file')}</button><input type="file" id="ffile" multiple hidden></div></div>
       ${db.files.length ? `<div class="scroll"><table><tr><th>${T('Name')}</th><th>${T('Size')}</th><th>${T('Uploaded')}</th><th>${T('Profiles')}</th><th></th></tr>${byName(db.files).map((f) => `<tr><td>${esc(f.name)}</td><td>${size(f.size)}</td><td>${esc(when(f.uploadedAt))}</td><td>${esc(db.profiles.filter((p) => p.files?.some((x) => x.fileId === f.id)).map((p) => p.name).join(', '))}</td><td><button class="danger" data-fd="${f.id}">${T('Delete')}</button></td></tr>`).join('')}</table></div>` : `<p class="dim">${T('Upload files here and add them to a profile to put them on tablets.')}</p>`}</section>` : ''}</div>`;
-  on('#up', 'click', () => $('#apk').click());
+  on('#up', 'click', () => pickFile('#apk'));
   on('#apk', 'change', (i) => i.files[0] && run($('#up'), async () => { await api('PUT', `releases${$('#hold').checked ? '?hold=1' : ''}`, i.files[0]); await reload(); }, t('APK added')));
   on('[data-d]', 'click', (b) => confirm(t('Delete this APK from the server?')) && run(b, async () => { await api('DELETE', `releases/${b.dataset.d}`); await reload(); }));
   on('[data-free]', 'click', (b) => run(b, async () => { await api('PATCH', `releases/${b.dataset.free}`, { held: false }); await reload(); }, t('Released')));
@@ -68,7 +68,7 @@ export function releases(main) {
       await reload();
     }, t('Rollout started'));
   });
-  on('#fup', 'click', () => $('#ffile').click());
+  on('#fup', 'click', () => pickFile('#ffile'));
   on('#ffile', 'change', (i) => run($('#fup'), async () => {
     for (const f of i.files) await api('PUT', `files?name=${enc(f.name)}`, f);
     await reload();

@@ -41,6 +41,10 @@ pre { background: var(--bg); border: 1px solid var(--line); border-radius: 7px; 
 #screen { display: block; max-width: 100%; max-height: 72vh; margin: 16px auto 0; background: #000; border-radius: 8px; touch-action: none; cursor: crosshair; }
 .login { max-width: 340px; margin: 14vh auto; }
 #toast { position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%); background: var(--text); color: var(--bg); padding: 10px 18px; border-radius: 8px; opacity: 0; pointer-events: none; transition: opacity .2s; max-width: 90vw; } #toast.show { opacity: 1; }
+#uploads { position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%); display: grid; gap: 8px; width: min(420px, 92vw); z-index: 5; } #uploads:not(:empty) ~ #toast { bottom: 100px; }
+.upload { display: flex; align-items: center; gap: 14px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; box-shadow: 0 4px 18px rgb(0 0 0 / .18); }
+.upload > div { flex: 1; min-width: 0; } .upload [role=status] { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .upload progress { width: 100%; accent-color: var(--accent); } .percent { min-width: 2.6em; text-align: right; font-variant-numeric: tabular-nums; }
+.spinner { flex: none; width: 22px; height: 22px; border: 3px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; } @keyframes spin { to { transform: rotate(1turn); } } @media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 3s; } }
 #tab { margin-top: 16px; }
 input[type=range] { width: 100%; }
 [hidden] { display: none !important; }

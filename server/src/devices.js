@@ -101,6 +101,7 @@ export class Devices extends EventEmitter {
     this.ensurePin(d);
     this.store.data.devices[id] = d;
     this.store.audit(d.name, 'Tablet enrolled', e.createdBy);
+    this.enrollments.purge();
     this.store.flush();
     this.emit('change', id);
     return { deviceId: id, deviceToken };
