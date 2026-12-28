@@ -1,0 +1,39 @@
+import { AGENT_PACKAGE } from './devices.js';
+
+const DAY = 86400_000;
+
+/** Compares the last known state of a tablet with the rules in its profiles. Returns what is wrong; null means not checked. */
+export function compliance(d, c, store, online, now = Date.now()) {
+  if (!c.complyEnabled) return null;
+  const out = [];
+  const fail = (msg, params) => out.push({ msg, ...(params && { params }) });
+  const { info, state } = d;
+  if (c.complySeenDays && !online && now - (d.lastSeen || d.enrolledAt || 0) > c.complySeenDays * DAY) fail('Not online for more than {days} days', { days: c.complySeenDays });
+  if (!info.versionCode) return out.length ? out : null; // never connected, so nothing is known
+  if (c.complyAgent) {
+    const r = store.latest(AGENT_PACKAGE, true);
+    if (r && r.versionCode > info.versionCode) fail('MDM app is outdated: {have}, available is {want}', { have: info.versionName, want: r.versionName });
+  }
+  if (c.complyPermissions) {
+    if (!info.deviceOwner) fail('The app is not Device Owner');
+    if (c.remoteEnabled && !info.remote) fail('Permission for the remote screen is missing');
+    if (c.filesEnabled && !info.files) fail('Permission for file management is missing');
+  }
+  if (c.complyApps) {
+    if (info.packages) {
+      for (const p of c.requiredApps) {
+        const want = store.latest(p, true);
+        if (!(p in info.packages)) fail(want ? 'App is missing: {package}' : 'App is missing and no APK was uploaded: {package}', { package: p });
+        else if (want && want.versionCode > info.packages[p]) fail('App is outdated: {package}', { package: p });
+      }
+      for (const p of c.removedApps) if (p in info.packages) fail('Unwanted app is installed: {package}', { package: p });
+    }
+    for (const x of d.sync?.problems || []) fail(x.msg, x.params);
+  }
+  if (c.complyKiosk && c.kiosk && state.locked === false) fail('The kiosk is not locked');
+  if (c.complySecure && d.secure === false) fail('The connection is not encrypted');
+  if (c.complyDebugging && info.adb) fail('USB debugging is on');
+  if (c.complyMinSdk !== 'any' && info.sdk && info.sdk < Number(c.complyMinSdk.slice(3))) fail('Android version is too old: {have}', { have: info.android });
+  if (c.complyPatchDays && info.patch && now - Date.parse(info.patch) > c.complyPatchDays * DAY) fail('Security patch is too old: {date}', { date: info.patch });
+  return out;
+}

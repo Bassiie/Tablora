@@ -1,0 +1,20 @@
+# Only what Docker itself needs is set here. Everything else is on the setup page and under Settings.
+services:
+  tablora:
+    build: ./server
+    container_name: tablora
+    restart: unless-stopped
+    ports:
+      # http: tablets download the app here during setup. https: the admin page.
+      - "${PORT:-8080}:8080"
+      - "${HTTPS_PORT:-8443}:8443"
+    volumes:
+      # Tablora used to be called HomeMDM. The volume keeps that name, because a new name would start with an empty server.
+      - homemdm-data:/data
+      # Backups are kept outside the data volume on purpose. Preferably choose another disk or a NAS.
+      - ${BACKUP_PATH:-./backups}:/backups
+    environment:
+      TZ: Europe/Amsterdam
+      PUBLIC_HTTPS_PORT: ${HTTPS_PORT:-8443}
+volumes:
+  homemdm-data:

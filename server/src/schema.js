@@ -1,0 +1,169 @@
+import { HttpError } from './errors.js';
+
+/**
+ * Single source of all tablet settings. The web UI builds its forms from it and the server validates input with it.
+ * Keys and defaults must match Prefs in App.kt. Labels are English keys for the dictionaries in public/i18n.
+ */
+const G = (group, fields) => fields.map((f) => ({ group, ...f }));
+export const SCHEMA = [
+  ...G('Browser', [
+    { key: 'url', type: 'url', def: '', label: 'Start page', help: 'For example http://homeassistant.local:8123' },
+    { key: 'zoom', type: 'int', def: 100, min: 25, max: 400, label: 'Zoom (%)' },
+    { key: 'idleReturnSec', type: 'int', def: 0, min: 0, max: 86400, label: 'Return to the start screen after inactivity (seconds)', help: '0 is off. Also returns from other apps in the kiosk.' },
+    { key: 'autoReloadMin', type: 'int', def: 0, min: 0, max: 10080, label: 'Reload the page periodically (minutes)', help: '0 is off' },
+    { key: 'loadTimeoutSec', type: 'int', def: 20, min: 5, max: 300, label: 'Maximum load time (seconds)' },
+    { key: 'retrySec', type: 'int', def: 10, min: 2, max: 600, label: 'Wait before retrying (seconds)' },
+    { key: 'allowedHosts', type: 'hosts', def: [], label: 'Allowed websites', help: 'Host names, separated by commas. Empty allows everything; the start page is always allowed.' },
+    { key: 'userAgent', type: 'text', def: '', max: 500, label: 'User agent', help: 'Empty uses the Android default' },
+    { key: 'autoplay', type: 'bool', def: true, label: 'Play audio and video automatically' },
+    { key: 'webCamera', type: 'bool', def: true, label: 'Start page may use the camera (https only)' },
+    { key: 'webMicrophone', type: 'bool', def: true, label: 'Start page may use the microphone (https only)' },
+  ]),
+  ...G('Kiosk', [
+    { key: 'kiosk', type: 'bool', def: false, label: 'Kiosk mode on' },
+    { key: 'kioskMode', type: 'choice', def: 'page', options: { page: 'Start page only', launcher: 'Menu with several apps' }, label: 'Kiosk shows' },
+    { key: 'allowedApps', type: 'packages', def: [], label: 'Apps in the kiosk', help: 'Package names, separated by commas. They appear in the menu in this order.' },
+    { key: 'launcherLinks', type: 'links', def: [], label: 'Web pages in the menu', help: 'One per line: Name | https://address' },
+    { key: 'launcherTitle', type: 'text', def: '', max: 60, label: 'Title above the menu' },
+    { key: 'pin', type: 'pin', def: '', label: 'PIN for the admin menu', help: '4 to 12 digits. Empty in a profile gives every tablet its own PIN.' },
+    { key: 'unlockTaps', type: 'int', def: 7, min: 3, max: 15, label: 'Number of taps that opens the admin menu' },
+    { key: 'unlockCorner', type: 'choice', def: 'tl', options: { tl: 'Top left', tr: 'Top right', bl: 'Bottom left', br: 'Bottom right' }, label: 'Corner for the admin menu' },
+    { key: 'unlockMinutes', type: 'int', def: 0, min: 0, max: 1440, label: 'Lock again after unlocking (minutes)', help: '0 never locks automatically' },
+    { key: 'unlockPersistent', type: 'bool', def: false, label: 'Stay unlocked after a restart' },
+    { key: 'showStatusBar', type: 'bool', def: false, label: 'Show status bar with clock and battery' },
+    { key: 'powerMenu', type: 'bool', def: false, label: 'Allow the power menu' },
+  ]),
+  ...G('Apps', [
+    { key: 'requiredApps', type: 'packages', def: [], label: 'Apps to install and keep up to date', help: 'Package names of APKs that you uploaded under Updates & apps' },
+    { key: 'removedApps', type: 'packages', def: [], label: 'Apps to uninstall', help: 'Package names. Apps that came with the tablet can only be hidden.' },
+    { key: 'hiddenApps', type: 'packages', def: [], label: 'Apps to hide', help: 'Package names. Hidden apps cannot be started and keep their data.' },
+    { key: 'autoUpdate', type: 'bool', def: false, label: 'Update the MDM app automatically' },
+  ]),
+  ...G('Screen', [
+    { key: 'keepScreenOn', type: 'bool', def: true, label: 'Keep the screen on' },
+    { key: 'screenTimeoutSec', type: 'int', def: 0, min: 0, max: 86400, label: 'Screen off after (seconds)', help: '0 keeps the setting of the tablet. Only works when "Keep the screen on" is off.' },
+    { key: 'screenOnAt', type: 'time', def: '', label: 'Turn the screen on daily at', help: 'Empty is off' },
+    { key: 'screenOffAt', type: 'time', def: '', label: 'Turn the screen off daily at', help: 'Empty is off' },
+    { key: 'orientation', type: 'choice', def: 'auto', options: { auto: 'Automatic', landscape: 'Landscape', portrait: 'Portrait', landscapeFlip: 'Landscape, upside down', portraitFlip: 'Portrait, upside down' }, label: 'Orientation' },
+    { key: 'autoBrightness', type: 'bool', def: false, label: 'Automatic brightness', help: 'Setting the brightness by hand only works when this is off' },
+  ]),
+  ...G('Motion and proximity', [
+    { key: 'motionEnabled', type: 'bool', def: false, label: 'Detect motion with the camera', help: 'The tablet compares the images itself; they are not stored or sent. Does not work when the camera is disabled.' },
+    { key: 'motionWake', type: 'bool', def: true, label: 'Turn the screen on when the camera sees motion' },
+    { key: 'proximityWake', type: 'bool', def: false, label: 'Turn the screen on by proximity (proximity sensor)', help: 'Reacts within a few centimetres, for example to a hand in front of the screen. Not every tablet has this sensor.' },
+    { key: 'motionOffSec', type: 'int', def: 0, min: 0, max: 86400, label: 'Screen off without motion, proximity or touch (seconds)', help: '0 is off; otherwise at least 10. Works when the camera or the proximity sensor is on.' },
+    { key: 'motionSensitivity', type: 'int', def: 60, min: 1, max: 100, label: 'Camera sensitivity (%)', help: 'Lower this if the screen turns on for no reason' },
+    { key: 'motionCamera', type: 'choice', def: 'front', options: { front: 'Front', back: 'Back' }, label: 'Camera' },
+    { key: 'motionFrom', type: 'time', def: '', label: 'Only wake from', help: 'Fill in both times, or leave them empty for the whole day' },
+    { key: 'motionUntil', type: 'time', def: '', label: 'Only wake until' },
+    { key: 'motionOnBattery', type: 'bool', def: false, label: 'Also use the camera without a charger', help: 'Uses a lot of battery' },
+  ]),
+  ...G('Remote management', [
+    { key: 'remoteEnabled', type: 'bool', def: true, label: 'Allow remote screen' },
+    { key: 'remoteNotice', type: 'bool', def: false, label: 'Show a notice on the tablet when someone is watching' },
+    { key: 'remoteQuality', type: 'int', def: 65, min: 20, max: 95, label: 'Image quality (%)' },
+    { key: 'remoteMaxSide', type: 'int', def: 1280, min: 480, max: 2560, label: 'Maximum image width (pixels)' },
+    { key: 'remoteIntervalMs', type: 'int', def: 340, min: 340, max: 10000, label: 'Time between images (milliseconds)' },
+    { key: 'filesEnabled', type: 'bool', def: true, label: 'Allow file management' },
+  ]),
+  ...G('Tablet', [
+    { key: 'timeZone', type: 'zone', def: '', label: 'Time zone', help: 'For example Europe/Amsterdam. Empty lets the tablet choose.' },
+    { key: 'speechLanguage', type: 'lang', def: 'en-US', label: 'Language for spoken text', help: 'For example en-US or nl-NL' },
+    { key: 'stateIntervalSec', type: 'int', def: 60, min: 10, max: 3600, label: 'Refresh status every (seconds)' },
+    { key: 'stayConnected', type: 'bool', def: true, label: 'Stay reachable with the screen off while charging' },
+  ]),
+  ...G('Android updates', [
+    { key: 'systemUpdates', type: 'choice', def: 'default', options: { default: 'Tablet decides', automatic: 'Install as soon as possible', windowed: 'Install within the time window', postpone: 'Postpone for 30 days' }, label: 'Android updates', help: 'The tablet restarts by itself when an update needs it' },
+    { key: 'updateFrom', type: 'time', def: '02:00', required: true, label: 'Time window from' },
+    { key: 'updateUntil', type: 'time', def: '05:00', required: true, label: 'Time window until' },
+    { key: 'freezeFrom', type: 'monthday', def: '', label: 'No updates from (month-day)', help: 'Every year, for example 12-15. At most 90 days; empty is off.' },
+    { key: 'freezeUntil', type: 'monthday', def: '', label: 'No updates until (month-day)' },
+  ]),
+  ...G('Compliance', [
+    { key: 'complyEnabled', type: 'bool', def: true, label: 'Check compliance' },
+    { key: 'complyAgent', type: 'bool', def: true, label: 'MDM app must be up to date' },
+    { key: 'complyApps', type: 'bool', def: true, label: 'Apps, files, wifi and certificates must match the profile' },
+    { key: 'complyPermissions', type: 'bool', def: true, label: 'Device Owner and permissions must be in order' },
+    { key: 'complyKiosk', type: 'bool', def: true, label: 'Kiosk must be locked when it is on' },
+    { key: 'complySecure', type: 'bool', def: false, label: 'Connection must be encrypted (https)' },
+    { key: 'complyDebugging', type: 'bool', def: false, label: 'USB debugging must be off' },
+    { key: 'complyMinSdk', type: 'choice', def: 'any', options: { any: 'Any version', sdk33: 'Android 13', sdk34: 'Android 14', sdk35: 'Android 15', sdk36: 'Android 16' }, label: 'Oldest allowed Android version' },
+    { key: 'complyPatchDays', type: 'int', def: 0, min: 0, max: 3650, label: 'Security patch at most this old (days)', help: '0 is off' },
+    { key: 'complySeenDays', type: 'int', def: 7, min: 0, max: 365, label: 'Must have been online in the last (days)', help: '0 is off' },
+  ]),
+  ...G('E-mail alerts', [
+    { key: 'alertOfflineMin', type: 'int', def: 15, min: 0, max: 10080, label: 'Offline longer than (minutes)', help: '0 is off, below as well. Set up the mail server under Settings.' },
+    { key: 'alertBatteryLow', type: 'int', def: 20, min: 0, max: 90, label: 'Battery below (%) and not charging' },
+    { key: 'alertBatteryTemp', type: 'int', def: 45, min: 0, max: 80, label: 'Battery warmer than (°C)' },
+    { key: 'alertStorageFree', type: 'int', def: 5, min: 0, max: 50, label: 'Free storage below (%)' },
+    { key: 'alertUnpluggedMin', type: 'int', def: 0, min: 0, max: 10080, label: 'Not charging longer than (minutes)' },
+    { key: 'alertUpdateFailed', type: 'bool', def: true, label: 'Installation or update failed' },
+    { key: 'alertUnlocked', type: 'bool', def: false, label: 'Kiosk unlocked with the PIN' },
+    { key: 'alertCompliance', type: 'bool', def: false, label: 'Tablet not compliant for more than 10 minutes' },
+  ]),
+  ...G('Restrictions', [
+    { key: 'blockCamera', type: 'bool', def: false, label: 'Disable the camera for the whole tablet' },
+    { key: 'blockUsbTransfer', type: 'bool', def: false, label: 'Block file transfer over USB' },
+    { key: 'blockSafeBoot', type: 'bool', def: false, label: 'Block safe mode' },
+    { key: 'blockFactoryReset', type: 'bool', def: false, label: 'Block factory reset from the settings' },
+    { key: 'blockInstall', type: 'bool', def: false, label: 'Block installing apps by hand' },
+    { key: 'blockWifiConfig', type: 'bool', def: false, label: 'Block changing wifi by hand' },
+    { key: 'blockDebugging', type: 'bool', def: false, label: 'Block USB debugging', help: 'Setting up or repairing over USB is then no longer possible' },
+  ]),
+];
+
+const FIELDS = new Map(SCHEMA.map((f) => [f.key, f]));
+/** Settings that hold a list; several profiles add to them. */
+export const LISTS = new Set(SCHEMA.filter((f) => Array.isArray(f.def)).map((f) => f.key));
+export const DEFAULTS = Object.fromEntries(SCHEMA.map((f) => [f.key, f.def]));
+
+const list = (re) => (v) => Array.isArray(v) && v.length <= 50 && v.every((x) => typeof x === 'string' && re.test(x));
+const str = (re) => (v, f) => typeof v === 'string' && (v === '' ? !f.required : re.test(v));
+const zoneOk = (v) => {
+  try {
+    return typeof v === 'string' && (v === '' || !!new Intl.DateTimeFormat('en', { timeZone: v }));
+  } catch {
+    return false;
+  }
+};
+/** Day of a year without 29 February, or NaN. */
+const dayOfYear = (v) => {
+  const [m, d] = v.split('-').map(Number);
+  const t = new Date(Date.UTC(2001, m - 1, d));
+  return t.getUTCMonth() === m - 1 && t.getUTCDate() === d ? (t - Date.UTC(2001, 0, 1)) / 86400_000 : NaN;
+};
+const TYPES = {
+  bool: (v) => typeof v === 'boolean',
+  int: (v, f) => Number.isInteger(v) && v >= f.min && v <= f.max,
+  text: (v, f) => typeof v === 'string' && v.length <= f.max && !/[\r\n]/.test(v),
+  choice: (v, f) => typeof v === 'string' && Object.hasOwn(f.options, v),
+  url: str(/^https?:\/\/[^\s]{1,2000}$/i),
+  pin: str(/^\d{4,12}$/),
+  time: str(/^([01]\d|2[0-3]):[0-5]\d$/),
+  monthday: (v) => typeof v === 'string' && (v === '' || (/^\d\d-\d\d$/.test(v) && !Number.isNaN(dayOfYear(v)))),
+  lang: str(/^[a-z]{2,3}(-[A-Z]{2})?$/),
+  zone: zoneOk,
+  packages: list(/^\w+(\.\w+)+$/),
+  hosts: list(/^[a-z0-9.-]{1,253}$/i),
+  links: list(/^[^|\r\n]{1,40}\|\s*https?:\/\/[^\s|]{1,1000}$/i),
+};
+
+export function validateConfig(patch) {
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new HttpError(400, 'Invalid settings');
+  for (const [k, v] of Object.entries(patch)) {
+    const f = FIELDS.get(k);
+    if (!f) throw new HttpError(400, 'Unknown setting: {key}', { params: { key: k } });
+    if (!TYPES[f.type](v, f)) throw new HttpError(400, 'Invalid value for "{$field}"', { params: { $field: f.label } });
+  }
+  return patch;
+}
+
+/** Rules that involve more than one setting; `c` is the complete configuration. */
+export function validateCombination(c) {
+  if (!c.freezeFrom !== !c.freezeUntil) throw new HttpError(400, 'Fill in both dates for the period without updates');
+  // Android refuses longer periods.
+  if (c.freezeFrom && (dayOfYear(c.freezeUntil) - dayOfYear(c.freezeFrom) + 365) % 365 >= 90) throw new HttpError(400, 'The period without updates can be at most 90 days');
+  if (c.systemUpdates === 'windowed' && c.updateFrom === c.updateUntil) throw new HttpError(400, 'Start and end of the update window must differ');
+  const both = c.requiredApps.find((p) => c.removedApps.includes(p) || c.hiddenApps.includes(p));
+  if (both) throw new HttpError(400, '{package} cannot be both installed and removed or hidden', { params: { package: both } });
+}

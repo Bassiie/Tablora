@@ -1,0 +1,59 @@
+import { HttpError } from './errors.js';
+
+const pct = (v) => {
+  const n = Math.round(Number(v));
+  if (!Number.isFinite(n) || n < 0 || n > 100) throw new HttpError(400, 'Value must be between 0 and 100');
+  return n;
+};
+const text = (v) => {
+  if (typeof v !== 'string' || !v.trim()) throw new HttpError(400, 'Text is missing');
+  return v.slice(0, 1000);
+};
+const pkg = (v) => {
+  if (!/^[\w.]+$/.test(v || '')) throw new HttpError(400, 'Invalid package name');
+  return v;
+};
+const httpUrl = (v) => {
+  if (!/^https?:\/\/\S+$/i.test(v || '')) throw new HttpError(400, 'Only http(s) addresses are allowed');
+  return v;
+};
+
+/** The only commands the web UI and Home Assistant can give: [required permission, arguments]. */
+const none = () => ({});
+export const ACTIONS = {
+  reload: ['control', none],
+  home: ['control', none],
+  screen: ['control', (a) => ({ on: a.on === true })],
+  brightness: ['control', (a) => ({ value: pct(a.value) })],
+  volume: ['control', (a) => ({ value: pct(a.value) })],
+  speak: ['control', (a) => ({ text: text(a.text) })],
+  message: ['control', (a) => ({ text: text(a.text) })],
+  reboot: ['control', none],
+  loadUrl: ['config', (a) => ({ url: httpUrl(a.url) })],
+  clearWebData: ['config', none],
+  relock: ['config', none],
+  releaseOwner: ['admin', none],
+  wipe: ['admin', none],
+  diagnostics: ['config', none],
+  'apps.list': ['apps', none],
+  'apps.open': ['apps', (a) => ({ package: pkg(a.package) })],
+  'apps.uninstall': ['apps', (a) => ({ package: pkg(a.package) })],
+  'fs.list': ['files', (a) => ({ path: String(a.path || '') })],
+  'fs.mkdir': ['files', (a) => ({ path: text(a.path) })],
+  'fs.delete': ['files', (a) => ({ path: text(a.path) })],
+  'fs.rename': ['files', (a) => ({ path: text(a.path), to: text(a.to) })],
+};
+export const QUIET = new Set(['apps.list', 'fs.list', 'diagnostics']); // read only, not in the log
+
+export function actionPermission(action) {
+  if (!Object.hasOwn(ACTIONS, action)) throw new HttpError(400, 'Unknown command');
+  return ACTIONS[action][0];
+}
+
+/** Checks the arguments, also before a command goes into the queue. */
+export const actionArgs = (action, args) => ACTIONS[action][1](args || {});
+
+export function runAction(devices, id, action, args = {}) {
+  actionPermission(action);
+  return devices.send(id, action, actionArgs(action, args), action === 'diagnostics' ? 45000 : undefined);
+}

@@ -1,0 +1,705 @@
+import fs from 'node:fs';
+import http from 'node:http';
+import https from 'node:https';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { pipeline } from 'node:stream/promises';
+import express from 'express';
+import QRCode from 'qrcode';
+import { WebSocketServer } from 'ws';
+import { Store, randomToken } from './store.js';
+import { Auth, PERMISSIONS, can } from './auth.js';
+import { AGENT_PACKAGE, Devices } from './devices.js';
+import { Enrollments } from './enrollment.js';
+import { HttpError } from './errors.js';
+import { readApk } from './apk.js';
+import { SCHEMA } from './schema.js';
+import { Settings } from './settings.js';
+import { Tls } from './tls.js';
+import { Backups } from './backup.js';
+import { Alerts, Mailer } from './alerts.js';
+import { QUIET, actionArgs, actionPermission, runAction } from './actions.js';
+import { ONCE, QUEUEABLE, Queue } from './queue.js';
+import { Rollouts } from './rollouts.js';
+import { Software } from './software.js';
+import { Resources } from './resources.js';
+import { History } from './history.js';
+import { LANGUAGES, translate } from './i18n.js';
+import { HomeAssistant, testMqtt } from './mqtt.js';
+import { fromLocalNetwork } from './network.js';
+
+const PUBLIC = path.join(import.meta.dirname, '..', 'public');
+const TRANSFER_WAIT = 20000;
+const TRANSFER_MAX = 60 * 60 * 1000;
+const INPUTS = new Set(['input.tap', 'input.path', 'input.key', 'input.text']);
+
+/**
+ * `tls`: also serve https. `httpsPort` is the port as browsers see it. `allowHttp`: allow management over unencrypted http.
+ * `adminPassword`: create the account "admin" and skip the setup page.
+ */
+export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls, httpsPort = 8443, allowHttp = !useTls, mailDelay }) {
+  const store = new Store(dataDir);
+  const auth = new Auth(store);
+  await auth.init(adminPassword);
+  const settings = new Settings(store);
+  const tls = useTls ? new Tls(dataDir) : null;
+  /** Fingerprint only if the address leads straight to us and uses our own certificate. */
+  const ownCert = () => !!tls?.own && !settings.all.trustProxy; // behind a proxy, tablets see the certificate of the proxy
+  const trust = (url) => (ownCert() && url === settings.all.httpsUrl ? { pin: tls.pin, httpUrl: settings.all.httpUrl } : {});
+  const enrollments = new Enrollments(store, trust);
+  const devices = new Devices(store, enrollments);
+  const mailer = new Mailer(store, settings, mailDelay);
+  const alerts = new Alerts(store, devices, mailer, settings);
+  const queue = new Queue(store, devices);
+  const rollouts = new Rollouts(store, devices, (msg, params) => alerts.event(msg, params));
+  const software = new Software(store, devices, rollouts);
+  const { resources } = devices;
+  const homeAssistant = new HomeAssistant(devices, store, settings);
+  const history = new History(dataDir, devices);
+  const backups = new Backups(store, settings, tls, backupDir || path.join(dataDir, 'backups'));
+  const transfers = new Map();
+  const app = express();
+  app.disable('x-powered-by');
+  /** Puts the settings of the server into effect, at the start and after every change. */
+  const applySettings = async () => {
+    app.set('trust proxy', settings.all.trustProxy ? 1 : false);
+    await tls?.load(settings.certNames());
+    homeAssistant.apply().catch((e) => console.error('MQTT', e));
+  };
+  await applySettings();
+  app.use((req, res, next) => {
+    res.set({
+      'X-Content-Type-Options': 'nosniff',
+      'X-Frame-Options': 'DENY',
+      'Referrer-Policy': 'no-referrer',
+      'Content-Security-Policy': "default-src 'self'; img-src 'self' blob: data:; connect-src 'self' ws: wss:; frame-ancestors 'none'",
+    });
+    next();
+  });
+  // Management over https only; tablets and the setup wizard may use http as well.
+  app.use((req, res, next) => {
+    if (req.secure || allowHttp || /^\/(device|enroll)\//.test(req.path)) return next();
+    if (req.path.startsWith('/api/') || req.method !== 'GET') throw new HttpError(403, 'Open the admin page over https');
+    const host = req.hostname?.includes(':') && !req.hostname.startsWith('[') ? `[${req.hostname}]` : req.hostname;
+    res.redirect(302, `https://${host}:${httpsPort}${req.originalUrl}`);
+  });
+  app.use(express.static(PUBLIC));
+  const json = express.json({ limit: '256kb' });
+
+  // ---------- tablet side ----------
+  app.post('/device/enroll', json, (req, res) => res.json(devices.enroll(req.body || {})));
+
+  // The setup wizard cannot log in: the enrollment code in the address gives access to the MDM app only.
+  app.get('/enroll/:token/tablora.apk', (req, res) => {
+    const r = enrollments.valid(req.params.token) && store.latest(AGENT_PACKAGE, true);
+    if (!r) throw new HttpError(404, 'Not found');
+    res.type('application/vnd.android.package-archive').sendFile(path.resolve(store.apkPath(r)));
+  });
+
+  const deviceAuth = (req, res, next) => {
+    req.deviceId = devices.authenticate(req);
+    next(req.deviceId ? undefined : new HttpError(401, 'Unknown tablet'));
+  };
+  app.get('/device/ping', deviceAuth, (req, res) => res.json({ ok: true }));
+  const release = (id) => {
+    const r = store.data.releases.find((x) => x.id === id);
+    if (!r) throw new HttpError(404, 'APK not found');
+    return r;
+  };
+  const takeTransfer = (req, kind) => {
+    const t = transfers.get(req.params.id);
+    if (!t || t.kind !== kind || t.deviceId !== req.deviceId) throw new HttpError(404, 'Transfer not found');
+    transfers.delete(req.params.id);
+    clearTimeout(t.timer);
+    return t;
+  };
+  app.get('/device/releases/:id/apk', deviceAuth, (req, res) =>
+    res.sendFile(path.resolve(store.apkPath(release(req.params.id)))));
+  app.get('/device/files/:id', deviceAuth, (req, res) =>
+    res.sendFile(path.resolve(store.filePath(resources.allowed(req.deviceId, req.params.id)))));
+
+  // Tablet delivers a file; it streams straight to the browser.
+  app.put('/device/transfers/:id', deviceAuth, async (req, res) => {
+    const { peer } = takeTransfer(req, 'download');
+    if (req.headers['content-length']) peer.set('Content-Length', req.headers['content-length']);
+    peer.attachment(req.query.name || 'file');
+    await pipeline(req, peer);
+    res.sendStatus(204);
+  });
+  // Tablet fetches a file that the browser is uploading.
+  app.get('/device/transfers/:id', deviceAuth, async (req, res) => {
+    const { peer } = takeTransfer(req, 'upload');
+    if (peer.headers['content-length']) res.set('Content-Length', peer.headers['content-length']);
+    await pipeline(peer, res);
+  });
+
+  // ---------- management ----------
+  // Changes need our own header: together with SameSite=Strict this prevents CSRF.
+  app.use('/api', (req, res, next) => {
+    if (req.method !== 'GET' && req.headers['x-mdm'] !== '1') throw new HttpError(403, 'Request refused');
+    next();
+  });
+  const startSession = (req, res, { sid, maxAge }) => res.cookie('mdm_sid', sid, { httpOnly: true, sameSite: 'strict', maxAge, secure: req.secure });
+  app.post('/api/login', json, async (req, res) => {
+    const r = await auth.login(req.ip, req.body?.username, req.body?.password, req.body?.code);
+    store.audit(r.user.username, 'Logged in', req.ip);
+    startSession(req, res, r);
+    res.json({ ok: true });
+  });
+  // A new server has no users yet: whoever is on the home network creates the first administrator.
+  app.get('/api/setup', (req, res) => res.json({ needed: auth.needsSetup, allowed: fromLocalNetwork(req) }));
+  app.post('/api/setup', json, async (req, res) => {
+    if (!auth.needsSetup) throw new HttpError(409, 'This server has already been set up');
+    if (!fromLocalNetwork(req)) throw new HttpError(403, 'The first setup is only possible from your own network');
+    const { language } = req.body || {};
+    if (language !== undefined) settings.merged({ language });
+    const user = await auth.first(req.body || {});
+    if (language !== undefined) {
+      user.language = language;
+      settings.save({ language });
+    }
+    store.data.setup = true; // the other steps follow; see /api/setup/finish
+    store.audit(user.username, 'Set up this server', req.ip);
+    store.flush();
+    startSession(req, res, auth.session(user));
+    res.json({ ok: true });
+  });
+  app.use('/api', (req, res, next) => {
+    req.user = auth.user(auth.sid(req));
+    next(req.user ? undefined : new HttpError(401, 'Not logged in'));
+  });
+
+  const mustSetup = (user) => settings.all.require2fa && !user.totp;
+  // Required two-factor authentication: until it is set up, only the own account is available.
+  app.use('/api', (req, res, next) => {
+    if (!mustSetup(req.user) || req.path === '/logout' || req.path.startsWith('/me/')) return next();
+    if (req.path === '/overview') return res.json({ me: auth.view(req.user), mustSetup2fa: true });
+    throw new HttpError(403, 'Set up two-factor authentication first');
+  });
+
+  const adminOnly = (req, res, next) => next(req.user.admin ? undefined : new HttpError(403, 'Administrators only'));
+  /** A tablet that is not assigned gives the same answer as an unknown one. */
+  const allow = (req, permission) => {
+    const { id } = req.params;
+    const d = devices.get(id);
+    if (!can(req.user, id)) throw new HttpError(404, 'Tablet not found');
+    if (permission && !can(req.user, id, permission)) throw new HttpError(403, 'You do not have permission for this');
+    return d;
+  };
+  const allowed = (permission) => (req, res, next) => {
+    allow(req, permission);
+    next();
+  };
+  const log = (req, action, target, params) => store.audit(req.user.username, action, target, params);
+
+  /** The configuration contains the PIN, so it only goes to people who may change it. */
+  const deviceView = (user, id) => {
+    const v = devices.view(id);
+    if (!can(user, id, 'config')) {
+      delete v.config;
+      delete v.overrides;
+      delete v.base;
+      delete v.from;
+    }
+    return v;
+  };
+
+  app.post('/api/logout', (req, res) => {
+    const sid = auth.sid(req);
+    auth.sessions.delete(sid);
+    kick((c) => c.sid === sid);
+    res.clearCookie('mdm_sid').json({ ok: true });
+  });
+  app.patch('/api/me', json, (req, res) => {
+    if (!LANGUAGES.includes(req.body?.language)) throw new HttpError(400, 'Unknown language');
+    req.user.language = req.body.language;
+    store.flush();
+    res.json(auth.view(req.user));
+  });
+  app.post('/api/me/password', json, async (req, res) => {
+    await auth.changeOwn(req.user, auth.sid(req), req.body?.current, req.body?.next);
+    log(req, 'Changed own password');
+    res.json({ ok: true });
+  });
+  app.post('/api/me/2fa/begin', json, async (req, res) => {
+    const { secret, uri } = await auth.begin2fa(req.user, req.body?.password);
+    res.json({ secret, qr: await QRCode.toString(uri, { type: 'svg', margin: 3 }) });
+  });
+  app.post('/api/me/2fa/finish', json, (req, res) => {
+    const recovery = auth.finish2fa(req.user, auth.sid(req), req.body?.code);
+    log(req, 'Turned on two-factor authentication');
+    res.json({ recovery });
+  });
+  app.post('/api/me/2fa/stop', json, async (req, res) => {
+    await auth.stop2fa(req.user, req.body?.password, req.body?.code);
+    log(req, 'Turned off two-factor authentication');
+    res.json({ ok: true });
+  });
+  app.get('/api/overview', ({ user }, res) => {
+    const { admin } = user;
+    res.json({
+      me: auth.view(user),
+      devices: Object.keys(store.data.devices).filter((id) => can(user, id)).map((id) => deviceView(user, id)),
+      profiles: store.data.profiles.map((p) => (admin || user.permissions.includes('config') ? Resources.view(p) : { id: p.id, name: p.name })),
+      releases: admin || user.permissions.includes('apps') ? store.data.releases : [],
+      schema: SCHEMA,
+      permissions: PERMISSIONS,
+      agentPackage: AGENT_PACKAGE,
+      httpsUrl: settings.all.httpsUrl,
+      ...(admin && store.data.setup && { setup: true }),
+      ...(admin && { users: auth.users.map(auth.view), enrollments: enrollments.views(), rollouts: store.data.rollouts, files: store.data.files }),
+    });
+  });
+
+  // ---------- administrators only ----------
+  app.post('/api/setup/finish', adminOnly, (req, res) => {
+    delete store.data.setup;
+    store.flush();
+    res.json({ ok: true });
+  });
+  app.get('/api/audit', adminOnly, (req, res) => res.json(store.data.audit.slice(-300).reverse()));
+  const settingsView = () => ({
+    ...settings.view(),
+    tls: tls && { own: ownCert(), ca: ownCert() && !!tls.ca, custom: tls.custom && { subject: tls.custom.subject, names: tls.custom.names, validTo: tls.custom.validTo } },
+    homeAssistant: homeAssistant.view(),
+    mail: { lastError: mailer.lastError, lastSent: mailer.lastSent, waiting: mailer.queue.length },
+    backupStatus: backups.status, backups: backups.list(),
+  });
+  app.get('/api/settings', adminOnly, (req, res) => res.json(settingsView()));
+  app.patch('/api/settings', adminOnly, json, async (req, res) => {
+    const { certificate, ...patch } = req.body || {}; // certificate: { cert, key } as PEM text, or null to go back to our own
+    if (patch.require2fa === true && !req.user.totp) throw new HttpError(400, 'Turn on two-factor authentication for your own account first');
+    const next = settings.merged(patch);
+    if (certificate !== undefined) {
+      if (!tls) throw new HttpError(400, 'This server does not use https');
+      if (certificate) tls.checkNew(certificate, next.httpsUrl && new URL(next.httpsUrl).hostname.replace(/^\[|\]$/g, ''));
+      tls.setCustom(certificate);
+    }
+    settings.save(patch);
+    await applySettings();
+    log(req, 'Changed server settings', Object.keys(req.body || {}).join(', '));
+    if (patch.language) devices.emit('reset'); // names in Home Assistant
+    kick((c) => mustSetup(auth.get(c.userId)));
+    res.json(settingsView());
+  });
+  app.post('/api/settings/testmail', adminOnly, json, async (req, res) => {
+    const { smtp } = settings.merged({ smtp: { ...req.body, enabled: true } });
+    try {
+      const text = (s) => translate(settings.all.language, s);
+      await mailer.deliver(smtp, `Tablora: ${text('test message')}`, `${text('The e-mail settings of Tablora work.')}\n`);
+    } catch (e) {
+      throw new HttpError(502, 'Sending failed: {reason}', { params: { reason: e.message } });
+    }
+    res.json({ ok: true });
+  });
+  app.get('/api/settings/mqtt', adminOnly, (req, res) => res.json(homeAssistant.view()));
+  app.post('/api/settings/testmqtt', adminOnly, json, async (req, res) => {
+    await testMqtt(settings.merged({ mqtt: { ...req.body, enabled: true } }).mqtt);
+    res.json({ ok: true });
+  });
+  app.get('/api/settings/ca.crt', adminOnly, (req, res) => {
+    if (!tls?.ca) throw new HttpError(404, 'There is no certificate of our own');
+    res.type('application/x-x509-ca-cert').attachment('tablora-ca.crt').send(tls.ca);
+  });
+
+  app.post('/api/backups', adminOnly, async (req, res) => {
+    log(req, 'Created backup', await backups.create());
+    res.json(settingsView());
+  });
+  app.get('/api/backups/:name', adminOnly, (req, res) => {
+    const file = backups.path(req.params.name);
+    log(req, 'Downloaded backup', req.params.name);
+    res.download(path.resolve(file), req.params.name, { dotfiles: 'allow' });
+  });
+  app.delete('/api/backups/:name', adminOnly, (req, res) => {
+    fs.rmSync(backups.path(req.params.name));
+    log(req, 'Deleted backup', req.params.name);
+    res.json(settingsView());
+  });
+  /** Replaces everything, users included: everyone has to log in again. */
+  const restore = async (req, res, file, passphrase, source) => {
+    const { username } = req.user;
+    const safety = await backups.restore(file, passphrase);
+    await applySettings();
+    auth.sessions.clear();
+    auth.pending.clear();
+    devices.disconnectAll();
+    kick(() => true);
+    devices.emit('reset');
+    store.audit(username, 'Restored backup', source);
+    store.flush();
+    res.clearCookie('mdm_sid').json({ ok: true, safety });
+  };
+  app.post('/api/backups/:name/restore', adminOnly, json, (req, res) =>
+    restore(req, res, backups.path(req.params.name), String(req.body?.passphrase || ''), req.params.name));
+  app.put('/api/restore', adminOnly, async (req, res) => {
+    const file = backups.uploadPath();
+    try {
+      await pipeline(req, fs.createWriteStream(file, { mode: 0o600 }));
+      let pw;
+      try {
+        pw = decodeURIComponent(req.headers['x-passphrase'] || '');
+      } catch {
+        throw new HttpError(400, 'Invalid passphrase');
+      }
+      await restore(req, res, file, pw, 'upload');
+    } finally {
+      fs.rmSync(file, { force: true });
+    }
+  });
+
+  app.post('/api/users', adminOnly, json, async (req, res) => {
+    const u = await auth.create(req.body || {});
+    log(req, 'Created user', u.username);
+    res.json(auth.view(u));
+  });
+  app.patch('/api/users/:id', adminOnly, json, async (req, res) => {
+    const u = await auth.update(req.params.id, req.body || {});
+    log(req, 'Changed user', u.username);
+    kick((c) => c.userId === u.id);
+    res.json(auth.view(u));
+  });
+  app.delete('/api/users/:id', adminOnly, (req, res) => {
+    const u = auth.remove(req.params.id);
+    log(req, 'Deleted user', u.username);
+    kick((c) => c.userId === u.id);
+    res.json({ ok: true });
+  });
+  app.post('/api/enrollments', adminOnly, json, async (req, res) => {
+    const e = await enrollments.create(req.body || {}, req.user.username);
+    log(req, 'Created enrollment code', e.name);
+    res.json(e);
+  });
+  app.delete('/api/enrollments/:id', adminOnly, (req, res) => {
+    enrollments.remove(req.params.id);
+    log(req, 'Withdrew enrollment code');
+    res.json({ ok: true });
+  });
+  app.post('/api/profiles', adminOnly, json, (req, res) => {
+    const p = devices.saveProfile(null, req.body || {});
+    log(req, 'Created profile', p.name);
+    res.json(Resources.view(p));
+  });
+  app.patch('/api/profiles/:id', adminOnly, json, (req, res) => {
+    const p = devices.saveProfile(req.params.id, req.body || {});
+    log(req, 'Changed profile', p.name);
+    res.json(Resources.view(p));
+  });
+  app.delete('/api/profiles/:id', adminOnly, (req, res) => {
+    log(req, 'Deleted profile', devices.removeProfile(req.params.id).name);
+    res.json({ ok: true });
+  });
+
+  // ---------- tablets ----------
+  app.patch('/api/devices/:id', json, (req, res) => {
+    const d = allow(req, 'config');
+    const { name, config, profileIds } = req.body || {};
+    if (config || profileIds !== undefined) devices.setConfig(d.id, config, profileIds);
+    if (name !== undefined) devices.rename(d.id, name);
+    log(req, 'Changed settings', d.name);
+    res.json(deviceView(req.user, d.id));
+  });
+  app.delete('/api/devices/:id', adminOnly, (req, res) => {
+    log(req, 'Deleted tablet', devices.get(req.params.id).name);
+    devices.remove(req.params.id);
+    res.json({ ok: true });
+  });
+  /** Moves a tablet to the https address; it tests the address first and otherwise stays on the old one. */
+  app.post('/api/devices/:id/move', adminOnly, async (req, res) => {
+    const d = devices.get(req.params.id);
+    const url = settings.all.httpsUrl;
+    if (!url) throw new HttpError(400, 'Fill in the https address under Settings first');
+    log(req, 'Moved tablet to https', d.name);
+    await devices.send(d.id, 'server', { url, pin: trust(url).pin || '' }, 30000);
+    res.json({ ok: true });
+  });
+  app.post('/api/devices/:id/actions/:action', json, async (req, res) => {
+    const { action } = req.params;
+    const permission = actionPermission(action);
+    const d = allow(req, permission === 'admin' ? undefined : permission);
+    if (permission === 'admin' && !req.user.admin) throw new HttpError(403, 'Administrators only');
+    const target = [d.name, req.body?.path || req.body?.package].filter(Boolean).join(', ');
+    const offline = () => req.query.queue && QUEUEABLE.has(action) && !devices.conns.has(d.id);
+    const enqueue = () => {
+      queue.add(d.id, action, actionArgs(action, req.body), req.user.username);
+      log(req, 'Command queued: {command}', target, { command: action });
+      res.json({ queued: true });
+    };
+    if (offline()) return enqueue();
+    if (!QUIET.has(action)) log(req, 'Command: {command}', target, { command: action });
+    try {
+      res.json({ data: await runAction(devices, d.id, action, req.body) });
+    } catch (e) {
+      // It takes a while to notice that a tablet is gone; the command may then be lost halfway.
+      if (e.status !== 504 || ONCE.has(action) || !store.data.devices[d.id] || !offline()) throw e;
+      enqueue();
+    }
+  });
+  app.post('/api/devices/:id/install/:release', async (req, res) => {
+    const d = allow(req, 'apps');
+    const r = release(req.params.release);
+    log(req, 'Installation of {package} {version}', d.name, { package: r.package, version: r.versionName });
+    if (!devices.conns.has(d.id)) {
+      queue.add(d.id, 'install', { releaseId: r.id, package: r.package }, req.user.username);
+      return res.json({ queued: true });
+    }
+    devices.install(d.id, r).catch(() => {}); // can take minutes; the result is shown with the tablet
+    res.json({ ok: true });
+  });
+
+  /** Registers the transfer, instructs the tablet and always cleans up, also after an error. */
+  const transfer = async (req, kind, cmd, peer) => {
+    const transferId = randomToken(18);
+    const timer = setTimeout(() => transfers.delete(transferId), TRANSFER_WAIT);
+    transfers.set(transferId, { deviceId: req.params.id, kind, peer, timer });
+    try {
+      await devices.send(req.params.id, cmd, { path: String(req.query.path || ''), transferId }, TRANSFER_MAX);
+    } finally {
+      clearTimeout(timer);
+      transfers.delete(transferId);
+    }
+  };
+  app.get('/api/devices/:id/file', allowed('files'), (req, res) => {
+    log(req, 'Downloaded file', `${devices.get(req.params.id).name}, ${req.query.path}`);
+    return transfer(req, 'download', 'fs.send', res);
+  });
+  app.put('/api/devices/:id/file', allowed('files'), async (req, res) => {
+    log(req, 'Uploaded file', `${devices.get(req.params.id).name}, ${req.query.path}`);
+    await transfer(req, 'upload', 'fs.receive', req);
+    res.json({ ok: true });
+  });
+
+  /** Stores an upload and returns its size and hash. */
+  const receive = async (req, file) => {
+    const hash = crypto.createHash('sha256');
+    let size = 0;
+    await pipeline(req, async function* (src) {
+      for await (const chunk of src) {
+        hash.update(chunk);
+        size += chunk.length;
+        yield chunk;
+      }
+    }, fs.createWriteStream(file));
+    return { size, sha256: hash.digest('hex') };
+  };
+  app.put('/api/releases', adminOnly, async (req, res) => {
+    const id = randomToken(9);
+    const file = store.apkPath({ id });
+    try {
+      const r = { id, ...(await receive(req, file)), uploadedAt: Date.now(), ...(await readApk(file)), ...(req.query.hold && { held: true }) };
+      const known = store.data.releases.find((x) => x.package === r.package);
+      if (r.package === AGENT_PACKAGE && known && known.cert !== r.cert) {
+        throw new HttpError(409, 'This MDM app is signed with a different key; tablets would refuse the update');
+      }
+      if (store.data.releases.some((x) => x.package === r.package && x.versionCode === r.versionCode)) {
+        throw new HttpError(409, '{package} version {code} already exists; raise the versionCode', { params: { package: r.package, code: r.versionCode } });
+      }
+      store.data.releases.push(r);
+      log(req, 'Added APK', `${r.package} ${r.versionName}`);
+      store.flush();
+      released();
+      res.json(r);
+    } catch (e) {
+      fs.rmSync(file, { force: true });
+      throw e;
+    }
+  });
+  /** After a change in the available apps: refresh the screens and bring tablets up to date. */
+  const released = () => {
+    Object.keys(store.data.devices).forEach((id) => devices.emit('change', id));
+    software.syncAll();
+  };
+  app.patch('/api/releases/:id', adminOnly, json, (req, res) => {
+    const r = release(req.params.id);
+    if (req.body?.held === false) {
+      if (rollouts.uses(r.id)) throw new HttpError(409, 'This APK is part of a rollout; stop it first');
+      delete r.held;
+      log(req, 'Released APK for automatic installation', `${r.package} ${r.versionName}`);
+      store.flush();
+      released();
+    }
+    res.json(r);
+  });
+  app.delete('/api/releases/:id', adminOnly, (req, res) => {
+    const r = release(req.params.id);
+    if (rollouts.uses(r.id)) throw new HttpError(409, 'This APK is part of a rollout; stop it first');
+    store.data.releases = store.data.releases.filter((x) => x !== r);
+    log(req, 'Deleted APK', `${r.package} ${r.versionName}`);
+    store.flush();
+    fs.rmSync(store.apkPath(r), { force: true });
+    released();
+    res.json({ ok: true });
+  });
+
+  app.post('/api/rollouts', adminOnly, json, (req, res) => {
+    const r = rollouts.create(req.body || {}, req.user.username);
+    log(req, 'Started rollout', `${r.package} ${r.versionName}`);
+    res.json(r);
+  });
+  app.post('/api/rollouts/:id/:action', adminOnly, (req, res) => {
+    const r = rollouts.control(req.params.id, req.params.action);
+    log(req, 'Rollout: {command}', `${r.package} ${r.versionName}`, { command: req.params.action });
+    res.json(r);
+  });
+
+  app.put('/api/files', adminOnly, async (req, res) => {
+    const f = { id: resources.newId(), name: path.basename(String(req.query.name || 'file').replaceAll('\\', '/')).slice(0, 200), uploadedAt: Date.now() };
+    try {
+      Object.assign(f, await receive(req, store.filePath(f)));
+      if (!f.size) throw new HttpError(400, 'The file is empty');
+    } catch (e) {
+      fs.rmSync(store.filePath(f), { force: true });
+      throw e;
+    }
+    resources.addFile(f);
+    log(req, 'Added file', f.name);
+    res.json(f);
+  });
+  app.delete('/api/files/:id', adminOnly, (req, res) => {
+    log(req, 'Deleted file', resources.removeFile(req.params.id).name);
+    res.json({ ok: true });
+  });
+
+  app.get('/api/devices/:id/history', allowed(), (req, res) => res.json(history.get(req.params.id)));
+  app.delete('/api/devices/:id/queue/:item', (req, res) => {
+    const d = allow(req);
+    const q = queue.list(d.id).find((x) => x.id === req.params.item);
+    if (q && queue.permission(q) !== 'admin') allow(req, queue.permission(q));
+    else if (q && !req.user.admin) throw new HttpError(403, 'Administrators only');
+    log(req, 'Command cancelled: {command}', d.name, { command: queue.remove(d.id, req.params.item).action });
+    res.json({ ok: true });
+  });
+  app.post('/api/devices/:id/sync', async (req, res) => {
+    const d = allow(req, 'config');
+    if (!devices.conns.has(d.id)) throw new HttpError(409, 'Tablet is offline');
+    software.tries.clear();
+    software.sync(d.id);
+    await resources.sync(d.id);
+    res.json({ ok: true });
+  });
+
+  app.use((err, req, res, next) => {
+    const status = err.status || 500;
+    if (status === 500) console.error(err);
+    if (res.headersSent) return res.destroy();
+    res.removeHeader('Content-Length');
+    res.removeHeader('Content-Disposition');
+    const internal = status === 500 && !err.extra?.shown;
+    const message = internal ? 'Internal error' : err.message;
+    res.status(status).json({ error: message, msg: (!internal && err.template) || message, params: err.params, ...err.extra });
+  });
+
+  // ---------- websockets ----------
+  const server = http.createServer(app);
+  const httpsServer = tls && https.createServer(tls.context, app);
+  if (httpsServer) tls.servers.add(httpsServer);
+  const servers = [server, httpsServer].filter(Boolean);
+  for (const s of servers) s.requestTimeout = 0; // large files over slow wifi
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 16 * 1024 * 1024 });
+  const uiClients = new Map(); // ws -> { sid, userId }
+  /** Closes screens of users whose permissions or session changed; the web UI connects again. */
+  function kick(match) {
+    for (const [ws, c] of uiClients) if (match(c)) ws.close(4003, 'permissions changed');
+  }
+  const deny = (socket) => socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
+
+  const upgrade = (req, socket, head) => {
+    socket.on('error', () => socket.destroy());
+    const { pathname } = new URL(req.url, 'http://x');
+    const secure = !!socket.encrypted || (settings.all.trustProxy && /https\s*$/.test(req.headers['x-forwarded-proto'] || ''));
+    if (pathname === '/device/ws') {
+      const id = devices.authenticate(req);
+      if (!id) return deny(socket);
+      return wss.handleUpgrade(req, socket, head, (ws) => devices.attach(id, ws, secure));
+    }
+    if (pathname === '/api/ws') {
+      let sameOrigin = false;
+      try {
+        sameOrigin = new URL(req.headers.origin).host === req.headers.host;
+      } catch { /* no valid Origin */ }
+      const sid = auth.sid(req);
+      const user = auth.user(sid);
+      if (!sameOrigin || !user || mustSetup(user) || !(secure || allowHttp)) return deny(socket);
+      return wss.handleUpgrade(req, socket, head, (ws) => attachUi(ws, sid, user.id));
+    }
+    deny(socket);
+  };
+  for (const s of servers) s.on('upgrade', upgrade);
+
+  function attachUi(ws, sid, userId) {
+    uiClients.set(ws, { sid, userId });
+    let watching = null;
+    const stop = () => {
+      if (watching) devices.unwatch(watching, ws);
+      watching = null;
+    };
+    ws.on('error', () => ws.terminate());
+    ws.on('close', () => {
+      stop();
+      uiClients.delete(ws);
+    });
+    ws.on('message', async (data) => {
+      try {
+        const m = JSON.parse(data.toString());
+        const user = auth.user(sid);
+        if (!user || mustSetup(user)) return ws.close(4003, 'session expired');
+        if (m.type === 'watch') {
+          stop();
+          const d = devices.get(m.device);
+          if (!can(user, d.id, 'remote')) throw new HttpError(403, 'You do not have permission for the remote screen');
+          store.audit(user.username, 'Opened remote screen', d.name);
+          watching = m.device;
+          await devices.watch(m.device, ws);
+        } else if (m.type === 'unwatch') stop();
+        else if (watching && INPUTS.has(m.type)) devices.cast(watching, m.type, m.args);
+      } catch (e) {
+        if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ type: 'error', message: e.template || e.message, params: e.params }));
+      }
+    });
+  }
+
+  const broadcast = (make) => {
+    for (const [ws, { sid }] of uiClients) {
+      const user = auth.user(sid);
+      const m = user && ws.readyState === ws.OPEN && make(user);
+      if (m) ws.send(JSON.stringify(m));
+    }
+  };
+  devices.on('change', (id) => broadcast((u) => can(u, id) && { type: 'device', device: deviceView(u, id) }));
+  devices.on('alerts', (id) => broadcast((u) => can(u, id) && { type: 'device', device: deviceView(u, id) }));
+  devices.on('removed', (id) => broadcast(() => ({ type: 'removed', id })));
+  devices.on('rollouts', () => broadcast((u) => u.admin && { type: 'rollouts', rollouts: store.data.rollouts }));
+  devices.on('frame', (id, frame) => {
+    for (const v of devices.viewers.get(id) || []) {
+      // Slow viewers skip images instead of falling behind.
+      if (v.readyState === v.OPEN && v.bufferedAmount < 500_000) v.send(frame, { binary: true });
+    }
+  });
+  const beat = setInterval(() => {
+    devices.heartbeat();
+    kick((c) => !auth.user(c.sid));
+  }, 25000);
+  const minute = setInterval(async () => {
+    history.tick();
+    rollouts.tick();
+    software.syncAll();
+    resources.syncAll();
+    const r = await backups.tick();
+    if (r?.error) alerts.event('daily backup failed: {reason}', { reason: r.error });
+  }, 60_000);
+  const daily = setInterval(() => {
+    tls?.load(settings.certNames()).catch((e) => console.error('Renewing the certificate failed', e));
+    const days = tls?.custom && !settings.all.trustProxy && Math.floor((tls.custom.validTo - Date.now()) / 86400_000);
+    if (typeof days === 'number' && days < 14) alerts.event('the certificate of the server expires in {days} day(s)', { days: Math.max(0, days) });
+  }, 24 * 3600_000);
+  server.on('close', () => {
+    [beat, minute, daily].forEach(clearInterval);
+    alerts.close();
+    homeAssistant.close();
+    httpsServer?.close();
+    httpsServer?.closeAllConnections();
+    wss.clients.forEach((c) => c.terminate());
+    store.close();
+  });
+  return { server, httpsServer, store, devices, auth, enrollments, settings, mailer, alerts, backups, tls, queue, rollouts, software, resources, history, homeAssistant, applySettings };
+}

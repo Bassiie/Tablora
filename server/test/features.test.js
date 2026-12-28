@@ -1,0 +1,332 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { once } from 'node:events';
+import WebSocket from 'ws';
+import 'reflect-metadata';
+import * as x509 from '@peculiar/x509';
+import { createApp } from '../src/app.js';
+import { LANGUAGES, translate } from '../src/i18n.js';
+import { SCHEMA } from '../src/schema.js';
+import { PERMISSIONS } from '../src/auth.js';
+
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tablora-'));
+test.after(() => fs.rmSync(root, { recursive: true, force: true }));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const until = async (f, what) => { for (let i = 0; i < 300; i++) { if (await f()) return; await sleep(10); } assert.fail(`takes too long: ${what || f}`); };
+const HOUR = 3600_000;
+
+async function start() {
+  const a = await createApp({ dataDir: fs.mkdtempSync(path.join(root, 'x')), adminPassword: 'secret123' });
+  a.server.listen(0, '127.0.0.1');
+  await once(a.server, 'listening');
+  const base = `http://127.0.0.1:${a.server.address().port}`;
+  const login = await fetch(`${base}/api/login`, { method: 'POST', headers: { 'X-MDM': '1', 'content-type': 'application/json' }, body: JSON.stringify({ username: 'admin', password: 'secret123' }) });
+  const cookie = login.headers.get('set-cookie').split(';')[0];
+  const api = async (method, url, body) => {
+    const r = await fetch(`${base}/api/${url}`, { signal: AbortSignal.timeout(5000), method, headers: { 'X-MDM': '1', cookie, 'content-type': 'application/json' }, body: body && (Buffer.isBuffer(body) ? body : JSON.stringify(body)) });
+    return { status: r.status, body: await r.json().catch(() => null) };
+  };
+  /** Fake tablet that keeps a list of installed apps; `on` can take over a command. */
+  const tablet = async (name, info = {}) => {
+    const code = await a.enrollments.create({ name, server: 'http://10.0.0.2:8080' }, 'test');
+    const r = a.devices.enroll({ token: code.token });
+    const t = { id: r.deviceId, seen: [], on: {}, info: { versionCode: 1, versionName: '1', packages: {}, features: ['sync'], ...info }, headers: { authorization: `Bearer ${r.deviceId}:${r.deviceToken}` } };
+    t.hello = () => t.ws.send(JSON.stringify({ type: 'hello', info: t.info }));
+    t.connect = async () => {
+      t.ws = new WebSocket(`${base.replace('http', 'ws')}/device/ws`, { headers: t.headers });
+      t.ws.on('message', async (raw) => {
+        const m = JSON.parse(raw);
+        t.seen.push(m);
+        if (!m.id) return;
+        let reply = { ok: true };
+        try {
+          const data = await t.on[m.cmd]?.(m.args);
+          if (data) reply.data = data;
+        } catch (e) { reply = { ok: false, error: e.message }; }
+        t.ws.send(JSON.stringify({ type: 'result', id: m.id, ...reply }));
+      });
+      await once(t.ws, 'open');
+      t.hello();
+      await until(() => a.devices.get(t.id).info.versionCode, 'hello');
+    };
+    t.close = async () => { t.ws.terminate(); await until(() => !a.devices.conns.has(t.id), 'offline'); };
+    t.got = (cmd) => t.seen.filter((m) => m.cmd === cmd);
+    /** Installs like the real app: says hello again with the new version. */
+    t.on.install = ({ releaseId, package: pkg }) => {
+      const { versionCode } = a.store.data.releases.find((x) => x.id === releaseId);
+      if (pkg === 'nl.tablora.agent') t.info.versionCode = versionCode; else t.info.packages[pkg] = versionCode;
+      setTimeout(t.hello, 20);
+    };
+    t.on['apps.uninstall'] = ({ package: pkg }) => { delete t.info.packages[pkg]; setTimeout(t.hello, 20); };
+    t.on.sync = () => ({ problems: [] });
+    await t.connect();
+    return t;
+  };
+  const release = (pkg, versionCode, extra) => {
+    const r = { id: `${pkg}-${versionCode}`, package: pkg, versionCode, versionName: String(versionCode), sha256: 'x', size: 1, cert: null, uploadedAt: 1, ...extra };
+    a.store.data.releases.push(r);
+    return r;
+  };
+  const stop = async () => { for (const c of a.devices.conns.values()) c.ws.terminate(); a.server.close(); a.server.closeAllConnections(); await once(a.server, 'close'); };
+  return { ...a, base, cookie, api, tablet, release, stop };
+}
+
+test('queue: commands for an offline tablet run later, once and in a safe order', async () => {
+  const s = await start();
+  const t = await s.tablet('Kitchen');
+  await t.close();
+  const act = (action, args, q = '?queue=1') => s.api('POST', `devices/${t.id}/actions/${action}${q}`, args);
+  assert.deepEqual((await act('reboot')).body, { queued: true });
+  assert.equal((await act('message', { text: 'hello' })).body.queued, true);
+  await act('volume', { value: 10 });
+  await act('volume', { value: 30 });
+  assert.equal((await act('message', { text: 'x' }, '')).status, 409, 'only with ?queue=1');
+  assert.equal((await act('fs.list', { path: '' })).status, 409, 'makes no sense later');
+  assert.equal((await act('volume', { value: 300 })).status, 400, 'checked right away');
+  const { queue } = s.devices.view(t.id);
+  assert.deepEqual(queue.map((q) => q.action), ['reboot', 'message', 'volume']);
+  assert.ok(!('args' in queue[0]));
+  await act('clearWebData');
+  const cancel = s.devices.view(t.id).queue.find((q) => q.action === 'clearWebData').id;
+  assert.equal((await s.api('DELETE', `devices/${t.id}/queue/${cancel}`)).status, 200);
+  await act('relock');
+  s.devices.get(t.id).queue.find((q) => q.action === 'relock').expiresAt = 1;
+  t.seen.length = 0;
+  await t.connect();
+  await until(() => t.got('reboot').length, 'reboot');
+  assert.deepEqual(t.seen.map((m) => m.cmd).filter((c) => !['config', 'sync'].includes(c)), ['message', 'volume', 'reboot']);
+  assert.equal(t.got('volume')[0].args.value, 30, 'only the last value counts');
+  await until(() => !s.devices.view(t.id).queue.length);
+  // The connection breaks while the command is on its way.
+  t.on.volume = t.on.reboot = () => new Promise(() => t.ws.terminate());
+  assert.equal((await act('volume', { value: 5 })).body.queued, true);
+  delete t.on.volume;
+  await t.connect();
+  await until(() => t.got('volume').at(-1).args.value === 5 && !s.devices.view(t.id).queue.length, 'repeated');
+  assert.equal((await act('reboot')).status, 504, 'never twice');
+  await s.stop();
+});
+
+test('apps per profile: install, update and remove by itself, without endless retries', async () => {
+  const s = await start();
+  s.release('nl.radio', 1);
+  s.release('nl.radio', 2, { held: true });
+  assert.equal((await s.api('PATCH', 'profiles/default', { name: 'Default', config: { requiredApps: ['nl.radio'], removedApps: ['nl.radio'] } })).status, 400);
+  assert.equal((await s.api('PATCH', 'profiles/default', { name: 'Default', config: { requiredApps: ['nl.radio'], removedApps: ['nl.game'] } })).status, 200);
+  const t = await s.tablet('Kitchen', { packages: { 'nl.game': 1 } });
+  await until(() => t.info.packages['nl.radio'] === 1 && !('nl.game' in t.info.packages), 'apps');
+  await sleep(60);
+  assert.equal(t.got('install').length, 1, 'a held version is not installed');
+  assert.equal((await s.api('PATCH', 'releases/nl.radio-2', { held: false })).status, 200);
+  await until(() => t.info.packages['nl.radio'] === 2, 'update');
+  t.on.install = () => { throw new Error('no space'); };
+  s.release('nl.radio', 3);
+  for (let i = 0; i < 3; i++) { t.hello(); await sleep(40); }
+  assert.equal(t.got('install').filter((m) => m.args.releaseId === 'nl.radio-3').length, 1, 'waits after a failure');
+  await s.stop();
+});
+
+test('staged rollout: test tablet first, pause on failures, then the rest', async () => {
+  const s = await start();
+  const r1 = s.release('nl.tablora.agent', 2, { held: true });
+  const ts = [];
+  for (const n of ['A', 'B', 'C', 'D']) ts.push(await s.tablet(n));
+  const [a, b, c, d] = ts;
+  const make = (body) => s.api('POST', 'rollouts', { releaseId: r1.id, percents: [50, 100], waitHours: 1, maxFailures: 0, ...body });
+  assert.equal((await make({ percents: [50, 20] })).status, 400);
+  assert.equal((await make({ first: ['nobody'] })).status, 400);
+  assert.equal((await make({ first: [d.id] })).status, 200);
+  assert.equal((await make()).status, 409, 'one rollout per app');
+  assert.equal((await s.api('DELETE', `releases/${r1.id}`)).status, 409);
+  const [r] = s.store.data.rollouts;
+  assert.deepEqual(r.stages, [1, 2, 4]);
+  await until(() => r.tablets[d.id].state === 'ok', 'test tablet');
+  assert.equal(a.got('install').length + b.got('install').length + c.got('install').length, 0);
+
+  a.on.install = () => { throw new Error('no space'); };
+  s.rollouts.tick(Date.now() + 0.5 * HOUR);
+  assert.equal(r.stage, 0, 'waiting time is not over');
+  s.rollouts.tick(Date.now() + 1.1 * HOUR);
+  await until(() => r.status === 'paused', 'pause');
+  assert.match(r.tablets[a.id].reason, /no space/);
+  assert.equal(b.got('install').length, 0);
+  assert.equal((await s.api('POST', `rollouts/${r.id}/nonsense`)).status, 400);
+
+  a.on.install = d.on.install && (({ releaseId }) => { a.info.versionCode = s.store.data.releases.find((x) => x.id === releaseId).versionCode; setTimeout(a.hello, 20); });
+  await s.api('POST', `rollouts/${r.id}/resume`);
+  await until(() => r.tablets[a.id].state === 'ok', 'retry');
+  await b.close();
+  await s.api('POST', `rollouts/${r.id}/next`);
+  await until(() => r.tablets[c.id].state === 'ok', 'last stage');
+  assert.equal(r.status, 'running', 'waits for the offline tablet');
+  await b.connect();
+  await until(() => r.status === 'done', 'done');
+  assert.ok(!r1.held, 'after a finished rollout everyone gets this version');
+
+  const r2 = s.release('nl.tablora.agent', 3, { held: true });
+  a.on.install = () => {};
+  await make({ releaseId: r2.id, first: [a.id] });
+  const [q] = s.store.data.rollouts;
+  await until(() => a.got('install').some((m) => m.args.releaseId === r2.id));
+  s.rollouts.tick(Date.now() + HOUR);
+  assert.equal(q.status, 'paused');
+  assert.equal(q.tablets[a.id].reason, 'No sign of life after the update');
+  await s.stop();
+});
+
+test('files, wifi and certificates per profile', async () => {
+  const s = await start();
+  const t = await s.tablet('Kitchen');
+  const other = await s.tablet('Hall');
+  assert.equal((await s.api('PUT', 'files?name=a.jpg', Buffer.from('picture'))).status, 200);
+  const [f] = (await s.api('GET', 'overview')).body.files;
+  assert.equal(f.sha256, crypto.createHash('sha256').update('picture').digest('hex'));
+  const alg = { name: 'ECDSA', namedCurve: 'P-256', hash: 'SHA-256' };
+  const cert = async (ca) => (await x509.X509CertificateGenerator.createSelfSigned({ name: 'CN=Home CA', keys: await crypto.webcrypto.subtle.generateKey(alg, true, ['sign', 'verify']), signingAlgorithm: alg, notBefore: new Date(), notAfter: new Date(Date.now() + 1e9), extensions: [new x509.BasicConstraintsExtension(ca)] }, crypto.webcrypto)).toString('pem');
+  const save = (body, id) => s.api(id ? 'PATCH' : 'POST', id ? `profiles/${id}` : 'profiles', { name: 'Wall', config: {}, ...body });
+  for (const path of ['../a', 'a/../b', '', 'a:b']) assert.equal((await save({ files: [{ fileId: f.id, path }] })).status, 400, path);
+  assert.equal((await save({ wifi: [{ ssid: 'home', security: 'wpa2', password: 'short' }] })).status, 400);
+  assert.equal((await save({ certs: [{ data: await cert(false) }] })).status, 400, 'not a CA');
+  const p = (await save({ files: [{ fileId: f.id, path: '/Pictures/a.jpg' }], wifi: [{ ssid: 'home', security: 'wpa2', password: 'secretwifi' }], certs: [{ data: await cert(true) }] })).body;
+  t.on.sync = () => ({ problems: [{ msg: 'Wifi network {ssid} is in use and was not removed', params: { ssid: 'old' } }] });
+  await s.api('PATCH', `devices/${t.id}`, { profileIds: [p.id, 'default'] });
+  await until(() => t.got('sync').at(-1)?.args.files.length === 1, 'sync');
+  const { args } = t.got('sync').at(-1);
+  assert.deepEqual([args.files[0].path, args.wifi[0].password, args.certs.length], ['Pictures/a.jpg', 'secretwifi', 1]);
+  const get = (who) => fetch(`${s.base}/device/files/${f.id}`, { headers: who.headers });
+  assert.equal(await (await get(t)).text(), 'picture');
+  assert.equal((await get(other)).status, 404, 'only for tablets with this profile');
+  await until(() => s.devices.view(t.id).compliance?.length ?? s.devices.get(t.id).sync, 'result');
+
+  const o = await s.api('GET', 'overview');
+  assert.ok(!JSON.stringify(o.body).includes('secretwifi'));
+  const view = o.body.profiles.find((x) => x.id === p.id);
+  assert.ok(view.wifi[0].passwordSet);
+  assert.equal((await save({ wifi: [{ ssid: 'home', security: 'wpa3', password: '' }], certs: [{ id: view.certs[0].id }] }, p.id)).status, 200);
+  assert.equal(s.devices.profile(p.id).wifi[0].password, 'secretwifi', 'empty keeps the password');
+  assert.equal((await s.api('DELETE', `files/${f.id}`)).status, 409, 'still in use');
+  await save({ files: [] }, p.id);
+  assert.equal((await s.api('DELETE', `files/${f.id}`)).status, 200);
+  assert.equal(fs.readdirSync(s.store.fileDir).length, 0);
+  await s.stop();
+});
+
+test('compliance and settings for Android updates', async () => {
+  const s = await start();
+  const set = (config) => s.api('PATCH', 'profiles/default', { name: 'Default', config });
+  assert.equal((await set({ systemUpdates: 'windowed', updateFrom: '02:00', updateUntil: '02:00' })).status, 400);
+  assert.equal((await set({ freezeFrom: '12-15', freezeUntil: '' })).status, 400);
+  assert.equal((await set({ freezeFrom: '02-30', freezeUntil: '03-01' })).status, 400);
+  assert.equal((await set({ freezeFrom: '11-01', freezeUntil: '02-15' })).status, 400, 'more than 90 days');
+  assert.equal((await set({ freezeFrom: '12-15', freezeUntil: '01-05' })).status, 200);
+  const t = await s.tablet('Kitchen', { adb: true, sdk: 33, android: '13', patch: '2020-01-01', deviceOwner: true, remote: true, files: true });
+  assert.equal(s.devices.view(t.id).compliance === null, !SCHEMA.find((f) => f.key === 'complyEnabled').def);
+  await set({ complyEnabled: true, complyDebugging: true, complyMinSdk: 'sdk34', complyPatchDays: 90, complyApps: true, requiredApps: ['nl.gone'] });
+  const found = s.devices.view(t.id).compliance.map((c) => c.msg);
+  for (const m of ['USB debugging is on', 'Android version is too old: {have}', 'Security patch is too old: {date}', 'App is missing and no APK was uploaded: {package}']) assert.ok(found.includes(m), m);
+  t.info = { ...t.info, adb: false, sdk: 35, patch: new Date().toISOString().slice(0, 10), packages: { 'nl.gone': 1 } };
+  t.hello();
+  await until(() => !s.devices.view(t.id).compliance.length, 'compliant');
+  await s.stop();
+});
+
+test('launcher settings, diagnostics and history', async () => {
+  const s = await start();
+  const set = (config) => s.api('PATCH', 'profiles/default', { name: 'Default', config });
+  assert.equal((await set({ kioskMode: 'launcher', launcherLinks: ['Radio | javascript:alert(1)'] })).status, 400);
+  assert.equal((await set({ kioskMode: 'launcher', launcherLinks: ['Radio'] })).status, 400);
+  assert.equal((await set({ kioskMode: 'launcher', launcherLinks: ['Radio | https://radio.test'], allowedApps: ['nl.radio'] })).status, 200);
+  const t = await s.tablet('Kitchen');
+  t.on.diagnostics = () => ({ checks: [{ name: 'Device Owner', ok: true }] });
+  assert.equal((await s.api('POST', `devices/${t.id}/actions/diagnostics`)).body.data.checks.length, 1);
+  assert.ok(Array.isArray((await s.api('GET', `devices/${t.id}/history`)).body));
+  await s.stop();
+});
+
+test('several profiles on one tablet', async () => {
+  const s = await start();
+  const f = (await s.api('PUT', 'files?name=a.jpg', Buffer.from('a'))).body;
+  const g = (await s.api('PUT', 'files?name=b.jpg', Buffer.from('b'))).body;
+  const make = async (name, body) => (await s.api('POST', 'profiles', { name, config: {}, ...body })).body;
+  const net = (ssid, password) => ({ ssid, security: 'wpa2', password });
+  const wifi = await make('Wifi', { wifi: [net('home', 'password-1'), net('guest', 'password-2')], files: [{ fileId: f.id, path: 'Pictures/a.jpg' }] });
+  const kiosk = await make('Kiosk', { config: { kiosk: true, zoom: 150, keepScreenOn: false, allowedApps: ['nl.a'], pin: '4321' } });
+  const extra = await make('Extra', { config: { requiredApps: ['nl.radio'], allowedApps: ['nl.b', 'nl.a'], keepScreenOn: true, zoom: 200 }, wifi: [net('home', 'password-3')], files: [{ fileId: g.id, path: 'pictures/A.jpg' }] });
+  const t = await s.tablet('Hall');
+  const put = (profileIds, config) => s.api('PATCH', `devices/${t.id}`, { profileIds, config });
+  const conf = () => s.devices.view(t.id).config;
+
+  for (const bad of [[], [kiosk.id, kiosk.id], ['nope'], 'default', [null]]) assert.equal((await put(bad)).status, 400, JSON.stringify(bad));
+  const ids = [kiosk.id, wifi.id, extra.id];
+  assert.equal((await put(ids)).status, 200);
+  assert.deepEqual([conf().kiosk, conf().zoom, conf().keepScreenOn, conf().allowedApps, conf().requiredApps], [true, 150, false, ['nl.a', 'nl.b'], ['nl.radio']]);
+  assert.deepEqual(s.devices.view(t.id).from.zoom, [kiosk.id, extra.id]);
+  await until(() => t.got('sync').at(-1)?.args.wifi.length === 2, 'sync');
+  const { args } = t.got('sync').at(-1);
+  assert.deepEqual(args.wifi.map((w) => [w.ssid, w.password]).sort(), [['guest', 'password-2'], ['home', 'password-1']]);
+  assert.deepEqual(args.files.map((x) => x.id), [f.id], 'the highest profile decides who gets the path');
+
+  await put([extra.id, wifi.id, kiosk.id]);
+  assert.deepEqual([conf().zoom, conf().keepScreenOn], [200, true], 'also a default value that a profile sets on purpose');
+  await until(() => t.got('sync').at(-1).args.files[0].id === g.id, 'new order');
+  assert.equal(t.got('sync').at(-1).args.wifi.find((w) => w.ssid === 'home').password, 'password-3');
+
+  // Taking a setting out of a profile leaves it to the next one.
+  await s.api('PATCH', `profiles/${extra.id}`, { name: 'Extra', config: { zoom: null } });
+  assert.equal(conf().zoom, 150);
+  assert.equal((await put(undefined, { zoom: 175 })).status, 200);
+  assert.equal(conf().zoom, 175);
+  assert.equal((await put(undefined, { zoom: 150 })).status, 200);
+  assert.equal(s.devices.get(t.id).overrides.zoom, undefined);
+
+  // Contradictions between profiles are refused, whichever side they come from.
+  const clean = await make('Clean', { config: { removedApps: ['nl.radio'] } });
+  const no = await put([...ids, clean.id]);
+  assert.deepEqual([no.status, no.body.params], [400, { name: 'Hall', package: 'nl.radio' }]);
+  assert.deepEqual(s.devices.get(t.id).profileIds, [extra.id, wifi.id, kiosk.id], 'nothing changed');
+  assert.equal((await s.api('PATCH', `profiles/${wifi.id}`, { name: 'Wifi', config: { hiddenApps: ['nl.radio'] } })).status, 400);
+  assert.deepEqual(s.devices.profile(wifi.id).config, {});
+  const code = (profileIds) => s.api('POST', 'enrollments', { server: 'http://10.0.0.2:8080', name: 'New', profileIds });
+  assert.equal((await code([extra.id, clean.id])).status, 400);
+  const e = (await code([kiosk.id, extra.id])).body;
+  const { deviceId } = s.devices.enroll({ token: e.token });
+  assert.deepEqual([s.devices.get(deviceId).profileIds, s.devices.view(deviceId).config.pin], [[kiosk.id, extra.id], '4321']);
+
+  assert.equal((await s.api('DELETE', `profiles/${wifi.id}`)).status, 409);
+  assert.equal((await put([kiosk.id])).status, 200);
+  assert.equal((await s.api('DELETE', `profiles/${wifi.id}`)).status, 200);
+  await until(() => t.got('sync').at(-1).args.wifi.length === 0, 'wifi of the removed profile is gone');
+  await s.stop();
+});
+
+test('languages: choice per user, and every text exists in every language', async () => {
+  const s = await start();
+  assert.equal((await s.api('PATCH', 'me', { language: 'xx' })).status, 400);
+  await s.api('PATCH', 'me', { language: 'nl' });
+  assert.equal((await s.api('GET', 'overview')).body.me.language, 'nl');
+  const wrong = await s.api('PATCH', 'profiles/default', { name: 'Default', config: { zoom: 'x' } });
+  assert.equal(translate('nl', wrong.body.msg, wrong.body.params), 'Ongeldige waarde voor "Zoom (%)"');
+  await s.stop();
+
+  const here = path.join(import.meta.dirname, '..');
+  const keys = new Set([...Object.values(PERMISSIONS), ...SCHEMA.flatMap((f) => [f.group, f.label, f.help, ...Object.values(f.options || {})])].filter(Boolean));
+  const collect = (dir, re) => {
+    for (const f of fs.readdirSync(path.join(here, dir)).filter((x) => x.endsWith('.js'))) {
+      for (const m of fs.readFileSync(path.join(here, dir, f), 'utf8').matchAll(re)) keys.add(m[1].replace(/\\(.)/g, '$1'));
+    }
+  };
+  collect('public', /\b[tT]\('((?:[^'\\\n]|\\.)*)'/g);
+  collect('src', /(?:HttpError\(\d+, |\bbad\(|\bfail\(|this\.notify\(|log\(req, |msg: |store\.audit\([\w.]+, |alerts\.event\()'((?:[^'\\\n]|\\.)*)'/g);
+  assert.ok(keys.size > 500);
+  const slots = (x) => (x.match(/\{\$?\w+\}/g) || []).sort().join();
+  assert.deepEqual([...LANGUAGES].sort(), ['de', 'en', 'es', 'fr', 'nl']);
+  for (const l of LANGUAGES.filter((x) => x !== 'en')) {
+    const words = JSON.parse(fs.readFileSync(path.join(here, 'public/i18n', `${l}.json`), 'utf8'));
+    assert.deepEqual([...keys].filter((k) => !Object.hasOwn(words, k)), [], l);
+    for (const [k, v] of Object.entries(words)) assert.equal(slots(v), slots(k), `${l}: ${k}`);
+  }
+});

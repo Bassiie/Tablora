@@ -1,0 +1,254 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import zlib from 'node:zlib';
+import crypto from 'node:crypto';
+import { promisify } from 'node:util';
+import { Transform } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import { randomToken } from './store.js';
+import { HttpError } from './errors.js';
+
+const scrypt = promisify(crypto.scrypt);
+const MAGIC = 'TABLORA-BACKUP 1';
+/** Backups from before the new name of the product stay usable. */
+const HEADER = /^(?:TABLORA|HOMEMDM)-BACKUP 1 (.+)$/;
+const TAG = 16;
+const ENTRY = /^(db\.json|tls\/(ca|server|custom)\.(key|crt)|apks\/[\w-]{1,40}\.apk|files\/[\w-]{1,40})$/;
+const FILE = /^(?:tablora|homemdm)-[\w-]+\.backup$/;
+const NO_WRITE = 'The server cannot write to the backup folder. In Docker: give the folder on the host to user 1000 (chown 1000 backups)';
+const BAD = 'This is not a valid backup, or the file is damaged';
+
+/**
+ * A backup is a header line (JSON) followed by gzip with, for every file, a line {name,size} and its content.
+ * With a passphrase everything after the header is encrypted with AES-256-GCM.
+ */
+export class Backups {
+  constructor(store, settings, tls, dir) {
+    Object.assign(this, { store, settings, tls, dir, busy: false });
+    fs.mkdirSync(dir, { recursive: true });
+    for (const f of fs.readdirSync(dir)) if (/^(?:tablora|homemdm)-.*\.backup\.part$/.test(f)) fs.rmSync(path.join(dir, f));
+    fs.rmSync(this.tmp, { recursive: true, force: true });
+    fs.access(dir, fs.constants.W_OK, (e) => e && console.warn(NO_WRITE));
+  }
+
+  get tmp() {
+    return path.join(this.store.dir, 'restore');
+  }
+
+  get status() {
+    return this.store.data.backupStatus || {};
+  }
+
+  list() {
+    return fs.readdirSync(this.dir).filter((f) => FILE.test(f)).map((name) => {
+      const { size, mtimeMs } = fs.statSync(path.join(this.dir, name));
+      return { name, size, at: mtimeMs };
+    }).sort((a, b) => b.at - a.at);
+  }
+
+  path(name) {
+    if (!FILE.test(name) || !fs.existsSync(path.join(this.dir, name))) throw new HttpError(404, 'Backup not found');
+    return path.join(this.dir, name);
+  }
+
+  async exclusive(fn) {
+    if (this.busy) throw new HttpError(409, 'A backup or restore is already running');
+    this.busy = true;
+    try {
+      return await fn();
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  create(kind = 'manual') {
+    return this.exclusive(() => this.write(kind));
+  }
+
+  async write(kind) {
+    const { passphrase } = this.settings.all.backup;
+    const at = new Date();
+    const pad = (n) => String(n).padStart(2, '0');
+    const stamp = `${at.getFullYear()}${pad(at.getMonth() + 1)}${pad(at.getDate())}-${pad(at.getHours())}${pad(at.getMinutes())}${pad(at.getSeconds())}`;
+    const name = `tablora-${stamp}-${kind}.backup`;
+    const file = path.join(this.dir, name);
+    const db = Buffer.from(JSON.stringify(this.store.data));
+    const apks = this.store.data.releases.map((r) => [`apks/${r.id}.apk`, this.store.apkPath(r)]);
+    const files = this.store.data.files.map((f) => [`files/${f.id}`, this.store.filePath(f)]);
+    const certs = this.tls ? ['ca.key', 'ca.crt', 'server.key', 'server.crt', 'custom.key', 'custom.crt'].map((f) => [`tls/${f}`, this.tls.path(f)]).filter(([, p]) => fs.existsSync(p)) : [];
+    async function* records() {
+      yield Buffer.from(`${JSON.stringify({ name: 'db.json', size: db.length })}\n`);
+      yield db;
+      for (const [n, p] of [...certs, ...apks, ...files]) {
+        yield Buffer.from(`${JSON.stringify({ name: n, size: fs.statSync(p).size })}\n`);
+        yield* fs.createReadStream(p);
+      }
+      yield Buffer.from(`${JSON.stringify({ end: true })}\n`);
+    }
+    const head = { created: at.toISOString() };
+    const steps = [zlib.createGzip({ level: 4 })];
+    if (passphrase) {
+      const salt = crypto.randomBytes(16);
+      const iv = crypto.randomBytes(12);
+      const c = crypto.createCipheriv('aes-256-gcm', await scrypt(passphrase, salt, 32), iv);
+      Object.assign(head, { salt: salt.toString('base64'), iv: iv.toString('base64') });
+      steps.push(new Transform({
+        transform: (b, _, cb) => cb(null, c.update(b)),
+        flush(cb) {
+          this.push(c.final());
+          cb(null, c.getAuthTag());
+        },
+      }));
+    }
+    const part = `${file}.part`;
+    try {
+      const out = fs.createWriteStream(part, { mode: 0o600 });
+      out.write(`${MAGIC} ${JSON.stringify(head)}\n`);
+      await pipeline(records, ...steps, out);
+      fs.renameSync(part, file);
+    } catch (e) {
+      fs.rmSync(part, { force: true });
+      if (e.code === 'EACCES' || e.code === 'EPERM' || e.code === 'EROFS') throw new HttpError(500, NO_WRITE, { shown: true });
+      if (e.code === 'ENOSPC') throw new HttpError(507, 'The disk for backups is full');
+      throw e;
+    }
+    return name;
+  }
+
+  /** Unpacks to a temporary folder and checks everything before anything is replaced. */
+  async unpack(file, passphrase) {
+    const fd = fs.openSync(file, 'r');
+    const first = Buffer.alloc(1000);
+    fs.readSync(fd, first, 0, 1000, 0);
+    fs.closeSync(fd);
+    const nl = first.indexOf(10);
+    let head;
+    try {
+      const line = first.subarray(0, nl).toString();
+      head = JSON.parse(HEADER.exec(line)[1]);
+    } catch {
+      throw new HttpError(400, BAD);
+    }
+    const { size } = fs.statSync(file);
+    let source = file;
+    let start = nl + 1;
+    if (head.salt) {
+      if (!passphrase) throw new HttpError(400, 'This backup is encrypted; enter its passphrase', { needPassphrase: true });
+      const d = crypto.createDecipheriv('aes-256-gcm', await scrypt(passphrase, Buffer.from(head.salt, 'base64'), 32), Buffer.from(head.iv, 'base64'), { authTagLength: TAG });
+      const tag = Buffer.alloc(TAG);
+      const f = fs.openSync(file, 'r');
+      fs.readSync(f, tag, 0, TAG, size - TAG);
+      fs.closeSync(f);
+      d.setAuthTag(tag);
+      source = path.join(this.tmp, 'content.gz');
+      start = 0;
+      try {
+        // Decrypt completely first: only then is it certain that the content is genuine.
+        await pipeline(fs.createReadStream(file, { start: nl + 1, end: size - TAG - 1 }), d, fs.createWriteStream(source, { mode: 0o600 }));
+      } catch {
+        throw new HttpError(400, 'Incorrect passphrase, or the backup is damaged');
+      }
+    }
+    const names = new Set();
+    let buf = Buffer.alloc(0), left = 0, out = null, end = false;
+    const done = async () => {
+      if (out) await new Promise((ok, no) => out.end((e) => (e ? no(e) : ok())));
+      out = null;
+    };
+    try {
+      await pipeline(fs.createReadStream(source, { start }), zlib.createGunzip(), async (src) => {
+        for await (let chunk of src) {
+          while (chunk.length) {
+            if (left) {
+              const part = chunk.subarray(0, left);
+              if (!out.write(part)) await new Promise((r) => out.once('drain', r));
+              left -= part.length;
+              chunk = chunk.subarray(part.length);
+              if (!left) await done();
+              continue;
+            }
+            const i = chunk.indexOf(10);
+            buf = Buffer.concat([buf, chunk.subarray(0, i < 0 ? chunk.length : i)]);
+            if (buf.length > 1000 || end) throw new Error('header');
+            if (i < 0) break;
+            chunk = chunk.subarray(i + 1);
+            const h = JSON.parse(buf.toString());
+            buf = Buffer.alloc(0);
+            if (h.end) { end = true; continue; }
+            if (!ENTRY.test(h.name) || names.has(h.name) || !Number.isSafeInteger(h.size) || h.size < 1) throw new Error('name');
+            names.add(h.name);
+            const target = path.join(this.tmp, h.name);
+            fs.mkdirSync(path.dirname(target), { recursive: true });
+            out = fs.createWriteStream(target, { mode: 0o600 });
+            left = h.size;
+          }
+        }
+      });
+      if (!end || left) throw new Error('incomplete');
+      const db = JSON.parse(fs.readFileSync(path.join(this.tmp, 'db.json'), 'utf8'));
+      if (!db.devices || !Array.isArray(db.releases) || !Array.isArray(db.profiles) || !db.profiles.length || !db.users?.some((u) => u.admin && u.password)) throw new Error('content');
+      if (!db.releases.every((r) => names.has(`apks/${r.id}.apk`))) throw new Error('missing apk');
+      if (!(db.files || []).every((f) => names.has(`files/${f.id}`))) throw new Error('missing file');
+      return { db, names };
+    } catch (e) {
+      out?.destroy();
+      if (e.code === 'ENOSPC') throw e;
+      throw new HttpError(400, BAD);
+    }
+  }
+
+  /** Replaces all data. The current state is saved as a backup first. */
+  restore(file, passphrase) {
+    return this.exclusive(async () => {
+      fs.rmSync(this.tmp, { recursive: true, force: true });
+      fs.mkdirSync(this.tmp, { recursive: true });
+      try {
+        const { db, names } = await this.unpack(file, passphrase);
+        const safety = await this.write('before-restore');
+        const move = (n, to) => fs.renameSync(path.join(this.tmp, n), to);
+        for (const n of names) if (n.startsWith('apks/')) move(n, path.join(this.store.apkDir, path.basename(n)));
+        for (const n of names) if (n.startsWith('files/')) move(n, path.join(this.store.fileDir, path.basename(n)));
+        if (this.tls && names.has('tls/ca.key') && names.has('tls/ca.crt')) {
+          this.tls.setCustom(null);
+          for (const n of names) if (n.startsWith('tls/')) move(n, this.tls.path(path.basename(n)));
+        }
+        this.store.replace(db);
+        const keep = new Set(db.releases.map((r) => `${r.id}.apk`));
+        for (const f of fs.readdirSync(this.store.apkDir)) if (!keep.has(f)) fs.rmSync(path.join(this.store.apkDir, f));
+        const keepFiles = new Set(this.store.data.files.map((f) => f.id));
+        for (const f of fs.readdirSync(this.store.fileDir)) if (!keepFiles.has(f)) fs.rmSync(path.join(this.store.fileDir, f));
+        return safety;
+      } finally {
+        fs.rmSync(this.tmp, { recursive: true, force: true });
+      }
+    });
+  }
+
+  /** Temporary file for an uploaded backup. */
+  uploadPath() {
+    return path.join(this.dir, `upload-${randomToken(9)}.part`);
+  }
+
+  /** Daily backup; a missed one (server was off) is made up for. */
+  async tick(now = new Date()) {
+    const { enabled, time, keep } = this.settings.all.backup;
+    if (!enabled || this.busy) return null;
+    const [h, m] = time.split(':').map(Number);
+    const due = new Date(now);
+    due.setHours(h, m, 0, 0);
+    if (due > now) due.setDate(due.getDate() - 1);
+    const last = Math.max(this.status.okAt || 0, this.status.failedAt || 0);
+    if (last >= due.getTime()) return null;
+    try {
+      const name = await this.create('auto');
+      this.store.data.backupStatus = { okAt: Date.now() };
+      this.list().filter((b) => b.name.endsWith('-auto.backup')).slice(keep).forEach((b) => fs.rmSync(path.join(this.dir, b.name)));
+      return { name };
+    } catch (e) {
+      this.store.data.backupStatus = { ...this.status, failedAt: Date.now(), error: e.message };
+      return { error: e.message };
+    } finally {
+      this.store.save();
+    }
+  }
+}
