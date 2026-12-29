@@ -9,6 +9,11 @@ const text = (v) => {
   if (typeof v !== 'string' || !v.trim()) throw new HttpError(400, 'Text is missing');
   return v.slice(0, 1000);
 };
+/** Required, so that a remote unlock always ends by itself. */
+const minutes = (v) => {
+  if (!Number.isInteger(v) || v < 1 || v > 1440) throw new HttpError(400, 'Choose a time from 1 to 1440 minutes');
+  return v;
+};
 const pkg = (v) => {
   if (!/^[\w.]+$/.test(v || '')) throw new HttpError(400, 'Invalid package name');
   return v;
@@ -32,6 +37,7 @@ export const ACTIONS = {
   loadUrl: ['config', (a) => ({ url: httpUrl(a.url) })],
   clearWebData: ['config', none],
   relock: ['config', none],
+  unlock: ['config', (a) => ({ minutes: minutes(a.minutes) })],
   releaseOwner: ['admin', none],
   wipe: ['admin', none],
   diagnostics: ['config', none],

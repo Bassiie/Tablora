@@ -91,24 +91,37 @@ object Prefs {
         get() = sp.getInt("alarmVolume", -1)
         set(v) { if (v != alarmVolume) sp.edit().putInt("alarmVolume", v).commit() }
 
-    // ---------- unlocking with the PIN ----------
+    // ---------- unlocking with the PIN or remotely ----------
     @Volatile private var unlockedNow = false
+
+    /** Unlocked at some point and not locked since; the time may be over. */
+    private val unlockGiven get() = unlockedNow || (unlockPersistent && sp.getBoolean("unlocked", false))
 
     /** Time to lock again; 0 is never automatically. */
     val relockAt get() = if (unlocked) sp.getLong("relockAt", 0) else 0L
 
+    /** The time to lock again has passed, but that has not been handled yet. */
+    val relockDue get() = unlockGiven && sp.getLong("relockAt", 0).let { it > 0 && System.currentTimeMillis() >= it }
+
+    /** The current unlock came from the server, not from the PIN. */
+    val unlockedRemotely get() = unlocked && sp.getBoolean("unlockedRemotely", false)
+
     var unlocked: Boolean
         get() {
-            if (!unlockedNow && !(unlockPersistent && sp.getBoolean("unlocked", false))) return false
+            if (!unlockGiven) return false
             val until = sp.getLong("relockAt", 0)
             return until == 0L || System.currentTimeMillis() < until
         }
-        set(v) {
-            unlockedNow = v
-            val min = config.optLong("unlockMinutes")
-            sp.edit().putBoolean("unlocked", v)
-                .putLong("relockAt", if (v && min > 0) System.currentTimeMillis() + min * 60_000 else 0).commit()
-        }
+        set(v) = setUnlocked(v, config.optLong("unlockMinutes"), false)
+
+    /** Remote unlock: always ends after [minutes], whatever the settings say. */
+    fun unlockFor(minutes: Long) = setUnlocked(true, minutes, true)
+
+    private fun setUnlocked(v: Boolean, minutes: Long, remotely: Boolean) {
+        sp.edit().putBoolean("unlocked", v).putBoolean("unlockedRemotely", v && remotely)
+            .putLong("relockAt", if (v && minutes > 0) System.currentTimeMillis() + minutes * 60_000 else 0).commit()
+        unlockedNow = v
+    }
 
     // ---------- settings; defaults equal to server/src/schema.js ----------
     private fun list(key: String) = config.optJSONArray(key)?.let { a -> List(a.length()) { a.getString(it) } }.orEmpty()

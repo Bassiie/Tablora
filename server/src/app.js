@@ -448,7 +448,8 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     const d = allow(req, permission === 'admin' ? undefined : permission);
     if (permission === 'admin' && !req.user.admin) throw new HttpError(403, 'Administrators only');
     if (action === 'releaseOwner' && d.lost) throw new HttpError(409, 'End lost mode first');
-    const target = [d.name, req.body?.path || req.body?.package].filter(Boolean).join(', ');
+    const duration = action === 'unlock' && Number.isInteger(req.body?.minutes) && `${req.body.minutes} min`;
+    const target = [d.name, req.body?.path || req.body?.package || duration].filter(Boolean).join(', ');
     const offline = () => req.query.queue && QUEUEABLE.has(action) && !devices.conns.has(d.id);
     const enqueue = () => {
       queue.add(d.id, action, actionArgs(action, req.body), req.user.username);
