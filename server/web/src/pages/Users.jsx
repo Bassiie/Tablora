@@ -8,14 +8,45 @@ import { byName, go, groupNames, useDb, useRoute } from '../store.js';
 
 const SHORT = { control: msg('Control'), remote: msg('Screen'), files: msg('Files'), apps: msg('Apps'), config: msg('Settings') };
 
+const rights = (list) => (list.length ? list.map((p) => t(SHORT[p])).join(', ') : t('View only'));
+const Permissions = ({ all, chosen }) => <FormGroup>{Object.entries(all).map(([k, l]) => <Check key={k} name="perm" value={k} label={t(l)} defaultChecked={chosen.includes(k)} />)}</FormGroup>;
+
+function RoleForm({ r }) {
+  const db = useDb();
+  const save = async (f) => {
+    await api(r ? 'PATCH' : 'POST', r ? `roles/${r.id}` : 'roles', { name: f.get('name'), permissions: f.getAll('perm') });
+    await reload();
+    go('#/users');
+  };
+  return (
+    <Section>
+      <Form onSend={save} ok={t('Saved')}>
+        {(busy) => (
+          <Page>
+            <PageTitle>{r ? r.name : t('New role')}</PageTitle>
+            <Field label={t('Name')} name="name" defaultValue={r?.name} required htmlInput={{ maxLength: 60 }} />
+            <FormControl component="fieldset">
+              <FormLabel component="legend">{t('Permissions')}</FormLabel>
+              <Permissions all={db.permissions} chosen={r?.permissions || []} />
+            </FormControl>
+            {r && <Dim small>{t('A change applies right away to all users with this role.')}</Dim>}
+            <Row><Submit busy={busy}>{t('Save')}</Submit><Button href="#/users">{t('Cancel')}</Button></Row>
+          </Page>
+        )}
+      </Form>
+    </Section>
+  );
+}
+
 function UserForm({ u }) {
   const db = useDb();
   const v = u || { admin: false, permissions: ['control'], devices: 'all', groups: [] };
   const [admin, setAdmin] = useState(v.admin);
   const [all, setAll] = useState(v.devices === 'all');
+  const [role, setRole] = useState(v.role || '');
   const save = async (f) => {
     await api(u ? 'PATCH' : 'POST', u ? `users/${u.id}` : 'users', {
-      admin, permissions: f.getAll('perm'), devices: all ? 'all' : f.getAll('dev'), groups: all ? [] : f.getAll('group'),
+      admin, ...(role ? { role } : { role: null, permissions: f.getAll('perm') }), devices: all ? 'all' : f.getAll('dev'), groups: all ? [] : f.getAll('group'),
       ...(f.get('password') && { password: f.get('password') }), ...(f.get('reset2fa') && { reset2fa: true }), ...(!u && { username: f.get('username') }),
     });
     await reload();
@@ -35,7 +66,8 @@ function UserForm({ u }) {
             <Check label={t('Administrator: may do everything, including users, profiles and new tablets')} checked={admin} onChange={(e) => setAdmin(e.target.checked)} />
             <FormControl component="fieldset" sx={hide(admin)}>
               <FormLabel component="legend">{t('Permissions')}</FormLabel>
-              <FormGroup>{Object.entries(db.permissions).map(([k, l]) => <Check key={k} name="perm" value={k} label={t(l)} defaultChecked={v.permissions.includes(k)} />)}</FormGroup>
+              {db.roles.length > 0 && <Field label={t('Role')} value={role} onChange={(e) => setRole(e.target.value)} options={[['', t('Own permissions')], ...byName(db.roles).map((r) => [r.id, `${r.name} (${rights(r.permissions)})`])]} sx={{ my: 1 }} />}
+              <Box sx={hide(role)}><Permissions all={db.permissions} chosen={v.permissions} /></Box>
             </FormControl>
             <FormControl component="fieldset" sx={hide(admin)}>
               <FormLabel component="legend">{t('Tablets')}</FormLabel>
@@ -59,10 +91,12 @@ function UserForm({ u }) {
 
 export function Users() {
   const db = useDb();
-  const [, sel] = useRoute();
+  const [, sel, roleId] = useRoute();
   const u = db.users.find((x) => x.id === sel);
+  const role = (id) => db.roles.find((r) => r.id === id);
+  if (sel === 'role' && (role(roleId) || roleId === 'new')) return <RoleForm key={roleId} r={role(roleId)} />;
   if (sel && (u || sel === 'new')) return <UserForm key={sel} u={u} />;
-  const rights = (x) => (x.admin ? t('Everything') : x.permissions.length ? x.permissions.map((p) => t(SHORT[p])).join(', ') : t('View only'));
+  const may = (x) => (x.admin ? t('Everything') : x.role ? `${role(x.role)?.name}: ${rights(x.permissions)}` : rights(x.permissions));
   const tablets = (x) => (x.admin || x.devices === 'all' ? t('All') : [x.groups?.length && t('Groups: {names}', { names: groupNames(db, x.groups) }), ...db.devices.filter((d) => x.devices.includes(d.id)).map((d) => d.name)].filter(Boolean).join(', ') || t('None'));
   return (
     <Page>
@@ -70,9 +104,17 @@ export function Users() {
       <Section>
         <DataTable head={[t('Name'), t('Permissions'), t('Tablets'), '']} rows={db.users.map((x) => ({
           key: x.id,
-          cells: [<Link href={`#/users/${x.id}`}>{x.username}</Link>, rights(x), tablets(x),
+          cells: [<Link href={`#/users/${x.id}`}>{x.username}</Link>, may(x), tablets(x),
             x.id !== db.me.id && <IconAction icon={Delete} danger label={t('Delete')} confirm={t('Delete this user?')} onRun={async () => { await api('DELETE', `users/${x.id}`); await reload(); }} />],
         }))} />
+      </Section>
+      <Section title={t('Roles')} action={<Button href="#/users/role/new">{t('New role')}</Button>}>
+        <Dim small>{t('A role is a set of permissions that you can give to several users.')}</Dim>
+        {db.roles.length > 0 && <DataTable head={[t('Name'), t('Permissions'), t('Users'), '']} rows={byName(db.roles).map((r) => ({
+          key: r.id,
+          cells: [<Link href={`#/users/role/${r.id}`}>{r.name}</Link>, rights(r.permissions), db.users.filter((x) => x.role === r.id).map((x) => x.username).join(', ') || t('None'),
+            <IconAction icon={Delete} danger label={t('Delete')} confirm={t('Delete this role?')} onRun={async () => { await api('DELETE', `roles/${r.id}`); await reload(); }} />],
+        }))} />}
       </Section>
     </Page>
   );

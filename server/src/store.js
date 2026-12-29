@@ -34,6 +34,7 @@ export class Store {
       rollouts: [],
       groups: [],
       users: [],
+      roles: [],
       profiles: [{ id: 'default', name: 'Default', config: {} }],
       enrollments: [],
       audit: [],

@@ -59,6 +59,7 @@ class KioskActivity : Activity() {
     private var taps = 0
     private var firstTap = 0L
     private var dialog: AlertDialog? = null
+    private var shownMessage: String? = null
 
     private val retry = Runnable { reload() }
 
@@ -114,7 +115,6 @@ class KioskActivity : Activity() {
         }
         MdmService.start(this)
         applyConfig()
-        intent.getStringExtra("message")?.let(::showMessage)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -128,6 +128,7 @@ class KioskActivity : Activity() {
         resumed = true
         applyConfig()
         onUserInteraction()
+        if (dialog?.isShowing != true) showMessages()
     }
 
     override fun onPause() {
@@ -443,6 +444,7 @@ class KioskActivity : Activity() {
 
     private fun showDialog(b: AlertDialog.Builder) {
         dialog?.dismiss()
+        shownMessage = null
         dialog = b.show()
     }
 
@@ -485,8 +487,20 @@ class KioskActivity : Activity() {
         unlockChanged(this)
     }
 
-    private fun showMessage(text: String) {
-        if (Prefs.lost == null) showDialog(AlertDialog.Builder(this).setMessage(text).setPositiveButton("OK", null))
+    /** The newest unread message first; the others follow once it is closed. */
+    fun showMessages() {
+        if (Prefs.lost != null || isFinishing || isDestroyed) return
+        val m = Messages.onTop().lastOrNull() ?: return
+        if (dialog?.isShowing == true && shownMessage == m.id) return
+        val close = { status: String ->
+            Messages.mark(this, m.id, status)
+            showMessages()
+        }
+        showDialog(
+            AlertDialog.Builder(this).setMessage(m.text).setPositiveButton("OK") { _, _ -> close(Messages.READ) }
+                .setOnCancelListener { close(Messages.DISMISSED) },
+        )
+        shownMessage = m.id
     }
 
     companion object {
@@ -496,9 +510,7 @@ class KioskActivity : Activity() {
         private var pinFails = 0
         private var blockedUntil = 0L
 
-        fun show(ctx: Context, message: String? = null) = ctx.startActivity(
-            Intent(ctx, KioskActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("message", message),
-        )
+        fun show(ctx: Context) = ctx.startActivity(Intent(ctx, KioskActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
 
         fun refresh() { instance?.applyConfig() }
 
@@ -510,7 +522,5 @@ class KioskActivity : Activity() {
             MdmService.instance?.scheduleRelock()
             MdmService.instance?.stateSoon()
         }
-
-        fun message(text: String) = instance?.showMessage(text) ?: MdmService.instance?.let { show(it, text) }
     }
 }
