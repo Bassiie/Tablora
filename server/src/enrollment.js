@@ -3,6 +3,7 @@ import { randomToken, sha256 } from './store.js';
 import { AGENT_PACKAGE } from './devices.js';
 import { HttpError } from './errors.js';
 import { checkIds, checkTogether } from './profiles.js';
+import { checkGroups } from './groups.js';
 
 const X = 'android.app.extra.PROVISIONING_';
 
@@ -75,12 +76,13 @@ export class Enrollments {
     return r;
   }
 
-  async create({ name, profileIds = ['default'], hours = 24, maxUses = 1, server, wifi }, createdBy) {
+  async create({ name, profileIds = ['default'], groups = [], hours = 24, maxUses = 1, server, wifi }, createdBy) {
     const url = String(server || '').replace(/\/+$/, '');
     if (!/^https?:\/\/[^\s'"/]+$/.test(url)) throw new HttpError(400, 'Enter the address of the server, for example http://192.168.1.10:8080');
     if (/^https?:\/\/(localhost|127\.|\[::1\])/.test(url)) throw new HttpError(400, 'The tablet cannot reach "localhost"; enter the IP address of the server');
     checkIds(this.store, profileIds);
     checkTogether(String(name || 'Tablet'), profileIds.map((id) => this.store.data.profiles.find((p) => p.id === id)));
+    const inGroups = checkGroups(this.store, groups);
     if (!Number.isInteger(hours) || hours < 1 || hours > 720) throw new HttpError(400, 'Validity: 1 to 720 hours');
     if (!Number.isInteger(maxUses) || maxUses < 1 || maxUses > 500) throw new HttpError(400, 'Number of tablets: 1 to 500');
     if (wifi?.ssid && (typeof wifi.ssid !== 'string' || wifi.ssid.length > 32 || String(wifi.password || '').length > 63)) throw new HttpError(400, 'Invalid wifi details');
@@ -90,7 +92,7 @@ export class Enrollments {
     const token = randomToken();
     const e = {
       id: randomToken(6), tokenHash: sha256(token), name: String(name || '').trim().slice(0, 50) || 'Tablet',
-      profileIds, maxUses, uses: 0, expiresAt: Date.now() + hours * 3600_000, createdBy,
+      profileIds, groups: inGroups, maxUses, uses: 0, expiresAt: Date.now() + hours * 3600_000, createdBy,
       // Kept only as long as the code is open, to be able to show the QR code again.
       token, server: url, ...(wifi?.ssid && { wifi: { ssid: wifi.ssid, password: String(wifi.password || ''), hidden: wifi.hidden === true, quoted: wifi.quoted === true } }),
     };

@@ -103,6 +103,7 @@ export class Devices extends EventEmitter {
       info: {},
       state: {},
       profileIds: known.length ? known : ['default'],
+      groups: [...(e.groups || [])],
       overrides: {},
     };
     this.ensurePin(d);
