@@ -28,6 +28,8 @@
     <string name="cancel">Annuleren</string>
     <string name="close">Sluiten</string>
     <string name="reload">Pagina herladen</string>
+    <string name="back">Terug</string>
+    <string name="forward">Vooruit</string>
     <string name="to_start">Naar startscherm</string>
     <string name="unlock">Kiosk ontgrendelen</string>
     <string name="relock">Kiosk weer vergrendelen</string>

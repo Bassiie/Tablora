@@ -11,6 +11,7 @@ One server in Docker, one app on the tablets, no cloud and no accounts elsewhere
 ## Features
 
 - **Kiosk:** one web page, or a menu with several apps and pages. A PIN unlocks the tablet, also without a network.
+- **Your own look and browser rules:** a background, logo and clock for the menu, allowed and blocked web addresses, and clearing browsing data.
 - **Lost mode:** lock a lost tablet with a message, a phone number and an alarm.
 - **Location, if you want it:** the last position of a tablet and its history. Off by default, and only for users with permission.
 - **Areas:** let something happen when a tablet enters or leaves a place, such as a building.

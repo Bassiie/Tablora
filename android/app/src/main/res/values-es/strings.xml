@@ -28,6 +28,8 @@
     <string name="cancel">Cancelar</string>
     <string name="close">Cerrar</string>
     <string name="reload">Recargar página</string>
+    <string name="back">Atrás</string>
+    <string name="forward">Adelante</string>
     <string name="to_start">Ir al inicio</string>
     <string name="unlock">Desbloquear quiosco</string>
     <string name="relock">Volver a bloquear el quiosco</string>

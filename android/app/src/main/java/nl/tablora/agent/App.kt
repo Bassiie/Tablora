@@ -149,6 +149,16 @@ object Prefs {
     val loadTimeoutSec get() = config.optLong("loadTimeoutSec", 20)
     val retrySec get() = config.optLong("retrySec", 10)
     val allowedHosts get() = list("allowedHosts")
+    val allowedUrls get() = list("allowedUrls")
+    val blockedUrls get() = list("blockedUrls")
+    val browserBar get() = config.optString("browserBar", "off")
+    val pinchZoom get() = config.optBoolean("pinchZoom")
+    val webSelection get() = config.optBoolean("webSelection", true)
+    val webDialogs get() = config.optBoolean("webDialogs", true)
+    val clearOnIdle get() = config.optBoolean("clearOnIdle")
+    val clearAt get() = config.optString("clearAt")
+    val blockedMessage get() = config.optString("blockedMessage")
+    val offlineMessage get() = config.optString("offlineMessage")
     val userAgent get() = config.optString("userAgent")
     val autoplay get() = config.optBoolean("autoplay", true)
     val webCamera get() = config.optBoolean("webCamera", true)
@@ -168,6 +178,14 @@ object Prefs {
     val launcherTitle get() = config.optString("launcherTitle")
     /** Name and address of the web pages in the menu. */
     val launcherLinks get() = list("launcherLinks").map { it.substringBefore('|').trim() to it.substringAfter('|').trim() }
+    val menuBackground get() = config.optString("menuBackground")
+    /** Ids of files; see [Look]. */
+    val menuImage get() = config.optString("menuImage")
+    val menuLogo get() = config.optString("menuLogo")
+    val menuTextColor get() = config.optString("menuTextColor")
+    val menuIconSize get() = config.optString("menuIconSize", "normal")
+    val menuClock get() = config.optBoolean("menuClock")
+    val menuText get() = config.optString("menuText")
     val requiredApps get() = list("requiredApps")
     val hiddenApps get() = list("hiddenApps")
 

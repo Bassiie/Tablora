@@ -270,6 +270,7 @@ export class Devices extends EventEmitter {
   setConfig(id, patch, profileIds) {
     const d = this.get(id);
     validateConfig(patch || {});
+    this.resources.checkImages(patch);
     const ids = checkIds(this.store, profileIds ?? d.profileIds);
     const profiles = ids.map((x) => this.profile(x));
     const base = { ...DEFAULTS, ...merge(profiles).config };
@@ -296,6 +297,7 @@ export class Devices extends EventEmitter {
     if (!clean) throw new HttpError(400, 'The name cannot be empty');
     const patch = Object.entries(config || {});
     validateConfig(Object.fromEntries(patch.filter(([, v]) => v !== null)));
+    this.resources.checkImages(config);
     const p = id ? this.profile(id) : { id: randomToken(6), config: {} };
     const next = Object.fromEntries(Object.entries({ ...p.config, ...config }).filter(([k, v]) => Object.hasOwn(DEFAULTS, k) && v !== null));
     validateCombination({ ...DEFAULTS, ...next });

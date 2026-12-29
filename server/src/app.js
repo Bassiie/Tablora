@@ -270,6 +270,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
       profiles: store.data.profiles.map((p) => (auth.has(user, 'config') ? Resources.view(p) : { id: p.id, name: p.name })),
       groups: groups.visible(user),
       releases: auth.has(user, 'apps') ? store.data.releases : [],
+      images: auth.has(user, 'config') ? resources.images() : [],
       schema: SCHEMA,
       permissions: PERMISSIONS,
       agentPackage: AGENT_PACKAGE,
