@@ -29,6 +29,8 @@ Back to the [README](../README.md).
   and removing the same app, are refused.
 - **Users** get permissions per part (control, screen, files, apps, settings) and per tablet. Only administrators manage users,
   profiles, new tablets, rollouts and uploads, and only they can erase a tablet.
+- A **role** is a named set of permissions for several users, made under Users. A user has a role or own permissions, not both. Changing a
+  role applies right away to everyone who has it. Which tablets a user may see is still chosen per user.
 - The **log** shows who did what. **Two-factor authentication** is turned on under **Account** and can be made mandatory under Settings.
 - **Languages:** English, Dutch, German, French and Spanish, chosen per user at the top of the page. The language of e-mails and of
   names in Home Assistant is set under Settings. Texts on the tablet itself follow the language of Android.
