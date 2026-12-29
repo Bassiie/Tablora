@@ -89,10 +89,14 @@ lost mode brings back the previous situation. Remote screen, restart and factory
 
 - **Queue:** commands for an offline tablet wait at most 7 days and run once it connects. They can be cancelled on its page.
 - **Factory reset of an offline tablet:** this one never expires. It runs before all other commands as soon as the tablet connects, and is
-  repeated until the tablet confirms it. An administrator can cancel it. If the connection was lost while erasing, it can stay in the list
-  although the tablet is already empty; a tablet that is set up again is a new one and is not erased. Do not remove the tablet from Tablora
-  while the reset is waiting, because it can then no longer connect. After restoring a backup only a reset that was waiting on the server at
-  that moment remains; one that is only in the backup may have been cancelled, so it is left out, and the log mentions that.
+  repeated until the tablet confirms it. An administrator can cancel it. A tablet that is set up again is a new one and is not erased.
+- **Did the factory reset succeed?** The tablet can only confirm that it starts, so the reset stays on its page afterwards. An erased tablet
+  cannot connect any more. If it still does after 3 minutes, erasing failed: you get a warning in the log and by e-mail, and it is tried
+  again. If you hear nothing more from the tablet, it was erased or it is off; Tablora cannot see the difference. Remove it from Tablora
+  once you know that it was erased.
+- **While a reset is waiting,** do not remove the tablet from Tablora, because it can then no longer connect. After restoring a backup only a
+  reset that was waiting on the server at that moment remains; one that is only in the backup may have been cancelled, so it is left out,
+  and the log mentions that.
 - **Diagnostics:** a report with checks, network details and the log of the app, and charts of the past week.
 - **Compliance:** turn it on in the profile. Problems show up on the Compliance page, in Home Assistant and, if you like, by e-mail.
 
