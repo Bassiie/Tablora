@@ -12,6 +12,7 @@ One server in Docker, one app on the tablets, no cloud and no accounts elsewhere
 
 - **Kiosk:** one web page, or a menu with several apps and pages. A PIN unlocks the tablet, also without a network.
 - **Lost mode:** lock a lost tablet with a message, a phone number and an alarm.
+- **Location, if you want it:** the last position of a tablet and its history. Off by default, and only for users with permission.
 - **Remote control:** watch and operate the screen, show or speak a message, restart, and manage files.
 - **Profiles:** combine several per tablet, for example one for wifi, one for the kiosk and one for apps.
 - **Apps and updates:** install, update, hide and remove apps silently. Update the app itself over the air, in stages if you like, and
@@ -137,7 +138,7 @@ Found a vulnerability? Please report it privately to the maintainer instead of o
 | Folder | Contents |
 |---|---|
 | `android/` | Kotlin app (Device Owner): kiosk, browser, remote control, files, updates |
-| `server/` | Node server with MQTT and a JSON file as database, and SQLite for measurements |
+| `server/` | Node server with MQTT and a JSON file as database, and SQLite for measurements and locations |
 | `server/web/` | Web UI, made with React and [Material UI](https://mui.com/material-ui/) and built with Vite |
 | `scripts/` | Create a key, build the app, set up a tablet over USB |
 

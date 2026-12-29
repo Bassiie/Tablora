@@ -4,6 +4,7 @@
     <string name="channel">Verwaltung</string>
     <string name="active">Tablora ist aktiv</string>
     <string name="motion_active">Bewegungserkennung ist aktiv</string>
+    <string name="location_active">Ihre Organisation kann sehen, wo dieses Tablet ist</string>
     <string name="being_watched">Ein Administrator sieht diesen Bildschirm</string>
     <string name="step_remote">Fernzugriff: \"Tablora Fernzugriff\" einschalten</string>
     <string name="step_files">Dateiverwaltung erlauben</string>

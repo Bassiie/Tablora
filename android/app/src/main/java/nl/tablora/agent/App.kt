@@ -80,6 +80,16 @@ object Prefs {
         get() = JSONArray(sp.getString("messages", "[]")!!)
         set(v) { sp.edit().putString("messages", v.toString()).commit() }
 
+    /** Measured, but not confirmed by the server yet; see [Locations]. */
+    var locations: JSONArray
+        get() = JSONArray(sp.getString("locations", "[]")!!)
+        set(v) { sp.edit().putString("locations", v.toString()).commit() }
+
+    /** Location was off in Android and we turned it on. */
+    var locationSwitched
+        get() = sp.getBoolean("locationSwitched", false)
+        set(v) { sp.edit().putBoolean("locationSwitched", v).commit() }
+
     // ---------- lost mode ----------
     @Volatile private var lostCache: LostInfo? = null
 
@@ -184,6 +194,9 @@ object Prefs {
     val remoteMaxSide get() = config.optInt("remoteMaxSide", 1280)
     val remoteIntervalMs get() = config.optLong("remoteIntervalMs", 340)
     val filesEnabled get() = config.optBoolean("filesEnabled", true)
+
+    val locationEnabled get() = config.optBoolean("locationEnabled")
+    val locationIntervalMin get() = config.optLong("locationIntervalMin", 15)
 
     val systemUpdates get() = config.optString("systemUpdates", "default")
     val updateFrom get() = config.optString("updateFrom", "02:00")

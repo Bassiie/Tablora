@@ -29,7 +29,7 @@ export function Lost({ d }) {
   };
   return (
     <Section title={t('Lost mode')}>
-      <Dim small>{t('Locks a lost or stolen tablet with a message. The PIN does not work then. A tablet without a connection locks once it connects.')}</Dim>
+      <Dim small>{t('Locks a lost or stolen tablet with a message. The PIN does not work then. A tablet without a connection locks once it connects.')} {t('It also reports its location as long as it is lost, even if that is off in the settings.')}</Dim>
       <Form onSend={save}>
         {(busy) => (
           <Page>

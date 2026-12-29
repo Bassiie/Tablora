@@ -104,6 +104,26 @@ function Webhook({ s, save }) {
   );
 }
 
+function Location({ s, save }) {
+  const l = s.location;
+  return (
+    <Section title={t('Location')}>
+      <Form ok={t('Saved')} onSend={async (f) => {
+        await save({ location: { days: Number(f.get('days')), map: f.has('map') } });
+        if (f.has('map') !== l.map) window.location.reload(); // the browser only allows the map in a page that was loaded with it
+      }}>
+        {(busy) => (
+          <Page>
+            <Fields><Field label={t('Keep locations for (days)')} name="days" type="number" defaultValue={l.days} required help={t('Older locations are deleted, also after lowering this.')} htmlInput={{ min: 1, max: 3650 }} /></Fields>
+            <Check label={t('Show locations on a map')} name="map" defaultChecked={l.map} help={t('The browser then gets the map from openstreetmap.org. That organization sees the IP address of the browser, the address of this server and which part of the map is shown, so roughly where your tablets are. Without the map nothing is requested.')} />
+            <div><Submit busy={busy}>{t('Save')}</Submit></div>
+          </Page>
+        )}
+      </Form>
+    </Section>
+  );
+}
+
 function Backup({ s, save }) {
   const b = s.backup, st = s.backupStatus;
   return (
@@ -186,6 +206,7 @@ export function Settings() {
       <HomeAssistantPanel key={key('ha')} s={s} done={done('ha')} />
       <Mail key={key('mail')} s={s} save={save('mail')} />
       <Webhook key={key('webhook')} s={s} save={save('webhook')} />
+      <Location key={key('location')} s={s} save={save('location')} />
       <Section title={t('Backup')}>
         <Backup key={key('backup')} s={s} save={save('backup')} />
         <BackupList s={s} refresh={refresh} />

@@ -14,7 +14,10 @@ export const AGENT_PACKAGE = 'nl.tablora.agent';
 const INSTALL_TIMEOUT = 15 * 60_000; // includes the download by the tablet
 const INSTALLED_SHOWN = 10 * 60_000;
 
-/** Keeps track of tablet connections and sends commands. Events: change, removed, frame, hello, applied, installFailed, installed. */
+/**
+ * Keeps track of tablet connections and sends commands. Events: change, removed, frame, hello, applied, installFailed, installed,
+ * points (as sent by the tablet), location (one stored point: { at, lat, lon, accuracy }) and located (the stored points changed).
+ */
 export class Devices extends EventEmitter {
   constructor(store, enrollments) {
     super();
@@ -178,6 +181,9 @@ export class Devices extends EventEmitter {
       this.onInstall(id, m);
     } else if (m.type === 'message') {
       this.messages.report(id, m);
+    } else if (m.type === 'location') {
+      this.touch(id);
+      return this.emit('points', id, m); // nothing of this shows in the view of the tablet
     } else return;
     this.touch(id);
     this.emit('change', id);

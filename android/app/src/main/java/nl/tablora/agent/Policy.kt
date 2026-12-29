@@ -37,6 +37,7 @@ object Policy {
 
     fun apply(ctx: Context) {
         LostAlarm.sync(ctx)
+        Locations.sync(ctx)
         Setup.check(ctx)
         enableRemote(ctx)
         rotate(ctx)

@@ -34,6 +34,7 @@ export const ACTIONS = {
   speak: ['control', (a) => ({ text: text(a.text) })],
   message: ['control', (a) => ({ text: text(a.text), top: a.top === true })], // top: over everything, instead of a notification
   reboot: ['control', none],
+  locate: ['control', none], // the position arrives separately, for users who may see it
   loadUrl: ['config', (a) => ({ url: httpUrl(a.url) })],
   clearWebData: ['config', none],
   relock: ['config', none],
@@ -51,6 +52,8 @@ export const ACTIONS = {
 };
 export const QUIET = new Set(['apps.list', 'fs.list', 'diagnostics']); // read only, not in the log
 
+const TIMEOUTS = { diagnostics: 45000, locate: 50000 };
+
 export function actionPermission(action) {
   if (!Object.hasOwn(ACTIONS, action)) throw new HttpError(400, 'Unknown command');
   return ACTIONS[action][0];
@@ -61,5 +64,5 @@ export const actionArgs = (action, args) => ACTIONS[action][1](args || {});
 
 export function runAction(devices, id, action, args = {}) {
   actionPermission(action);
-  return devices.send(id, action, actionArgs(action, args), action === 'diagnostics' ? 45000 : undefined);
+  return devices.send(id, action, actionArgs(action, args), TIMEOUTS[action]);
 }
