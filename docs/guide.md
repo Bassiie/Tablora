@@ -25,7 +25,7 @@ Back to the [README](../README.md).
 - All settings of the app are in the web UI. A **profile** applies to several tablets; settings can differ per tablet.
 - A tablet can have **several profiles**, for example one for wifi, one for the kiosk and one for extra apps. A profile only contains
   what is ticked as "Set in this profile". If two profiles set the same thing, the highest one in the list of the tablet wins. Lists
-  (apps, websites, files, wifi networks, certificates) are added together. Profiles that contradict each other, such as installing
+  (apps, websites, permissions and settings of apps, files, wifi networks, certificates) are added together. Profiles that contradict each other, such as installing
   and removing the same app, are refused.
 - **Users** get permissions per part (control, screen, files, apps, settings, location) and per tablet. Only administrators manage users,
   profiles, new tablets, rollouts and uploads, and only they can erase a tablet.
@@ -59,6 +59,27 @@ Tick tablets on the **Tablets** page and choose an action. You only see actions 
 - **Files, wifi and certificates** are at the bottom of a profile. Tablets check them when they connect, after a change and every few
   hours. What you take off the list is removed again, except a wifi network that is in use. The server stores wifi passwords
   readable and sends them to the tablets, so use https and encrypt your backups.
+
+## App permissions and app settings
+
+In a profile, or for one tablet, under **App permissions and app settings**. If a tablet with the current version of the app is online, you can
+choose from its apps and from what an app asks for. Otherwise type the names, such as `com.example.app` and `android.permission.CAMERA`.
+
+- **Permissions per app:** allow, refuse, or let the user decide. With the first two, nobody can change it on the tablet. This also works for an
+  app that is installed or updated later.
+- **When an app asks for a permission:** ask the user, or always allow or refuse. This only counts for apps without a rule, and answers that were
+  given earlier stay, also when you change this back.
+- **What Android refuses** is shown with the tablet, and counts for compliance. Since Android 12 it can refuse to allow the location, camera,
+  microphone, physical activity and body sensors, depending on how the tablet was set up. Refusing them is possible, except for some apps that came with the tablet. For the location in
+  the background, also allow the location itself. The permissions of Tablora itself cannot be changed.
+- **Settings of apps** only work for apps that were made for it ("managed configurations"), such as many browsers and business apps. Settings that
+  consist of several parts are not possible.
+- **Secrets:** the values are readable for everyone who may change settings, and they are in backups, so encrypt those. They are not in the
+  log, reports or diagnostics.
+- **Several profiles** are added together. If two have a rule for the same permission or the same setting of an app, the highest profile wins. If you
+  change the list for one tablet, that tablet has its own list from then on.
+- **Taking a rule away** gives the choice back to the user; the app keeps the permission until somebody changes it. A setting of an app is
+  cleared.
 
 ## Updates
 

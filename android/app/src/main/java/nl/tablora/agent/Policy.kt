@@ -216,6 +216,7 @@ object Policy {
         Prefs.setLost(null)
         Prefs.config = JSONObject().put("url", Prefs.url).put("pin", Prefs.pin)
         apply(ctx)
+        AppPolicy.apply(ctx)
         dpm(ctx).setUserControlDisabledPackages(admin(ctx), emptyList())
         dpm(ctx).clearDeviceOwnerApp(ctx.packageName)
         Log.i(TAG, "Device Owner was given up")
