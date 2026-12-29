@@ -18,9 +18,10 @@ import { SetupAccount, SetupSteps } from './pages/Setup.jsx';
 import { Tablets } from './pages/Tablets.jsx';
 import { TwoFactor } from './pages/TwoFactor.jsx';
 import { Users } from './pages/Users.jsx';
+import { Workflows } from './pages/Workflows.jsx';
 
 const PAGES = { device: Device, account: Account, compliance: Compliance, reports: Reports };
-const ADMIN_PAGES = { add: AddTablet, profiles: Profiles, groups: Groups, users: Users, log: AuditLog, settings: Settings };
+const ADMIN_PAGES = { add: AddTablet, profiles: Profiles, groups: Groups, workflows: Workflows, users: Users, log: AuditLog, settings: Settings };
 
 function Page() {
   const { db } = useStore();
