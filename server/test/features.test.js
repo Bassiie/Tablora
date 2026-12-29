@@ -10,6 +10,7 @@ import 'reflect-metadata';
 import * as x509 from '@peculiar/x509';
 import { createApp } from '../src/app.js';
 import { LANGUAGES, translate } from '../src/i18n.js';
+import { handleCommand } from '../src/mqtt.js';
 import { SCHEMA } from '../src/schema.js';
 import { PERMISSIONS } from '../src/auth.js';
 import { Store } from '../src/store.js';
@@ -111,6 +112,76 @@ test('queue: commands for an offline tablet run later, once and in a safe order'
   await t.connect();
   await until(() => t.got('volume').at(-1).args.value === 5 && !s.devices.view(t.id).queue.length, 'repeated');
   assert.equal((await act('reboot')).status, 504, 'never twice');
+  await s.stop();
+});
+
+test('messages: delivered late with the same id, read, and private', async () => {
+  const s = await start();
+  const t = await s.tablet('Kitchen', { features: ['sync', 'messages'] });
+  const act = (args) => s.api('POST', `devices/${t.id}/actions/message?queue=1`, args);
+  const list = () => s.devices.view(t.id).messages;
+  const report = (m) => t.ws.send(JSON.stringify({ type: 'message', ...m }));
+  const acks = () => t.got('message.ack').length;
+  assert.equal((await act({ text: ' ' })).status, 400);
+  assert.equal(list().length, 0);
+  assert.deepEqual((await act({ text: 'One' })).body, { data: null });
+  const { id, ...rest } = t.got('message')[0].args;
+  assert.deepEqual(rest, { text: 'One', top: false });
+  assert.deepEqual([list()[0].id, list()[0].by, list()[0].state, list()[0].receipt], [id, 'admin', 'delivered', true]);
+
+  // The clock and the ids of the tablet are not trusted.
+  report({ id, status: 'broken', at: 1 });
+  report({ id: 'unknown', status: 'read', at: 1 });
+  report({ id: 5, status: 'read' });
+  await until(() => acks() === 2, 'also confirms what it does not know');
+  assert.equal(list()[0].state, 'delivered');
+  report({ id, status: 'read', at: Date.now() + HOUR });
+  await until(() => list()[0].state === 'read', 'read');
+  assert.ok(list()[0].readAt <= Date.now());
+  report({ id, status: 'dismissed', at: Date.now() });
+  await until(() => acks() === 4);
+  assert.equal(list()[0].state, 'read');
+
+  // Waits in the queue; the first answer gets lost.
+  await t.close();
+  assert.equal((await act({ text: 'Two', top: true })).body.queued, true);
+  assert.equal(list()[0].state, 'waiting');
+  const two = list()[0].id;
+  t.on.message = () => new Promise(() => t.ws.terminate());
+  await t.connect();
+  await until(() => !s.devices.conns.has(t.id) && !s.queue.busy.size && t.got('message').length === 2, 'lost');
+  assert.equal(list()[0].state, 'waiting');
+  delete t.on.message;
+  await t.connect();
+  await until(() => list()[0].state === 'delivered', 'delivered');
+  assert.deepEqual(t.got('message').slice(1).map((m) => m.args), Array(2).fill({ id: two, text: 'Two', top: true }));
+  report({ id: two, status: 'dismissed', at: 0 });
+  await until(() => list()[0].state === 'dismissed');
+  assert.equal(list()[0].dismissedAt, list()[0].deliveredAt);
+
+  t.on.message = () => { throw new Error('The tablet is in lost mode'); };
+  assert.equal((await act({ text: 'Three' })).status, 502);
+  assert.deepEqual([list()[0].state, list()[0].error], ['failed', 'The tablet is in lost mode']);
+  delete t.on.message;
+
+  // Home Assistant always gets them on top; an old app cannot report back.
+  await handleCommand(s.devices, s.store, t.id, 'message', 'Dinner');
+  assert.deepEqual([t.got('message').at(-1).args.top, list()[0].by], [true, 'Home Assistant']);
+  const old = await s.tablet('Hall');
+  await s.api('POST', `devices/${old.id}/actions/message`, { text: 'x' });
+  assert.equal(s.devices.view(old.id).messages[0].receipt, false);
+
+  for (let i = 0; i < 22; i++) await act({ text: `${i}` });
+  assert.equal(list().length, 20);
+  assert.equal(list()[0].text, '21');
+
+  // Only for people who may send messages themselves.
+  for (const [username, permissions] of [['viewer', ['config']], ['helper', ['control']]]) {
+    await s.auth.create({ username, password: 'secret123', permissions, devices: 'all' });
+    const { sid } = s.auth.session(s.auth.users.find((u) => u.username === username));
+    const r = await (await fetch(`${s.base}/api/overview`, { headers: { 'X-MDM': '1', cookie: `mdm_sid=${sid}` } })).json();
+    assert.equal(r.devices.find((d) => d.id === t.id).messages?.length, username === 'helper' ? 20 : undefined);
+  }
   await s.stop();
 });
 

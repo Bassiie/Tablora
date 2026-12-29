@@ -211,6 +211,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
       delete v.base;
       delete v.from;
     }
+    if (!can(user, id, 'control')) delete v.messages;
     return v;
   };
 
@@ -461,23 +462,32 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     if (action === 'releaseOwner' && d.lost) throw new HttpError(409, 'End lost mode first');
     const duration = action === 'unlock' && Number.isInteger(req.body?.minutes) && `${req.body.minutes} min`;
     const target = [d.name, req.body?.path || req.body?.package || duration].filter(Boolean).join(', ');
+    const message = action === 'message' && devices.messages.add(d.id, actionArgs(action, req.body), req.user.username);
     const offline = () => req.query.queue && QUEUEABLE.has(action) && !devices.conns.has(d.id);
     const enqueue = () => {
-      queue.add(d.id, action, actionArgs(action, req.body), req.user.username);
+      queue.add(d.id, action, message || actionArgs(action, req.body), req.user.username);
       log(req, 'Command queued: {command}', target, { command: action });
       res.json({ queued: true });
     };
-    if (offline()) return enqueue();
+    try {
+      if (offline()) return enqueue();
+    } catch (e) {
+      if (message) devices.messages.failed(d.id, message.id, e.message);
+      throw e;
+    }
     if (!QUIET.has(action)) log(req, 'Command: {command}', target, { command: action });
     try {
-      const data = await runAction(devices, d.id, action, req.body);
+      const data = message ? (await devices.messages.deliver(d.id, message)) ?? null : await runAction(devices, d.id, action, req.body);
       if (action === 'wipe') queue.confirmed(d.id, req.user.username);
       res.json({ data });
     } catch (e) {
       // Without confirmation a factory reset stays in the queue, even if the tablet seems connected; repeating it is safe.
       if (action === 'wipe' && req.query.queue && (e.status === 504 || e.status === 409) && store.data.devices[d.id]) return enqueue();
       // It takes a while to notice that a tablet is gone; the command may then be lost halfway.
-      if (e.status !== 504 || ONCE.has(action) || !store.data.devices[d.id] || !offline()) throw e;
+      if (e.status !== 504 || ONCE.has(action) || !store.data.devices[d.id] || !offline()) {
+        if (message) devices.messages.failed(d.id, message.id, e.message);
+        throw e;
+      }
       enqueue();
     }
   });
