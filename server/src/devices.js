@@ -15,7 +15,7 @@ const INSTALL_TIMEOUT = 15 * 60_000; // includes the download by the tablet
 const INSTALLED_SHOWN = 10 * 60_000;
 
 /**
- * Keeps track of tablet connections and sends commands. Events: change, removed, frame, hello, applied, installFailed, installed,
+ * Keeps track of tablet connections and sends commands. Events: change, removed, frame, hello, applied, installFailed, installed, problem,
  * points (as sent by the tablet), location (one stored point: { at, lat, lon, accuracy }) and located (the stored points changed).
  */
 export class Devices extends EventEmitter {
