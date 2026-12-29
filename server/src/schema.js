@@ -1,3 +1,4 @@
+import { validPermissions, validSettings } from './appPolicy.js';
 import { HttpError } from './errors.js';
 
 /**
@@ -38,6 +39,11 @@ export const SCHEMA = [
     { key: 'removedApps', type: 'packages', def: [], label: 'Apps to uninstall', help: 'Package names. Apps that came with the tablet can only be hidden.' },
     { key: 'hiddenApps', type: 'packages', def: [], label: 'Apps to hide', help: 'Package names. Hidden apps cannot be started and keep their data.' },
     { key: 'autoUpdate', type: 'bool', def: false, label: 'Update the MDM app automatically' },
+  ]),
+  ...G('App permissions and app settings', [
+    { key: 'permissionPolicy', type: 'choice', def: 'ask', options: { ask: 'Ask the user', grant: 'Always allow', deny: 'Always refuse' }, label: 'When an app asks for a permission', help: 'Applies to new questions from all apps without a rule below. Earlier answers stay.' },
+    { key: 'appPermissions', type: 'appPermissions', def: [], label: 'Permissions per app' },
+    { key: 'appSettings', type: 'appSettings', def: [], label: 'Settings of apps', help: 'For apps that can be set up by an organization. Everyone who may change settings sees these values, passwords included.' },
   ]),
   ...G('Screen', [
     { key: 'keepScreenOn', type: 'bool', def: true, label: 'Keep the screen on' },
@@ -106,6 +112,7 @@ export const SCHEMA = [
     { key: 'complyKiosk', type: 'bool', def: true, label: 'Kiosk must be locked when it is on' },
     { key: 'complySecure', type: 'bool', def: false, label: 'Connection must be encrypted (https)' },
     { key: 'complyDebugging', type: 'bool', def: false, label: 'USB debugging must be off' },
+    { key: 'complyAuthentic', type: 'bool', def: false, label: 'Tablet must be proven unmodified', help: 'The hardware has to prove that the bootloader is locked and Android is the one of the manufacturer. Not every tablet can do this, so look at Authenticity on the page of the tablet first. A system of your own, such as GrapheneOS, does not pass.' },
     { key: 'complyMinSdk', type: 'choice', def: 'any', options: { any: 'Any version', sdk33: 'Android 13', sdk34: 'Android 14', sdk35: 'Android 15', sdk36: 'Android 16' }, label: 'Oldest allowed Android version' },
     { key: 'complyPatchDays', type: 'int', def: 0, min: 0, max: 3650, label: 'Security patch at most this old (days)', help: '0 is off' },
     { key: 'complySeenDays', type: 'int', def: 7, min: 0, max: 365, label: 'Must have been online in the last (days)', help: '0 is off' },
@@ -181,6 +188,8 @@ const TYPES = {
   wildcards: list(/^(\*\.)?[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/i),
   ssids: (v) => Array.isArray(v) && v.length <= 50 && v.every(ssidOk),
   hosts: list(/^[a-z0-9.-]{1,253}$/i),
+  appPermissions: validPermissions,
+  appSettings: validSettings,
   links: list(/^[^|\r\n]{1,40}\|\s*https?:\/\/[^\s|]{1,1000}$/i),
 };
 
