@@ -250,6 +250,7 @@ test('lost mode: reaches the tablet whenever it connects, and only administrator
   const login = await fetch(`${s.base}/api/login`, { method: 'POST', headers: { 'X-MDM': '1', 'content-type': 'application/json' }, body: JSON.stringify({ username: 'child', password: 'password1' }) });
   const headers = { 'X-MDM': '1', cookie: login.headers.get('set-cookie').split(';')[0], 'content-type': 'application/json' };
   for (const method of ['PUT', 'DELETE']) assert.equal((await fetch(`${s.base}/api/devices/${old.id}/lost`, { method, headers, body: '{}' })).status, 403);
+  await s.stop();
 });
 
 test('remote unlock of the kiosk: always temporary, never in the queue', async () => {
