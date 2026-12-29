@@ -1,6 +1,17 @@
 import { AGENT_PACKAGE, usesAppPolicy } from './appPolicy.js';
 
 const DAY = 86400_000;
+const PROOF_DAYS = 30; // checks are weekly, so this leaves room for a tablet that was off or had a failure
+
+/** What the hardware itself says about the tablet, see attestation.js. */
+function authentic({ info, attestation: a }, fail, now) {
+  if (!info.features?.includes('attestation')) return fail('Update the MDM app to check whether the tablet is unmodified');
+  if (!a) return fail('It has not been checked yet whether the tablet is unmodified');
+  if (a.status === 'custom') return fail('The tablet runs a system that is not from the manufacturer');
+  if (a.status === 'modified') return fail('The bootloader is unlocked or Android was modified');
+  if (a.status !== 'verified') return fail('Not proven that the tablet is unmodified: {$reason}', { $reason: a.reason?.msg });
+  if (now - a.at > PROOF_DAYS * DAY) fail('The proof that the tablet is unmodified is older than {days} days', { days: PROOF_DAYS });
+}
 
 /** Compares the last known state of a tablet with the rules in its profiles. Returns what is wrong; null means not checked. */
 export function compliance(d, c, store, online, now = Date.now()) {
@@ -34,6 +45,7 @@ export function compliance(d, c, store, online, now = Date.now()) {
   if (c.complyKiosk && c.kiosk && state.locked === false) fail('The kiosk is not locked');
   if (c.complySecure && d.secure === false) fail('The connection is not encrypted');
   if (c.complyDebugging && info.adb) fail('USB debugging is on');
+  if (c.complyAuthentic) authentic(d, fail, now);
   if (c.complyMinSdk !== 'any' && info.sdk && info.sdk < Number(c.complyMinSdk.slice(3))) fail('Android version is too old: {have}', { have: info.android });
   if (c.complyPatchDays && info.patch && now - Date.parse(info.patch) > c.complyPatchDays * DAY) fail('Security patch is too old: {date}', { date: info.patch });
   return out;

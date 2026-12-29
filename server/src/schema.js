@@ -97,6 +97,7 @@ export const SCHEMA = [
     { key: 'complyKiosk', type: 'bool', def: true, label: 'Kiosk must be locked when it is on' },
     { key: 'complySecure', type: 'bool', def: false, label: 'Connection must be encrypted (https)' },
     { key: 'complyDebugging', type: 'bool', def: false, label: 'USB debugging must be off' },
+    { key: 'complyAuthentic', type: 'bool', def: false, label: 'Tablet must be proven unmodified', help: 'The hardware has to prove that the bootloader is locked and Android is the one of the manufacturer. Not every tablet can do this, so look at Authenticity on the page of the tablet first. A system of your own, such as GrapheneOS, does not pass.' },
     { key: 'complyMinSdk', type: 'choice', def: 'any', options: { any: 'Any version', sdk33: 'Android 13', sdk34: 'Android 14', sdk35: 'Android 15', sdk36: 'Android 16' }, label: 'Oldest allowed Android version' },
     { key: 'complyPatchDays', type: 'int', def: 0, min: 0, max: 3650, label: 'Security patch at most this old (days)', help: '0 is off' },
     { key: 'complySeenDays', type: 'int', def: 7, min: 0, max: 365, label: 'Must have been online in the last (days)', help: '0 is off' },

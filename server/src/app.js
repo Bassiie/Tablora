@@ -30,6 +30,7 @@ import { Groups } from './groups.js';
 import { Reports } from './reports.js';
 import { Workflows } from './workflows.js';
 import { Areas } from './areas.js';
+import { Attestation } from './attestation.js';
 import { LANGUAGES, translate } from './i18n.js';
 import { HomeAssistant, testMqtt } from './mqtt.js';
 import { forwardedHttps, fromLocalNetwork } from './network.js';
@@ -69,6 +70,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
   const history = new History(database, devices, dataDir);
   const locations = new Locations(database, devices, settings);
   const areas = new Areas(store, devices, locations, workflows);
+  const attestation = new Attestation(store, devices, settings, dataDir);
   const backups = new Backups(store, database, settings, tls, backupDir || path.join(dataDir, 'backups'));
   const transfers = new Map();
   const app = express();
@@ -78,6 +80,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     app.set('trust proxy', settings.all.trustProxy ? 1 : false);
     await tls?.load(settings.certNames());
     locations.last = 0; // the number of days can be different
+    attestation.refresh();
     homeAssistant.apply().catch((e) => console.error('MQTT', e));
   };
   await applySettings();
@@ -292,7 +295,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     tls: tls && { own: ownCert(), ca: ownCert() && !!tls.ca, custom: tls.custom && { subject: tls.custom.subject, names: tls.custom.names, validTo: tls.custom.validTo } },
     homeAssistant: homeAssistant.view(),
     mail: mailer.status, webhookStatus: webhook.status,
-    backupStatus: backups.status, backups: backups.list(),
+    attestationStatus: attestation.status, backupStatus: backups.status, backups: backups.list(),
   });
   app.get('/api/settings', adminOnly, (req, res) => res.json(settingsView()));
   app.patch('/api/settings', adminOnly, json, async (req, res) => {
@@ -767,6 +770,13 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     res.json({ ok: true });
   });
 
+  app.post('/api/devices/:id/attestation', async (req, res) => {
+    const d = allow(req, 'config');
+    await attestation.check(d.id);
+    log(req, 'Checked authenticity', d.name);
+    res.json({ ok: true });
+  });
+
   app.use((err, req, res, next) => {
     const status = err.status || 500;
     if (status === 500) console.error(err);
@@ -884,6 +894,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     queue.tick();
     software.syncAll();
     resources.syncAll();
+    attestation.tick();
     const r = await backups.tick();
     if (r?.error) alerts.event('daily backup failed: {reason}', { reason: r.error }, undefined, { event: 'backup' });
   }, 60_000);
@@ -903,5 +914,5 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     store.close();
     database.close();
   });
-  return { server, httpsServer, store, database, devices, auth, enrollments, settings, mailer, webhook, alerts, backups, tls, queue, rollouts, software, resources, history, locations, workflows, areas, homeAssistant, applySettings };
+  return { server, httpsServer, store, database, devices, auth, enrollments, settings, mailer, webhook, alerts, backups, tls, queue, rollouts, software, resources, history, locations, workflows, areas, attestation, homeAssistant, applySettings };
 }
