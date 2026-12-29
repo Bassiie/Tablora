@@ -4,6 +4,7 @@ import { act, api, run } from '../../api.js';
 import { Facts, Field, Row, RunButton, Section } from '../../components/ui.jsx';
 import { size, t, when } from '../../i18n.js';
 import { may, useDb } from '../../store.js';
+import { Lost } from './Lost.jsx';
 
 function Status({ d }) {
   const s = d.state, i = d.info;
@@ -70,6 +71,7 @@ export function Overview({ d }) {
           </Row>
         </Section>
       )}
+      {db.me.admin && <Lost key={d.lost?.at} d={d} />}
     </Box>
   );
 }

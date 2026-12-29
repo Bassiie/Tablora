@@ -43,6 +43,7 @@ object Prefs {
     fun provision(server: String, token: String, name: String, pin: String) {
         unlockedNow = false
         cache = null
+        lostCache = null
         sp.edit().clear().putString("server", server.trimEnd('/')).putString("serverPin", pin)
             .putString("enrollToken", token).putString("name", name).commit()
     }
@@ -72,6 +73,23 @@ object Prefs {
     var hiddenNow: Set<String>
         get() = sp.getStringSet("hiddenNow", emptySet())!!.toSet()
         set(v) { sp.edit().putStringSet("hiddenNow", v).apply() }
+
+    // ---------- lost mode ----------
+    @Volatile private var lostCache: LostInfo? = null
+
+    /** Set while the tablet is marked as lost. Kept apart from [config], so it does not depend on profiles and survives a restart. */
+    val lost get() = lostCache ?: sp.getString("lost", null)?.let { LostInfo(JSONObject(it)) }?.also { lostCache = it }
+
+    fun setLost(json: JSONObject?) {
+        val info = json?.let(::LostInfo)
+        sp.edit().putString("lost", json?.toString()).commit()
+        lostCache = info
+    }
+
+    /** Volume of alarms before lost mode raised it, or -1. */
+    var alarmVolume
+        get() = sp.getInt("alarmVolume", -1)
+        set(v) { if (v != alarmVolume) sp.edit().putInt("alarmVolume", v).commit() }
 
     // ---------- unlocking with the PIN ----------
     @Volatile private var unlockedNow = false
@@ -108,7 +126,8 @@ object Prefs {
     val webMicrophone get() = config.optBoolean("webMicrophone", true)
 
     val kioskWanted get() = config.optBoolean("kiosk")
-    val kiosk get() = kioskWanted && setupDone && !unlocked
+    /** The tablet has to be locked; a lost tablet always, whatever the settings or an unlock say. */
+    val kiosk get() = lost != null || (kioskWanted && setupDone && !unlocked)
     val pin get() = config.optString("pin")
     val unlockTaps get() = config.optInt("unlockTaps", 7)
     val unlockCorner get() = config.optString("unlockCorner", "tl")
@@ -156,5 +175,6 @@ object Prefs {
     val speechLanguage get() = config.optString("speechLanguage", "en-US")
     val stateIntervalSec get() = config.optLong("stateIntervalSec", 60)
     val stayConnected get() = config.optBoolean("stayConnected", true)
-    fun blocked(key: String) = config.optBoolean(key)
+    /** Safe mode starts without this app, so a lost tablet never allows it. */
+    fun blocked(key: String) = config.optBoolean(key) || (key == "blockSafeBoot" && lost != null)
 }

@@ -7,6 +7,7 @@ import { Apps } from './Apps.jsx';
 import { Config } from './Config.jsx';
 import { Diagnostics } from './Diagnostics.jsx';
 import { Files } from './Files.jsx';
+import { LostNotes } from './Lost.jsx';
 import { Overview } from './Overview.jsx';
 import { Screen } from './Screen.jsx';
 
@@ -28,6 +29,7 @@ function Head({ d }) {
         <Typography variant="h5" component="h1" sx={{ display: 'flex', alignItems: 'center', overflowWrap: 'anywhere' }}><Dot on={up} />{d.name}</Typography>
         <Dim>{up ? t('Online') : t('Offline, last seen {time}', { time: when(d.lastSeen) })}</Dim>
       </Row>
+      <LostNotes d={d} />
       {d.install && <Note>{t(d.install.msg, d.install.params)}</Note>}
       {d.alerts.map((a, i) => <Note key={i} severity="error">{t(a.msg ?? a.text, a.params)} ({t('since {time}', { time: when(a.at) })})</Note>)}
       {d.compliance?.length > 0 && (
