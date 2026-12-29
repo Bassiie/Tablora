@@ -3,9 +3,14 @@ import { Box, Button, Card, CardActionArea, CardContent, Checkbox, Chip, Stack, 
 import BatteryFull from '@mui/icons-material/BatteryFull';
 import BatteryCharging from '@mui/icons-material/BatteryChargingFull';
 import { act, api, reload, useRun } from '../api.js';
+import { newestApps } from '../bulk.js';
+import { BulkDialog } from '../components/BulkDialog.jsx';
 import { Check, Dim, Dot, Field, Page, PageTitle, Row, Section } from '../components/ui.jsx';
 import { t, when } from '../i18n.js';
 import { ask, askText, byName, may, profileNames, toast, useDb } from '../store.js';
+
+/** Actions that ask more in a window of their own. */
+const DIALOGS = new Set(['install', 'uninstall', 'file', 'rename']);
 
 /** A profile that is added gets the highest priority. */
 const setProfile = async (d, how, id) => {
@@ -47,6 +52,7 @@ export function Tablets() {
   const db = useDb();
   const [selection, setSelection] = useState([]);
   const [action, setAction] = useState('');
+  const [dialog, setDialog] = useState(null); // { kind, label, ids }
   const [busy, go] = useRun();
   const ds = byName(db.devices);
   if (!ds.length) {
@@ -61,6 +67,10 @@ export function Tablets() {
   const bulk = [
     ...(may(db, 'control') ? [['reload', t('Reload page')], ['screenOn', t('Screen on')], ['screenOff', t('Screen off')], ['message', t('Show message')], ['speak', t('Speak text')], ['reboot', t('Restart')]] : []),
     ...(may(db, 'apps') && agent ? [['update', t('Update MDM app to {version}', { version: agent.versionName })]] : []),
+    ...(may(db, 'apps') && newestApps(db.releases, db.agentPackage).length ? [['install', t('Install app')]] : []),
+    ...(may(db, 'apps') ? [['uninstall', t('Uninstall app')]] : []),
+    ...(may(db, 'files') ? [['file', t('Send file')]] : []),
+    ...(may(db, 'config') ? [['rename', t('Rename')]] : []),
     ...(may(db, 'config') ? [...db.profiles.map((p) => [`add:${p.id}`, t('Add profile: {name}', { name: p.name })]), ...db.profiles.map((p) => [`drop:${p.id}`, t('Remove profile: {name}', { name: p.name })])] : []),
   ];
   const choose = bulk.length > 0 && ds.length > 1;
@@ -70,6 +80,7 @@ export function Tablets() {
   const runBulk = async () => {
     if (!sel.length) return toast(t('Select one or more tablets first'), 'warning');
     const [k, label] = chosen;
+    if (DIALOGS.has(k)) return setDialog({ kind: k, label, ids: sel.map((d) => d.id) });
     let text;
     if ((k === 'message' || k === 'speak') && !(text = await askText(t('Text'), { action: label }))) return;
     if ((k === 'reboot' || k === 'update') && !(await ask(`${label}: ${sel.map((d) => d.name).join(', ')}?`, { action: label }))) return;
@@ -100,6 +111,7 @@ export function Tablets() {
             onSelect={choose ? (on) => setSelection((x) => (on ? [...x, d.id] : x.filter((id) => id !== d.id))) : undefined} />
         ))}
       </Box>
+      {dialog && <BulkDialog {...dialog} onClose={() => setDialog(null)} />}
     </Page>
   );
 }
