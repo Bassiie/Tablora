@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentSender
 import android.content.pm.PackageInstaller
+import android.os.UserManager
 import java.io.File
 
 object Installer {
@@ -23,7 +24,7 @@ object Installer {
             setSize(apk.length())
             setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
         }
-        val id = installer.createSession(params)
+        val id = Policy.withoutRestriction(ctx, UserManager.DISALLOW_INSTALL_APPS) { installer.createSession(params) }
         installer.openSession(id).use { session ->
             session.openWrite("base.apk", 0, apk.length()).use { out ->
                 apk.inputStream().use { it.copyTo(out) }
@@ -35,6 +36,8 @@ object Installer {
 
     fun uninstall(ctx: Context, pkg: String) {
         require(pkg != ctx.packageName) { "The MDM app cannot remove itself" }
-        ctx.packageManager.packageInstaller.uninstall(pkg, callback(ctx, pkg.hashCode(), pkg, "removed"))
+        Policy.withoutRestriction(ctx, UserManager.DISALLOW_UNINSTALL_APPS) {
+            ctx.packageManager.packageInstaller.uninstall(pkg, callback(ctx, pkg.hashCode(), pkg, "removed"))
+        }
     }
 }
