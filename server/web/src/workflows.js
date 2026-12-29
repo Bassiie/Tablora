@@ -13,6 +13,9 @@ export const PROBLEMS = {
   update: [msg('Installing an app fails'), msg('The failed app is installed after all'), 'alertUpdateFailed'],
 };
 
+/** Crossing the edge of an area can start a workflow as well. */
+export const CROSSINGS = { enter: msg('The tablet enters an area'), leave: msg('The tablet leaves an area') };
+
 /** Actions in the order of the list. `online`: a tablet that is offline cannot do this, and it does not wait either. */
 export const STEPS = {
   message: { label: msg('Show message') },

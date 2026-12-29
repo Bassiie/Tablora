@@ -131,6 +131,25 @@ shows the last position and the history. The notification of the app says that t
   IP address of the browser, the address of this server and which part of the map is shown, so roughly where your tablets are. Without the
   map nothing is requested; a link opens a position in OpenStreetMap only when you click it.
 
+## Areas
+
+An area is a circle around a place. Administrators make them under **Areas**, for all tablets or for groups, and choose the centre by typing
+coordinates, taking the last position of a tablet, or clicking on the map if that is on. A [workflow](#workflows) can then do something when a
+tablet enters or leaves the area.
+
+- **Only for tablets that report their location.** The interval under **Location** decides how quickly a change is noticed. If reporting is turned
+  off, the server no longer knows whether the tablet is inside, and nothing happens.
+- **Accuracy:** a tablet is inside when its position is in the circle with its whole margin of error, and outside when it is at least 25 metres
+  past the edge in the same way. Anything in between changes nothing. Positions indoors are often not accurate, so take 200 metres or more.
+- **Not a crossing:** the first position that is known, and a new or moved area.
+- **Without a connection** a tablet sends its positions later. A crossing from more than half an hour ago then only corrects what the page shows and
+  starts no workflow. Keep this in mind for tablets that lose their wifi when they leave the building.
+- **Who sees it:** administrators, and users with the permission to see the location of that tablet, on its **Location** page. Messages and
+  commands of such a workflow show "Tablora" as the sender instead of the name of the workflow. Do not write the place in the text of a message if
+  others may not know it.
+- **Deleting** an area is only possible when no workflow uses it, and deleting a group when no area uses it.
+- **Backup:** restoring one does not change where the tablets are, so it causes no crossings.
+
 ## Messages
 
 A message to a tablet is a normal Android notification that opens the full text. In a locked kiosk notifications are not visible, so there
@@ -144,8 +163,8 @@ Assistant always appear on top.
 
 ## Workflows
 
-A workflow does something by itself: when a problem begins or is over on a tablet, or at a fixed time on the days that you choose. Administrators
-make them under **Workflows**, for all tablets or for groups.
+A workflow does something by itself: when a problem begins or is over on a tablet, when it enters or leaves an [area](#areas), or at a fixed
+time on the days that you choose. Administrators make them under **Workflows**, for all tablets or for groups.
 
 - **Problems** are the same as those under Alerts in the profile, with the same limits. What is turned off there does not start a workflow either;
   the form tells you for which tablets. E-mail and the webhook do not have to be on.

@@ -34,6 +34,8 @@ export class Store {
       rollouts: [],
       groups: [],
       workflows: [],
+      areas: [],
+      areaState: {},
       users: [],
       roles: [],
       profiles: [{ id: 'default', name: 'Default', config: {} }],

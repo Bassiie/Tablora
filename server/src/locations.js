@@ -61,10 +61,13 @@ export class Locations {
     return this.select.all(id, from, to, SHOWN + 1).map((p) => ({ ...p }));
   }
 
+  latest(id) {
+    return this.select.all(id, 0, Number.MAX_SAFE_INTEGER, 1)[0] || null;
+  }
+
   view(id, from, to) {
     const points = this.list(id, from, to);
-    const [latest] = this.select.all(id, 0, Number.MAX_SAFE_INTEGER, 1);
-    return { reporting: this.wanted(id), latest: latest || null, points: points.slice(0, SHOWN), more: points.length > SHOWN };
+    return { reporting: this.wanted(id), latest: this.latest(id), points: points.slice(0, SHOWN), more: points.length > SHOWN };
   }
 
   clear(id) {
