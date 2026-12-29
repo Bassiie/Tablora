@@ -1,0 +1,71 @@
+import { useState } from 'react';
+import { t } from './i18n.js';
+import { newId, setState, toast } from './store.js';
+
+/** Sends a file and shows how far it is; fetch cannot report that. */
+function upload(method, url, file, headers) {
+  const id = newId();
+  const show = (patch) => setState(({ uploads }) => ({ uploads: uploads.map((u) => (u.id === id ? { ...u, ...patch } : u)) }));
+  setState(({ uploads }) => ({ uploads: [...uploads, { id, name: file.name || '', progress: null, processing: false }] }));
+  const stay = (e) => e.preventDefault(); // the browser asks before leaving the page
+  window.addEventListener('beforeunload', stay);
+  return new Promise((resolve, reject) => {
+    const x = new XMLHttpRequest();
+    x.open(method, url);
+    for (const [k, v] of Object.entries(headers)) x.setRequestHeader(k, v);
+    x.upload.addEventListener('progress', (e) => e.lengthComputable && show({ progress: (e.loaded / e.total) * 100 }));
+    // Everything is sent; the server (or a proxy in between) is still working on it.
+    x.upload.addEventListener('load', () => show({ progress: null, processing: true }));
+    x.addEventListener('load', () => resolve(new Response(x.response, { status: x.status })));
+    for (const ev of ['error', 'abort']) x.addEventListener(ev, () => reject(new Error(t('The upload failed. Check the connection and try again.'))));
+    x.send(file);
+  }).finally(() => {
+    window.removeEventListener('beforeunload', stay);
+    setState(({ uploads }) => ({ uploads: uploads.filter((u) => u.id !== id) }));
+  });
+}
+
+export async function api(method, url, body, headers) {
+  const raw = body instanceof Blob;
+  const all = { 'X-MDM': '1', ...(body && !raw && { 'Content-Type': 'application/json' }), ...headers };
+  const res = raw ? await upload(method, `/api/${url}`, body, all) : await fetch(`/api/${url}`, { method, headers: all, body: body && JSON.stringify(body) });
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 401 && url !== 'login') {
+    setState({ phase: 'login', db: null });
+    throw new Error(t('Log in again'));
+  }
+  if (!res.ok) throw Object.assign(new Error(data.msg ? t(data.msg, data.params) : t('Error {status}', { status: res.status })), data);
+  return data;
+}
+
+/** The server queues commands for an offline tablet if they still make sense later. */
+export const act = (id, action, args) => api('POST', `devices/${id}/actions/${action}?queue=1`, args || {});
+
+/** Fetches everything again, after a change. */
+export const reload = async () => {
+  const db = await api('GET', 'overview');
+  setState({ db });
+  return db;
+};
+
+/** Runs a click and shows the result. `ok` is a text that is already translated. */
+export async function run(fn, ok) {
+  setState(({ toast: old }) => (old?.severity === 'error' ? { toast: { ...old, open: false } } : {})); // no longer applies
+  try {
+    const r = await fn();
+    if (r?.queued) toast(t('The tablet is offline. The command is in the queue and runs once it connects.'));
+    else if (ok) toast(ok, 'success');
+  } catch (e) {
+    toast(e.message, 'error');
+  }
+}
+
+/** The same for one button or form: also tells whether it is busy. */
+export function useRun() {
+  const [busy, setBusy] = useState(false);
+  return [busy, async (fn, ok) => {
+    setBusy(true);
+    await run(fn, ok);
+    setBusy(false);
+  }];
+}

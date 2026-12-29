@@ -1,0 +1,35 @@
+import { useSyncExternalStore } from 'react';
+
+/** State that the whole app shares. `db` is the overview of the server; `phase` is loading, setup, login or app. */
+let state = { phase: 'loading', setupAllowed: false, db: null, language: 'en', toast: null, dialog: null, uploads: [] };
+const listeners = new Set();
+
+export const getState = () => state;
+export function setState(patch) {
+  state = { ...state, ...(typeof patch === 'function' ? patch(state) : patch) };
+  listeners.forEach((f) => f());
+}
+const subscribe = (f) => { listeners.add(f); return () => listeners.delete(f); };
+export const useStore = () => useSyncExternalStore(subscribe, getState);
+export const useDb = () => useStore().db;
+
+export const setDb = (patch) => setState(({ db }) => ({ db: db && { ...db, ...(typeof patch === 'function' ? patch(db) : patch) } }));
+
+let nextId = 1;
+export const newId = () => nextId++;
+export const toast = (text, severity = 'info') => setState({ toast: { id: newId(), text, severity, open: true } });
+
+const openDialog = (dialog) => new Promise((resolve) => setState({ dialog: { id: newId(), open: true, resolve, ...dialog } }));
+/** Asks for confirmation. `action` is the text on the button. */
+export const ask = (text, { action, danger } = {}) => openDialog({ text, action, danger });
+/** Asks for a text; null when cancelled. */
+export const askText = (text, { value = '', action, danger, type = 'text' } = {}) => openDialog({ text, value, action, danger, type, input: true });
+
+const onHash = (f) => { window.addEventListener('hashchange', f); return () => window.removeEventListener('hashchange', f); };
+/** Parts of the address: #/device/<id>/<tab> gives ['device', id, tab]. */
+export const useRoute = () => useSyncExternalStore(onHash, () => window.location.hash).split('/').slice(1);
+export const go = (to) => { window.location.hash = to; };
+
+export const may = (db, p) => db.me.admin || db.me.permissions.includes(p);
+export const profileNames = (db, ids) => ids.map((id) => db.profiles.find((p) => p.id === id)?.name).filter(Boolean).join(', ');
+export const byName = (list) => [...list].sort((a, b) => a.name.localeCompare(b.name));

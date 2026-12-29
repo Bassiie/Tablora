@@ -1,0 +1,158 @@
+import { useEffect, useRef, useState } from 'react';
+import { Button } from '@mui/material';
+import Delete from '@mui/icons-material/Delete';
+import Download from '@mui/icons-material/Download';
+import Restore from '@mui/icons-material/SettingsBackupRestore';
+import { api, reload, useRun } from '../api.js';
+import { Check, DataTable, Dim, Field, Fields, FileButton, Form, IconAction, Note, Page, PageTitle, Row, RunButton, Section, Submit } from '../components/ui.jsx';
+import { LANGUAGES, size, t, when } from '../i18n.js';
+import { toLogin } from '../session.js';
+import { ask, askText, toast } from '../store.js';
+import { HomeAssistantPanel, ServerPanel, names } from './Connect.jsx';
+
+const enc = encodeURIComponent;
+const kept = () => t('Set; leave empty to keep it');
+
+function General({ s, save }) {
+  return (
+    <Section title={t('General')}>
+      <Form ok={t('Saved')} onSend={(f) => save({ language: f.get('language'), require2fa: f.has('require2fa') })}>
+        {(busy) => (
+          <Page>
+            <Fields><Field label={t('Language of e-mails and names in Home Assistant')} name="language" defaultValue={s.language} options={Object.entries(LANGUAGES)} /></Fields>
+            <Check label={t('Two-factor authentication mandatory for all users')} name="require2fa" defaultChecked={s.require2fa} />
+            <Row><Submit busy={busy}>{t('Save')}</Submit><Button href="#/setup">{t('Open the setup again')}</Button></Row>
+          </Page>
+        )}
+      </Form>
+    </Section>
+  );
+}
+
+function Mail({ s, save }) {
+  const m = s.smtp;
+  const form = useRef(null);
+  const read = (f) => ({
+    host: f.get('host').trim(), port: Number(f.get('port')), security: f.get('security'), insecure: f.has('insecure'), user: f.get('user').trim(),
+    from: f.get('from').trim(), to: names(f.get('to')), recovery: f.has('recovery'), ...(f.get('password') && { password: f.get('password') }),
+  });
+  return (
+    <Section title={t('E-mail alerts')}>
+      <Form ref={form} ok={t('Saved')} onSend={(f) => save({ smtp: { enabled: f.has('enabled'), ...read(f) } })}>
+        {(busy) => (
+          <Page>
+            <Check label={t('E-mail alerts on')} name="enabled" defaultChecked={m.enabled} />
+            <Fields>
+              <Field label={t('SMTP server')} name="host" defaultValue={m.host} placeholder="smtp.example.com" autoComplete="off" htmlInput={{ maxLength: 253 }} />
+              <Field label={t('Security')} name="security" defaultValue={m.security} options={[['starttls', t('STARTTLS (usually port 587)')], ['tls', t('TLS (usually port 465)')], ['none', t('None (only within your own network)')]]} />
+              <Field label={t('Port')} name="port" type="number" defaultValue={m.port} required htmlInput={{ min: 1, max: 65535 }} />
+              <Field label={t('User name')} name="user" defaultValue={m.user} autoComplete="off" />
+              <Field label={t('Password')} name="password" type="password" autoComplete="new-password" placeholder={m.passwordSet ? kept() : ''} help={t('Gmail and Outlook often need an app password')} />
+              <Field label={t('Sender')} name="from" type="email" defaultValue={m.from} />
+              <Field label={t('Recipients')} name="to" defaultValue={m.to.join(', ')} placeholder="you@example.com" help={t('Separated by commas')} />
+            </Fields>
+            <div>
+              <Check label={t('Also mail when a problem is over')} name="recovery" defaultChecked={m.recovery} />
+              <Check label={t('Do not check the certificate of the mail server')} name="insecure" defaultChecked={m.insecure} />
+            </div>
+            <Row>
+              <Submit busy={busy}>{t('Save')}</Submit>
+              <RunButton ok={t('Test message sent')} onRun={() => api('POST', 'settings/testmail', read(new FormData(form.current)))}>{t('Send test message')}</RunButton>
+            </Row>
+            <Dim small>{t('What you get alerts about is set per profile or tablet, under E-mail alerts.')}{s.mail.lastSent ? ` ${t('Last sent: {time}.', { time: when(s.mail.lastSent) })}` : ''}</Dim>
+            {s.mail.lastError && <Note severity="error">{t('Sending failed: {reason}', { reason: s.mail.lastError })}. {t('{count} message(s) wait for another attempt.', { count: s.mail.waiting })}</Note>}
+          </Page>
+        )}
+      </Form>
+    </Section>
+  );
+}
+
+function Backup({ s, save }) {
+  const b = s.backup, st = s.backupStatus;
+  return (
+    <Form ok={t('Saved')} onSend={(f) => save({ backup: { enabled: f.has('enabled'), time: f.get('time'), keep: Number(f.get('keep')), ...(f.has('clear') ? { passphrase: '' } : f.get('passphrase') && { passphrase: f.get('passphrase') }) } })}>
+      {(busy) => (
+        <Page>
+          <Check label={t('Automatically every day')} name="enabled" defaultChecked={b.enabled} />
+          <Fields>
+            <Field label={t('Time')} name="time" type="time" defaultValue={b.time} required />
+            <Field label={t('Number of automatic backups to keep')} name="keep" type="number" defaultValue={b.keep} required htmlInput={{ min: 1, max: 365 }} />
+            <Field label={t('Passphrase for new backups')} name="passphrase" type="password" autoComplete="new-password" placeholder={b.passphraseSet ? kept() : t('Not encrypted')} htmlInput={{ minLength: 8 }} help={t('Keep it somewhere else: without this passphrase a backup cannot be restored.')} />
+          </Fields>
+          {b.passphraseSet ? <Check label={t('Turn off encryption')} name="clear" /> : <Note severity="warning">{t('Backups are not encrypted. They contain PINs, wifi passwords and keys of your tablets.')}</Note>}
+          {st.error && <Note severity="error">{t('The last automatic backup failed on {time}: {reason}', { time: when(st.failedAt), reason: t(st.error) })}</Note>}
+          <div><Submit busy={busy}>{t('Save')}</Submit></div>
+        </Page>
+      )}
+    </Form>
+  );
+}
+
+function BackupList({ s, refresh }) {
+  const [busy, go] = useRun();
+  const kind = (n) => (n.includes('-auto.') ? t('Automatic') : n.includes('-before-restore.') ? t('Before restore') : t('Manual'));
+  /** Only asks for a passphrase when the server says it is needed. */
+  const restore = async (call) => {
+    if (!(await ask(t('Everything on the server is replaced by the backup, users and settings included. The current state is saved first. Continue?'), { action: t('Restore'), danger: true }))) return;
+    await go(async () => {
+      try { await call(''); } catch (e) {
+        if (!e.needPassphrase) throw e;
+        const pw = await askText(t('Passphrase of this backup'), { type: 'password', action: t('Restore') });
+        if (!pw) return;
+        await call(pw);
+      }
+      toLogin();
+      toast(t('Backup restored. Log in again with an account from the backup.'), 'success');
+    });
+  };
+  return (
+    <>
+      <Row>
+        <RunButton ok={t('Backup created')} onRun={async () => { await api('POST', 'backups'); await refresh(); }}>{t('Create a backup now')}</RunButton>
+        <FileButton accept=".backup" loading={busy} onFiles={([file]) => restore((pw) => api('PUT', 'restore', file, { 'X-Passphrase': enc(pw) }))}>{t('Upload and restore a backup')}</FileButton>
+      </Row>
+      {s.backups.length ? (
+        <DataTable head={[t('Created'), t('Kind'), t('Size'), '']} rows={s.backups.map((x) => ({
+          key: x.name,
+          cells: [when(x.at), kind(x.name), size(x.size),
+            <>
+              <IconAction icon={Download} label={t('Download')} href={`/api/backups/${enc(x.name)}`} download />
+              <IconAction icon={Restore} label={t('Restore')} disabled={busy} onClick={() => restore((passphrase) => api('POST', `backups/${enc(x.name)}/restore`, { passphrase }))} />
+              <IconAction icon={Delete} danger label={t('Delete')} confirm={t('Delete this backup?')} onRun={async () => { await api('DELETE', `backups/${enc(x.name)}`); await refresh(); }} />
+            </>],
+        }))} />
+      ) : <Dim>{t('No backups yet.')}</Dim>}
+    </>
+  );
+}
+
+export function Settings() {
+  const [s, setS] = useState(null);
+  const [error, setError] = useState('');
+  const [versions, setVersions] = useState({}); // only the form that was saved starts again; the others keep what was typed
+  const refresh = async () => setS(await api('GET', 'settings'));
+  useEffect(() => { refresh().catch((e) => setError(e.message)); }, []);
+  if (error) return <Note severity="error">{error}</Note>;
+  if (!s) return <Dim>{t('Loading')}</Dim>;
+  const done = (part) => async () => {
+    await reload();
+    await refresh();
+    setVersions((v) => ({ ...v, [part]: (v[part] || 0) + 1 }));
+  };
+  const save = (part) => async (patch) => { await api('PATCH', 'settings', patch); await done(part)(); };
+  const key = (part) => `${part}${versions[part] || 0}`;
+  return (
+    <Page>
+      <PageTitle>{t('Settings')}</PageTitle>
+      <General key={key('general')} s={s} save={save('general')} />
+      <ServerPanel key={key('server')} s={s} done={done('server')} />
+      <HomeAssistantPanel key={key('ha')} s={s} done={done('ha')} />
+      <Mail key={key('mail')} s={s} save={save('mail')} />
+      <Section title={t('Backup')}>
+        <Backup key={key('backup')} s={s} save={save('backup')} />
+        <BackupList s={s} refresh={refresh} />
+      </Section>
+    </Page>
+  );
+}

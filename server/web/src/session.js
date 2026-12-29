@@ -1,0 +1,75 @@
+import { api } from './api.js';
+import { LANGUAGES, setLanguage, t } from './i18n.js';
+import { getState, setDb, setState, toast } from './store.js';
+
+let socket = null;
+let watching = null; // tablet of which the remote screen is open
+let onFrame = null;
+
+export const send = (m) => socket?.readyState === WebSocket.OPEN && socket.send(JSON.stringify(m));
+
+/** Shows the screen of a tablet; `draw` gets every image. Returns a function that stops it. */
+export function watchScreen(device, draw) {
+  watching = device;
+  onFrame = draw;
+  send({ type: 'watch', device });
+  return () => {
+    if (onFrame !== draw) return;
+    watching = onFrame = null;
+    send({ type: 'unwatch' });
+  };
+}
+
+function receive(m) {
+  if (m.type === 'error') return toast(t(m.message, m.params), 'error');
+  if (m.type === 'rollouts') return setDb({ rollouts: m.rollouts });
+  const id = m.id || m.device.id;
+  setDb((db) => ({ devices: [...db.devices.filter((d) => d.id !== id), ...(m.device ? [m.device] : [])] }));
+}
+
+function connect() {
+  if (socket && socket.readyState <= WebSocket.OPEN) return;
+  const sock = new WebSocket(`${window.location.origin.replace(/^http/, 'ws')}/api/ws`);
+  socket = sock;
+  sock.binaryType = 'arraybuffer';
+  sock.onopen = () => watching && send({ type: 'watch', device: watching });
+  sock.onmessage = (e) => (typeof e.data === 'string' ? receive(JSON.parse(e.data)) : onFrame?.(e.data));
+  sock.onclose = () => { if (socket === sock) setTimeout(again, 1500); };
+}
+
+/** Keeps trying after the connection was lost, until it works or the session turns out to be over. */
+const again = () => getState().db && start().catch(() => setTimeout(again, 3000));
+
+/** After logging in: fetches everything and opens the connection for live updates. */
+export async function start() {
+  const db = await api('GET', 'overview');
+  const mine = db.me.language;
+  if (mine && mine !== getState().language) await setLanguage(mine);
+  setState({ db, phase: 'app' });
+  if (!db.mustSetup2fa) connect();
+}
+
+export function toLogin() {
+  const old = socket;
+  socket = null;
+  old?.close();
+  setState({ phase: 'login', db: null });
+}
+export const logout = async () => { await api('POST', 'logout'); toLogin(); };
+
+export async function chooseLanguage(code) {
+  await setLanguage(code);
+  if (getState().db) {
+    const me = await api('PATCH', 'me', { language: code });
+    setDb({ me });
+  }
+}
+
+/** Decides what to show first: the setup of a new server, the login page or the app. */
+export async function boot() {
+  const known = localStorage.getItem('language');
+  await setLanguage(Object.hasOwn(LANGUAGES, known) ? known : 'en');
+  const { needed, allowed } = await api('GET', 'setup').catch(() => ({}));
+  if (needed) return setState({ phase: 'setup', setupAllowed: allowed });
+  await start().catch(() => getState().db || setState({ phase: 'login' }));
+}

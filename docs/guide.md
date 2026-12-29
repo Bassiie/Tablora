@@ -32,7 +32,8 @@ Back to the [README](../README.md).
 - The **log** shows who did what. **Two-factor authentication** is turned on under **Account** and can be made mandatory under Settings.
 - **Languages:** English, Dutch, German, French and Spanish, chosen per user at the top of the page. The language of e-mails and of
   names in Home Assistant is set under Settings. Texts on the tablet itself follow the language of Android.
-  The texts are in `server/public/i18n/`; the English text is the key. A new file there needs an entry in `LANGUAGES` in `public/core.js`.
+  The texts are in `server/public/i18n/`; the English text is the key. A new file there needs an entry in `LANGUAGES` in
+  `web/src/i18n.js`.
 
 ## Apps, files, wifi and certificates per profile
 
