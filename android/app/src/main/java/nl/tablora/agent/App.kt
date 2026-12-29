@@ -75,6 +75,14 @@ object Prefs {
         get() = sp.getStringSet("hiddenNow", emptySet())!!.toSet()
         set(v) { sp.edit().putStringSet("hiddenNow", v).apply() }
 
+    /** Permissions ("package permission") and apps that [AppPolicy] changed and has to give back once their rules disappear. */
+    var permissionsSet: Set<String>
+        get() = sp.getStringSet("permissionsSet", emptySet())!!.toSet()
+        set(v) { if (v != permissionsSet) sp.edit().putStringSet("permissionsSet", v).commit() }
+    var settingsSet: Set<String>
+        get() = sp.getStringSet("settingsSet", emptySet())!!.toSet()
+        set(v) { if (v != settingsSet) sp.edit().putStringSet("settingsSet", v).commit() }
+
     /** See [Messages]. */
     var messages: JSONArray
         get() = JSONArray(sp.getString("messages", "[]")!!)

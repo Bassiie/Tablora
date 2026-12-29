@@ -1,4 +1,4 @@
-import { AGENT_PACKAGE } from './devices.js';
+import { AGENT_PACKAGE, usesAppPolicy } from './appPolicy.js';
 
 const DAY = 86400_000;
 const PROOF_DAYS = 30; // checks are weekly, so this leaves room for a tablet that was off or had a failure
@@ -39,6 +39,7 @@ export function compliance(d, c, store, online, now = Date.now()) {
       }
       for (const p of c.removedApps) if (p in info.packages) fail('Unwanted app is installed: {package}', { package: p });
     }
+    if (usesAppPolicy(c) && !info.features?.includes('appPolicy')) fail('The MDM app is too old for app permissions and app settings');
     for (const x of d.sync?.problems || []) fail(x.msg, x.params);
   }
   if (c.complyKiosk && c.kiosk && state.locked === false) fail('The kiosk is not locked');
