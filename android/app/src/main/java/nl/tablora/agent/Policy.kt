@@ -73,6 +73,7 @@ object Policy {
         }
         dpm.setKeyguardDisabled(admin, kiosk)
         dpm.setStatusBarDisabled(admin, kiosk && (lost || !Prefs.showStatusBar))
+        NetworkPolicy.sync(ctx)
         device(ctx, dpm, admin)
     }
 
@@ -214,6 +215,7 @@ object Policy {
         requireOwner(ctx)
         // Undo all restrictions first, otherwise they stay behind without an administrator.
         Prefs.setLost(null)
+        Prefs.network = JSONObject()
         Prefs.config = JSONObject().put("url", Prefs.url).put("pin", Prefs.pin)
         apply(ctx)
         dpm(ctx).setUserControlDisabledPackages(admin(ctx), emptyList())

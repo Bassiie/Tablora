@@ -6,10 +6,11 @@ import { Collapsible } from './Collapsible.jsx';
 import { Check, Field, Fields } from './ui.jsx';
 
 /** Forms for tablet settings, built from the schema of the server. */
-const COMMA = ['hosts', 'packages'];
-const toText = (f, v) => (f.type === 'bool' ? v : f.type === 'links' ? v.join('\n') : COMMA.includes(f.type) ? v.join(', ') : String(v));
+const COMMA = ['hosts', 'packages', 'wildcards'];
+const LINES = ['links', 'ssids'];
+const toText = (f, v) => (f.type === 'bool' ? v : LINES.includes(f.type) ? v.join('\n') : COMMA.includes(f.type) ? v.join(', ') : String(v));
 const fromText = (f, v) => (f.type === 'bool' ? v : f.type === 'int' ? Number(v)
-  : f.type === 'links' ? v.split('\n').map((x) => x.trim()).filter(Boolean)
+  : LINES.includes(f.type) ? v.split('\n').map((x) => x.trim()).filter(Boolean)
     : COMMA.includes(f.type) ? v.split(/[\s,]+/).filter(Boolean) : v.trim());
 export const defaults = (schema) => Object.fromEntries(schema.map((f) => [f.key, f.def]));
 
@@ -47,7 +48,7 @@ const ConfigField = memo(function ConfigField({ f, text, own, origin, differs, c
           : f.type === 'choice' ? <Field {...common} value={text} onChange={onChange} options={Object.entries(f.options).map(([k, l]) => [k, t(l)])} />
             : (
               <Field {...common} value={text} onChange={onChange} htmlInput={htmlInput} type={{ int: 'number', url: 'url', time: 'time' }[f.type] || 'text'}
-                required={f.type === 'int' || !!f.required} placeholder={f.type === 'monthday' ? '12-15' : undefined} {...(f.type === 'links' && { multiline: true, minRows: 3 })} />
+                required={f.type === 'int' || !!f.required} placeholder={f.type === 'monthday' ? '12-15' : undefined} {...(LINES.includes(f.type) && { multiline: true, minRows: 3 })} />
             )}
       </Box>
       {own !== undefined && <Check label={t('Set in this profile')} checked={own} onChange={(e) => choose(f, e.target.checked)} sx={{ '& .MuiFormControlLabel-label': { fontSize: 13, color: 'text.secondary' } }} />}

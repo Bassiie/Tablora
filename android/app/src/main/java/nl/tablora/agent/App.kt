@@ -45,7 +45,8 @@ object Prefs {
         unlockedNow = false
         cache = null
         lostCache = null
-        sp.edit().clear().putString("server", server.trimEnd('/')).putString("serverPin", pin)
+        // A private DNS server of ours has to be removed later, whoever manages the tablet then.
+        sp.edit().clear().putBoolean("dnsSet", dnsSet).putString("server", server.trimEnd('/')).putString("serverPin", pin)
             .putString("enrollToken", token).putString("name", name).commit()
     }
 
@@ -69,6 +70,16 @@ object Prefs {
     var managed: JSONObject
         get() = JSONObject(sp.getString("managed", "{}")!!)
         set(v) { sp.edit().putString("managed", v.toString()).commit() }
+
+    /** See [NetworkPolicy]. */
+    var network: JSONObject
+        get() = JSONObject(sp.getString("network", "{}")!!)
+        set(v) { sp.edit().putString("network", v.toString()).commit() }
+
+    /** Private DNS was chosen by us and has to go back to automatic later. */
+    var dnsSet
+        get() = sp.getBoolean("dnsSet", false)
+        set(v) { if (v != dnsSet) sp.edit().putBoolean("dnsSet", v).commit() }
 
     /** Apps that we hid and have to show again once they leave the list. */
     var hiddenNow: Set<String>

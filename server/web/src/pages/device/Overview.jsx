@@ -20,6 +20,7 @@ function Status({ d }) {
     [t('Proximity sensor'), i.proximity != null && (i.proximity ? t('Present') : t('Not present'))],
     [t('Connection'), d.secure != null && (d.secure ? t('Encrypted (https)') : t('Unencrypted (http)'))],
     [t('Page'), s.currentUrl], [t('IP address'), s.ip], [t('Wifi'), s.wifiRssi > -127 && s.wifiRssi && `${s.wifiRssi} dBm`],
+    [t('Network settings'), s.networkTrial && t('Being tried out')],
     [t('Free storage'), free(s.storageFree, s.storageTotal)], [t('Free memory'), free(s.ramFree, s.ramTotal)],
     [t('Device'), `${i.manufacturer || ''} ${i.model || ''}`.trim()], [t('Android'), i.android], [t('Security patch'), i.patch],
     [t('Android update'), s.pendingUpdate && t('Waiting since {time}', { time: when(s.pendingUpdate) })],

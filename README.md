@@ -18,6 +18,7 @@ One server in Docker, one app on the tablets, no cloud and no accounts elsewhere
 - **Profiles:** combine several per tablet, for example one for wifi, one for the kiosk and one for apps.
 - **Apps and updates:** install, update, hide and remove apps silently. Update the app itself over the air, in stages if you like, and
   plan the updates of Android.
+- **Network:** a VPN that is always on, a proxy, allowed wifi networks and private DNS. A tablet that loses the server because of a change goes back by itself.
 - **Workflows:** let something happen by itself, such as a message when the battery is almost empty or another profile at night.
 - **Wake up:** turn on the screen when the camera sees motion or something comes near.
 - **Home Assistant:** every tablet appears by itself as a device, through MQTT.
