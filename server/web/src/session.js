@@ -23,6 +23,7 @@ export function watchScreen(device, draw) {
 function receive(m) {
   if (m.type === 'error') return toast(t(m.message, m.params), 'error');
   if (m.type === 'rollouts') return setDb({ rollouts: m.rollouts });
+  if (m.type === 'workflows') return setDb({ workflows: m.workflows });
   if (m.type === 'groups') return setDb({ groups: m.groups });
   if (m.type === 'located') return setDb((db) => ({ located: { ...db.located, [m.tablet]: Date.now() } })); // the page of the tablet fetches it
   const id = m.id || m.device.id;

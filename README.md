@@ -17,10 +17,12 @@ One server in Docker, one app on the tablets, no cloud and no accounts elsewhere
 - **Profiles:** combine several per tablet, for example one for wifi, one for the kiosk and one for apps.
 - **Apps and updates:** install, update, hide and remove apps silently. Update the app itself over the air, in stages if you like, and
   plan the updates of Android.
+- **Workflows:** let something happen by itself, such as a message when the battery is almost empty or another profile at night.
 - **Wake up:** turn on the screen when the camera sees motion or something comes near.
 - **Home Assistant:** every tablet appears by itself as a device, through MQTT.
 - **Set up with a QR code** after a factory reset; no Google account needed.
 - **Keep an eye on things:** compliance rules, diagnostics, charts, a log and alerts by e-mail or webhook, such as [ntfy](https://ntfy.sh).
+- **Reports:** tablets, availability and battery, apps, compliance and the log, per group and period, also as CSV.
 - **Access:** user accounts with permissions per tablet, two-factor authentication and encrypted backups.
 - **Languages:** English, Dutch, German, French and Spanish.
 

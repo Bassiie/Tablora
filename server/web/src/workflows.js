@@ -1,0 +1,30 @@
+/** Texts of the workflows without the browser, so the tests can compare them with the server. */
+import { msg } from './i18n.js';
+
+/** Problems that can start a workflow: [when it begins, when it is over, setting that turns it on]. */
+export const PROBLEMS = {
+  offline: [msg('The tablet goes offline'), msg('The tablet is online again'), 'alertOfflineMin'],
+  battery: [msg('The battery is almost empty'), msg('The battery is fine again'), 'alertBatteryLow'],
+  unplugged: [msg('The tablet has not been charging for a while'), msg('The tablet is charging again'), 'alertUnpluggedMin'],
+  temp: [msg('The battery is too warm'), msg('The battery has cooled down'), 'alertBatteryTemp'],
+  storage: [msg('The storage is almost full'), msg('There is enough free storage again'), 'alertStorageFree'],
+  compliance: [msg('The tablet is not compliant'), msg('The tablet is compliant again'), 'alertCompliance'],
+  unlocked: [msg('The kiosk is unlocked with the PIN'), msg('The kiosk is locked again'), 'alertUnlocked'],
+  update: [msg('Installing an app fails'), msg('The failed app is installed after all'), 'alertUpdateFailed'],
+};
+
+/** Actions in the order of the list. `online`: a tablet that is offline cannot do this, and it does not wait either. */
+export const STEPS = {
+  message: { label: msg('Show message') },
+  speak: { label: msg('Speak text'), online: true },
+  screenOn: { label: msg('Screen on'), online: true },
+  screenOff: { label: msg('Screen off'), online: true },
+  reload: { label: msg('Reload page'), online: true },
+  volume: { label: msg('Change volume') },
+  brightness: { label: msg('Change brightness') },
+  profileAdd: { label: msg('Add profile') },
+  profileRemove: { label: msg('Remove profile') },
+  lost: { label: msg('Turn on lost mode') },
+  alert: { label: msg('Send an alert') },
+  reboot: { label: msg('Restart tablet'), online: true },
+};

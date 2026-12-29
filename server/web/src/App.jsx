@@ -12,14 +12,16 @@ import { Groups } from './pages/Groups.jsx';
 import { Login } from './pages/Login.jsx';
 import { Profiles } from './pages/Profiles.jsx';
 import { Releases } from './pages/Releases.jsx';
+import { Reports } from './pages/Reports.jsx';
 import { Settings } from './pages/Settings.jsx';
 import { SetupAccount, SetupSteps } from './pages/Setup.jsx';
 import { Tablets } from './pages/Tablets.jsx';
 import { TwoFactor } from './pages/TwoFactor.jsx';
 import { Users } from './pages/Users.jsx';
+import { Workflows } from './pages/Workflows.jsx';
 
-const PAGES = { device: Device, account: Account, compliance: Compliance };
-const ADMIN_PAGES = { add: AddTablet, profiles: Profiles, groups: Groups, users: Users, log: AuditLog, settings: Settings };
+const PAGES = { device: Device, account: Account, compliance: Compliance, reports: Reports };
+const ADMIN_PAGES = { add: AddTablet, profiles: Profiles, groups: Groups, workflows: Workflows, users: Users, log: AuditLog, settings: Settings };
 
 function Page() {
   const { db } = useStore();
