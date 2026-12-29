@@ -20,6 +20,7 @@ export const PERMISSIONS = {
   files: 'Manage files',
   apps: 'Open, install and uninstall apps',
   config: 'Change settings, including the PIN, and run diagnostics',
+  location: 'See where tablets are and were',
 };
 
 export async function hash(password, salt = crypto.randomBytes(16).toString('base64url')) {

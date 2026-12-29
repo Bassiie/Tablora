@@ -4,6 +4,7 @@
     <string name="channel">Administración</string>
     <string name="active">Tablora está activo</string>
     <string name="motion_active">La detección de movimiento está activa</string>
+    <string name="location_active">Su organización puede ver dónde está esta tableta</string>
     <string name="being_watched">Un administrador está viendo esta pantalla</string>
     <string name="step_remote">Pantalla remota: active \"Tablora pantalla remota\"</string>
     <string name="step_files">Permitir la gestión de archivos</string>

@@ -4,6 +4,7 @@
     <string name="channel">Management</string>
     <string name="active">Tablora is active</string>
     <string name="motion_active">Motion detection is active</string>
+    <string name="location_active">Your organization can see where this tablet is</string>
     <string name="being_watched">An administrator is viewing this screen</string>
     <string name="step_remote">Remote screen: turn on \"Tablora remote screen\"</string>
     <string name="step_files">Allow file management</string>
