@@ -50,7 +50,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
   const devices = new Devices(store, enrollments);
   const mailer = new Mailer(store, settings, mailDelay);
   const alerts = new Alerts(store, devices, mailer, settings);
-  const queue = new Queue(store, devices);
+  const queue = new Queue(store, devices, (...x) => alerts.event(...x));
   const rollouts = new Rollouts(store, devices, (msg, params) => alerts.event(msg, params));
   const software = new Software(store, devices, rollouts);
   const { resources } = devices;
@@ -459,7 +459,9 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     if (offline()) return enqueue();
     if (!QUIET.has(action)) log(req, 'Command: {command}', target, { command: action });
     try {
-      res.json({ data: await runAction(devices, d.id, action, req.body) });
+      const data = await runAction(devices, d.id, action, req.body);
+      if (action === 'wipe') queue.confirmed(d.id, req.user.username);
+      res.json({ data });
     } catch (e) {
       // Without confirmation a factory reset stays in the queue, even if the tablet seems connected; repeating it is safe.
       if (action === 'wipe' && req.query.queue && (e.status === 504 || e.status === 409) && store.data.devices[d.id]) return enqueue();
