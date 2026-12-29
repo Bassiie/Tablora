@@ -1,12 +1,12 @@
 import { useState } from 'react';
-import { Box, Typography } from '@mui/material';
-import { act, api, reload, run } from '../../api.js';
+import { Box, FormGroup, Link, Typography } from '@mui/material';
+import { act, api, reload, run, useRun } from '../../api.js';
 import { Collapsible } from '../../components/Collapsible.jsx';
 import { ConfigFields, defaults, useConfig } from '../../components/ConfigFields.jsx';
 import { ProfilePicker } from '../../components/ProfilePicker.jsx';
-import { Dim, Field, Fields, Form, Page, Row, RunButton, Section, StickyBar, Submit, useVersion } from '../../components/ui.jsx';
+import { Check, Dim, Field, Fields, Form, Page, Row, RunButton, Section, StickyBar, Submit, useVersion } from '../../components/ui.jsx';
 import { t } from '../../i18n.js';
-import { askText, go, profileNames, toast, useDb } from '../../store.js';
+import { askText, byName, go, profileNames, toast, useDb } from '../../store.js';
 
 function ConfigForm({ d, onSaved }) {
   const db = useDb();
@@ -75,6 +75,19 @@ function ConfigForm({ d, onSaved }) {
   );
 }
 
+/** Saved right away, like the profiles. Only for administrators, because a group can give users access. */
+function Groups({ d }) {
+  const db = useDb();
+  const [busy, start] = useRun();
+  const change = (id, on) => start(() => api('PUT', `devices/${d.id}/groups`, { groups: on ? [...d.groups, id] : d.groups.filter((x) => x !== id) }), t('Groups changed'));
+  return (
+    <Section title={t('Groups')}>
+      <Dim small>{t('Users with access to a group get access to all tablets in it.')} <Link href="#/groups">{t('Manage groups')}</Link></Dim>
+      {db.groups.length > 0 && <FormGroup row>{byName(db.groups).map((g) => <Check key={g.id} label={g.name} checked={d.groups.includes(g.id)} disabled={busy} onChange={(e) => change(g.id, e.target.checked)} />)}</FormGroup>}
+    </Section>
+  );
+}
+
 const Management = ({ d, admin }) => {
   const line = (button, help) => <Row>{button}{help && <Dim small>{help}</Dim>}</Row>;
   const wipe = async () => {
@@ -84,7 +97,7 @@ const Management = ({ d, admin }) => {
     await run(async () => {
       const { queued } = await act(d.id, 'wipe');
       return queued && { queued: t('The tablet has not confirmed the factory reset yet. It stays in the queue, without an end date, until the tablet is erased or you cancel it.') };
-    }, t('The tablet is being erased'));
+    }, t('The tablet confirmed the factory reset'));
   };
   return (
     <Section title={t('Management')}>
@@ -92,7 +105,7 @@ const Management = ({ d, admin }) => {
       {admin && (
         <>
           {line(<RunButton danger confirm={t('Give up Device Owner? Kiosk mode and silent updates will stop.')} ok={t('Device Owner was given up')} onRun={() => act(d.id, 'releaseOwner')}>{t('Give up Device Owner')}</RunButton>, t('After this you can simply uninstall the app. Undoing it requires setting up again.'))}
-          {line(<RunButton danger confirm={d.queue.some((q) => q.action === 'wipe') ? t('The factory reset of {name} is still waiting. If you remove the tablet now, it will not be erased anymore, unless that already happened. Remove it anyway?', { name: d.name }) : t('Remove {name} from Tablora? The app stays on the tablet.', { name: d.name })} onRun={async () => { await api('DELETE', `devices/${d.id}`); go('#/'); }}>{t('Remove tablet from Tablora')}</RunButton>)}
+          {line(<RunButton danger confirm={d.queue.some((q) => q.action === 'wipe' && !q.confirmedAt) ? t('The factory reset of {name} is still waiting. If you remove the tablet now, it will not be erased anymore, unless that already happened. Remove it anyway?', { name: d.name }) : t('Remove {name} from Tablora? The app stays on the tablet.', { name: d.name })} onRun={async () => { await api('DELETE', `devices/${d.id}`); go('#/'); }}>{t('Remove tablet from Tablora')}</RunButton>)}
           {line(<RunButton danger onRun={wipe}>{t('Factory reset')}</RunButton>, t('Erases everything on the tablet, or as soon as it connects if it is offline. Afterwards you can set it up again with a QR code.'))}
         </>
       )}
@@ -103,5 +116,5 @@ const Management = ({ d, admin }) => {
 export function Config({ d }) {
   const db = useDb();
   const [version, renew] = useVersion();
-  return <><ConfigForm key={version} d={d} onSaved={renew} /><Management d={d} admin={db.me.admin} /></>;
+  return <><ConfigForm key={version} d={d} onSaved={renew} />{db.me.admin && <Groups d={d} />}<Management d={d} admin={db.me.admin} /></>;
 }

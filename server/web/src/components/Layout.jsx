@@ -4,6 +4,7 @@ import AccountCircle from '@mui/icons-material/AccountCircle';
 import Add from '@mui/icons-material/AddCircleOutlined';
 import Apps from '@mui/icons-material/SystemUpdate';
 import Fact from '@mui/icons-material/FactCheck';
+import Folder from '@mui/icons-material/FolderOutlined';
 import History from '@mui/icons-material/History';
 import Layers from '@mui/icons-material/Layers';
 import Logout from '@mui/icons-material/Logout';
@@ -66,6 +67,7 @@ function Navigation({ onClick }) {
     ['compliance', t('Compliance'), Fact, true],
     ['apps', t('Updates & apps'), Apps, may(db, 'apps')],
     ['profiles', t('Profiles'), Layers, admin],
+    ['groups', t('Groups'), Folder, admin],
     ['add', t('Add tablet'), Add, admin],
     ['users', t('Users'), People, admin],
     ['log', t('Log'), History, admin],
