@@ -164,6 +164,7 @@ test('metrics: history, export, backup and only for who may see the tablet', asy
   await api('POST', 'users', { username: 'other', password: 'password1', devices: [], permissions: [] });
   assert.equal((await s.as('other')('GET', `devices/${a.id}/metrics`)).status, 404);
 
+  s.settings.save({ backup: { plain: true } });
   const file = s.backups.path(await s.backups.create());
   await api('DELETE', `metrics/${m}`);
   assert.equal((await api('POST', `backups/${path.basename(file)}/restore`, {})).status, 200);

@@ -8,8 +8,9 @@ import { ModuleFields, hasRules, useProfileConfig } from '../components/ConfigFi
 import { Modules } from '../components/Modules.jsx';
 import { PickMany } from '../components/PickMany.jsx';
 import { OldApp } from '../components/OldApp.jsx';
-import { Check, DataTable, Dim, Field, Fields, FileButton, Form, IconAction, Page, PageTitle, Row, Section, StickyBar, Submit } from '../components/ui.jsx';
+import { Check, DataTable, Dim, Field, Fields, FileButton, Form, IconAction, Note, Page, PageTitle, Row, Section, StickyBar, Submit } from '../components/ui.jsx';
 import { msg, size, t, when } from '../i18n.js';
+import { SECURE_KIOSK } from '../presets.js';
 import { byName, go, groupNames, newId, toast, useDb, useRoute } from '../store.js';
 
 const SECURITY = { wpa2: 'WPA2', wpa3: 'WPA3', open: msg('Open (no password)') };
@@ -125,9 +126,10 @@ function Assign({ to, onChange }) {
   );
 }
 
-function ProfileForm({ p }) {
+/** `preset` holds the settings that a new profile starts with. */
+function ProfileForm({ p, preset }) {
   const { schema, devices } = useDb();
-  const config = useProfileConfig(schema, p?.config || {});
+  const config = useProfileConfig(schema, p?.config || preset || {});
   const files = useRows(p?.files), wifi = useRows(p?.wifi), certs = useRows(p?.certs), scripts = useRows(p?.scripts);
   const [users] = useState(() => devices.filter((d) => p && d.activeProfileIds.includes(p.id)).map((d) => d.id));
   const [own] = useState(() => devices.filter((d) => p && d.profileIds.includes(p.id)).map((d) => d.id));
@@ -163,9 +165,10 @@ function ProfileForm({ p }) {
           <PageTitle>{p ? t('Edit profile') : t('New profile')}</PageTitle>
           {p && <OldApp devices={devices.filter((d) => d.activeProfileIds.includes(p.id))} keys={Object.keys(p.config)} />}
           <Section>
-            <Field label={t('Name')} name="profile-name" required defaultValue={p?.name} htmlInput={{ maxLength: 60 }} />
+            <Field label={t('Name')} name="profile-name" required defaultValue={p?.name ?? (preset ? t('Secure kiosk') : undefined)} htmlInput={{ maxLength: 60 }} />
             <Dim small>{t('Add a module for every part that this profile takes care of. A field that you leave empty is not part of the profile: the other profiles of a tablet decide, or otherwise the default.')}</Dim>
           </Section>
+          {preset && <Note severity="info">{t('This profile locks the tablet as well as possible: kiosk mode on, no safe mode, factory reset, USB debugging, file transfer or installing apps by hand. Fill in the start page or choose the apps, and check that the tablet works before you hang it up: repairing over USB is then no longer possible.')}</Note>}
           <Assign to={to} onChange={(patch) => setTo((x) => ({ ...x, ...patch }))} />
           <Modules modules={modules} />
           <StickyBar><Submit busy={busy}>{t('Save')}</Submit><Button href="#/profiles">{t('Cancel')}</Button></StickyBar>
@@ -184,9 +187,9 @@ function contents(schema, p) {
 
 export function Profiles() {
   const db = useDb();
-  const [, sel] = useRoute();
+  const [, sel, preset] = useRoute();
   const p = db.profiles.find((x) => x.id === sel);
-  if (sel && (p || sel === 'new')) return <ProfileForm key={sel} p={p} />;
+  if (sel && (p || sel === 'new')) return <ProfileForm key={`${sel}/${preset}`} p={p} preset={sel === 'new' && preset === 'secure' ? SECURE_KIOSK : null} />;
   // The default profile is always the lowest one.
   const list = [...db.profiles.filter((x) => x.id !== 'default'), ...db.profiles.filter((x) => x.id === 'default')];
   const move = async (i, step) => {
@@ -203,7 +206,7 @@ export function Profiles() {
   ].filter(Boolean);
   return (
     <Page>
-      <PageTitle action={<Button variant="contained" href="#/profiles/new">{t('New profile')}</Button>}>{t('Profiles')}</PageTitle>
+      <PageTitle action={<Row><Button href="#/profiles/new/secure">{t('New secure kiosk')}</Button><Button variant="contained" href="#/profiles/new">{t('New profile')}</Button></Row>}>{t('Profiles')}</PageTitle>
       <Typography color="textSecondary">{t('A tablet can have several profiles, for example one for wifi, one for the kiosk and one for extra apps. Settings can still differ per tablet.')} {t('If a tablet gets several profiles through its groups, the highest one in this list wins.')}</Typography>
       <Section>
         <DataTable head={[t('Name'), t('Assigned to'), t('Contents'), '']} rows={list.map((x, i) => ({

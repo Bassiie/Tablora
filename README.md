@@ -148,10 +148,15 @@ The [guide](docs/guide.md) covers every feature in detail, and also certificates
 - Management only works over https. The QR code contains the fingerprint of the certificate, so a tablet only trusts your server.
 - Tablets that still use http can be moved to https on their own page. With QR setup the app itself is downloaded over http; Android
   checks the signature with the QR code.
-- Enrollment codes expire and work for a limited number of tablets; every tablet then gets its own key.
+- Enrollment codes expire and work for a limited number of tablets. Every tablet then makes its own key in its security hardware and logs in with that; the
+  key cannot be copied to another device. Tablets that update from an older app do this by themselves.
+- Under **Settings > Address and certificate** you can refuse tablets that use http, and fill in the address of your reverse proxy.
+- Erasing tablets, scripts, backups and managing users ask for your password again.
+- Backups contain the keys of the server, so they are encrypted unless you choose otherwise.
 - If you fill in wifi details for a QR code, the password is readable in that code. The server keeps it until the code is used up,
   expired or withdrawn, so that administrators can open the QR code again.
-- MQTT bypasses the user accounts: whoever can log in to the broker can control the tablets. So use a password there.
+- MQTT bypasses the user accounts: whoever can log in to the broker can control the tablets. So use a password there, and choose under
+  **Settings > Home Assistant** what it may do.
 
 Found a vulnerability? Please report it privately to the maintainer instead of opening a public issue.
 

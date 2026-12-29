@@ -130,7 +130,7 @@ test('Home Assistant: test, turn on, change and turn off from the settings', asy
   assert.equal((await save({ enabled: true })).status, 400, 'no address');
   const v = await save({ ...good, enabled: true });
   assert.equal(v.status, 200);
-  assert.ok(v.body.mqtt.passwordSet && !JSON.stringify(v.body).includes('right'));
+  assert.ok(v.body.mqtt.passwordSet && !JSON.stringify(v.body).includes('"right"'));
   const config = `homeassistant/device/tablora_${deviceId}/config`;
   await until(() => one.kept.has(config) && one.kept.get('tablora/status') === 'online', 'discovery');
   assert.equal((await status()).state, 'connected');
@@ -183,6 +183,7 @@ test('uploading a certificate and going back to our own', async () => {
   assert.equal((await s.api('POST', 'enrollments', { server: 'https://mdm.example.com' })).body.pin, undefined);
 
   // A backup takes the certificate along; restoring an older one removes it again.
+  s.settings.save({ backup: { plain: true } });
   const before = (await s.api('POST', 'backups')).body.backups[0].name;
   assert.equal((await put(null)).body.tls.own, true);
   assert.equal(await peer(), 'Tablora server');

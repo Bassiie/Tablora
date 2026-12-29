@@ -30,7 +30,10 @@ object Prefs {
     val enrollToken get() = str("enrollToken")
     val name get() = str("name")
     val deviceId get() = str("deviceId")
-    val credentials get() = "Bearer $deviceId:${str("deviceToken")}"
+    /** Token from the enrollment; [TabletKey] logs in with something better and encrypts this. */
+    val deviceToken get() = str("deviceToken").ifEmpty { str("deviceTokenSealed").let { if (it.isEmpty()) it else TabletKey.open(it) } }
+    val tokenPlain get() = str("deviceToken").isNotEmpty()
+    fun sealToken(sealed: String) = sp.edit().putString("deviceTokenSealed", sealed).remove("deviceToken").commit()
     val enrolled get() = deviceId.isNotEmpty()
 
     /** Permissions have been handled; until then the kiosk does not lock, otherwise the settings cannot be reached. */
@@ -51,7 +54,7 @@ object Prefs {
     }
 
     fun enrolled(id: String, token: String) = sp.edit()
-        .putString("deviceId", id).putString("deviceToken", token).remove("enrollToken").commit()
+        .putString("deviceId", id).putString("deviceToken", token).remove("deviceTokenSealed").remove("enrollToken").commit()
 
     @Volatile private var cache: JSONObject? = null
     var config: JSONObject
@@ -162,6 +165,24 @@ object Prefs {
             .putLong("relockAt", if (v && minutes > 0) System.currentTimeMillis() + minutes * 60_000 else 0).commit()
         unlockedNow = v
     }
+
+    // ---------- wrong PINs ----------
+    /** Since the last right one; also counts on after a restart, which would otherwise be a way around the waiting time. */
+    val pinFails get() = sp.getInt("pinFails", 0)
+    private val pinDelay get() = PIN_DELAYS_MIN.getOrElse(pinFails - PIN_TRIES) { if (pinFails < PIN_TRIES) 0 else PIN_DELAYS_MIN.last() } * 60_000L
+
+    /** How long nobody can try, in milliseconds. Never longer than the delay, because the clock can have been set back. */
+    val pinWait get() = (sp.getLong("pinBlockedUntil", 0) - System.currentTimeMillis()).coerceIn(0, pinDelay)
+
+    fun wrongPin() {
+        sp.edit().putInt("pinFails", pinFails + 1).commit()
+        sp.edit().putLong("pinBlockedUntil", System.currentTimeMillis() + pinDelay).commit()
+    }
+
+    fun rightPin() { if (pinFails > 0) sp.edit().remove("pinFails").remove("pinBlockedUntil").commit() }
+
+    private const val PIN_TRIES = 5
+    private val PIN_DELAYS_MIN = listOf(1L, 5L, 15L, 60L)
 
     // ---------- settings; defaults equal to server/src/schema.js ----------
     private fun list(key: String) = config.optJSONArray(key)?.let { a -> List(a.length()) { a.getString(it) } }.orEmpty()

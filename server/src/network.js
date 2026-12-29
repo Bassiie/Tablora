@@ -24,6 +24,35 @@ export function isNeighbour(address, interfaces = os.networkInterfaces()) {
 /** What a proxy says about the browser's connection. Anyone can send this header, so it proves nothing by itself. */
 export const forwardedHttps = (req) => /(^|,)\s*https\s*$/i.test(req.headers['x-forwarded-proto'] || '');
 
+const plain = (address) => String(address || '').replace(/^::ffff:(?=\d+\.)/i, '').replace(/%.*$/, '');
+
+/** An address, or a range such as 172.18.0.0/16. */
+export function isRange(text) {
+  const [ip, bits, rest] = String(text).split('/');
+  const v = net.isIP(ip);
+  return v > 0 && rest === undefined && (bits === undefined || (/^\d{1,3}$/.test(bits) && Number(bits) <= (v === 6 ? 128 : 32)));
+}
+
+/** Whether an address is in a list of addresses and ranges. */
+export function inRanges(address, ranges) {
+  const ip = plain(address);
+  const v = net.isIP(ip);
+  if (!v) return false;
+  const list = new net.BlockList();
+  for (const r of ranges) {
+    const [a, bits] = r.split('/');
+    const type = net.isIP(a) === 6 ? 'ipv6' : 'ipv4';
+    if (bits === undefined) list.addAddress(a, type);
+    else list.addSubnet(a, Number(bits), type);
+  }
+  return list.check(ip, v === 6 ? 'ipv6' : 'ipv4');
+}
+
+const DOCKER = '172.16.0.0/12';
+
+/** What to fill in for a proxy at this address. Docker gives a container, and even its network, another address now and then. */
+export const suggestRange = (address) => (inRanges(address, [DOCKER]) ? DOCKER : plain(address));
+
 /**
  * Also looks at what a proxy in between says, even if that proxy is not trusted (yet): it can only make the answer stricter.
  * A proxy that does not name the visitor is refused, because that visitor could come from anywhere.

@@ -5,6 +5,10 @@ import { isDeepStrictEqual } from 'node:util';
 import { certChecksum } from './apk.js';
 import { Database } from './database.js';
 import { DEFAULTS } from './schema.js';
+import { cleanInfo, cleanState } from './tabletData.js';
+
+/** The file from before the database stays for a while, for somebody who has to go back to the older version. */
+const KEEP_OLD = 30 * 86400_000;
 
 export const sha256 = (s) => crypto.createHash('sha256').update(s).digest('hex');
 export const randomToken = (n = 24) => crypto.randomBytes(n).toString('base64url');
@@ -28,12 +32,25 @@ export class Store {
     fs.mkdirSync(this.fileDir, { recursive: true });
     this.database = new Database(dir);
     this.lines = []; // of the log, not written yet
+    this.oldFile = path.join(dir, 'db.json.old');
+    this.dropOld();
     const known = this.database.load();
     const old = path.join(dir, 'db.json');
     if (known || !fs.existsSync(old)) return void this.use(known);
     // Until 0.9.0 everything was in a JSON file. It stays, under another name, in case somebody has to go back.
     this.replace(JSON.parse(fs.readFileSync(old, 'utf8')));
-    fs.renameSync(old, `${old}.old`);
+    fs.renameSync(old, this.oldFile);
+  }
+
+  /** The old file holds the same secrets as the database, so it does not stay forever. Copying or restoring a folder changes the date, so this only gets later. */
+  dropOld() {
+    try {
+      if (Date.now() - fs.statSync(this.oldFile).ctimeMs < KEEP_OLD) return;
+      fs.rmSync(this.oldFile);
+      console.log('Removed db.json.old: the database has taken over its contents');
+    } catch (e) {
+      if (e.code !== 'ENOENT') console.warn(`Removing db.json.old failed: ${e.message}`);
+    }
   }
 
   /** Takes over all data, the log included, from an older version or a backup. */
@@ -79,6 +96,9 @@ export class Store {
     for (const dev of Object.values(d.devices)) {
       ids(dev);
       dev.groups ??= [];
+      // Until 0.9.1 this was stored as the tablet sent it.
+      dev.info = cleanInfo(dev.info);
+      dev.state = cleanState(dev.state);
       if (!dev.config) continue;
       dev.overrides = Object.fromEntries(Object.entries(dev.config).filter(([k, v]) => !isDeepStrictEqual(v, DEFAULTS[k])));
       delete dev.config;
@@ -90,7 +110,9 @@ export class Store {
       dev.queue = dev.queue?.filter((q) => q.action !== 'wipe' || q.expiresAt === null || q.expiresAt > Date.now());
       for (const q of dev.queue || []) if (q.action === 'wipe') q.expiresAt = null;
     }
-    d.version = 7;
+    // Before 0.10 backups were not encrypted unless a passphrase was set. That stays as it is until an administrator chooses.
+    if (d.version && d.version < 8 && d.users.length && !d.system?.backup?.passphrase) d.system = { ...d.system, backup: { ...d.system?.backup, plain: true } };
+    d.version = 8;
     for (const r of d.releases) if (r.cert === undefined) r.cert = certChecksum(this.apkPath(r));
   }
 

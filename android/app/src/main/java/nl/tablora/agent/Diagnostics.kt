@@ -44,7 +44,7 @@ object Diagnostics {
         fun check(name: String, ok: Boolean, detail: String = "") { checks.put(JSONObject().put("name", name).put("ok", ok).put("detail", detail)) }
 
         try {
-            val a = ask(server, "${Prefs.server}/device/ping", Prefs.credentials)
+            val a = ask(server, "${Prefs.server}/device/ping", TabletKey.credentials(server))
             check("Connection to the server", a.code == 200, "HTTP ${a.code}, ${a.ms} ms")
             a.clockOffMs?.let { check("Clock is right", abs(it) < 120_000, "${it / 1000} s") }
         } catch (e: Exception) {

@@ -31,10 +31,10 @@ object Net {
     }
 
     /** Fails unless our server answers on this address, over a new connection, and knows this tablet. */
-    fun ping(url: String, pin: String) {
+    fun ping(url: String, pin: String, credentials: String) {
         val http = client(pin).newBuilder().readTimeout(10, TimeUnit.SECONDS).build()
         try {
-            http.newCall(Request.Builder().url("$url/device/ping").header("Authorization", Prefs.credentials).build()).execute().use { r ->
+            http.newCall(Request.Builder().url("$url/device/ping").header("Authorization", credentials).build()).execute().use { r ->
                 check(r.isSuccessful && JSONObject(r.body!!.string()).optBoolean("ok")) { "The server answers ${r.code} at $url" }
             }
         } finally {

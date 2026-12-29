@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { isDeepStrictEqual } from 'node:util';
 import { AGENT_PACKAGE } from './appPolicy.js';
-import { randomToken, safeEqual, sha256 } from './store.js';
+import { randomToken, sha256 } from './store.js';
 import { HttpError } from './errors.js';
 import { DEFAULTS, validateCombination, validateConfig } from './schema.js';
 import { compliance } from './compliance.js';
@@ -11,6 +11,8 @@ import { Resources } from './resources.js';
 import { waiting } from './queue.js';
 import { activeIds, checkIds, checkTogether, merge } from './profiles.js';
 import { checkGroups } from './groups.js';
+import { cleanInfo, cleanState } from './tabletData.js';
+import { TabletKeys } from './tabletKeys.js';
 
 export { AGENT_PACKAGE };
 const INSTALL_TIMEOUT = 15 * 60_000; // includes the download by the tablet
@@ -25,6 +27,7 @@ export class Devices extends EventEmitter {
     super();
     this.store = store;
     this.enrollments = enrollments;
+    this.keys = new TabletKeys(store);
     this.resources = new Resources(store, this);
     this.messages = new Messages(store, this);
     this.conns = new Map(); // deviceId -> { ws, pending }
@@ -102,12 +105,13 @@ export class Devices extends EventEmitter {
   }
 
   view(id) {
-    const { tokenHash, autoPin, queue = [], ...d } = this.get(id);
+    const { tokenHash, key, autoPin, queue = [], ...d } = this.get(id);
     const latest = this.store.latest(AGENT_PACKAGE);
     const install = this.installs.get(id);
     const { config: base, from } = this.merged(d);
     return {
       ...d,
+      ownKey: !!key,
       activeProfileIds: this.profileIds(d),
       base, from,
       config: this.config(this.get(id)),
@@ -157,11 +161,11 @@ export class Devices extends EventEmitter {
     return { deviceId: id, deviceToken };
   }
 
-  /** Authorization: Bearer <deviceId>:<token> */
+  /** Authorization: Bearer <deviceId>:<token>; see TabletKeys for where the token comes from. */
   authenticate(req) {
     const m = /^Bearer ([0-9a-f]{12}):([\w-]+)$/.exec(req.headers.authorization || '');
     const d = m && Object.hasOwn(this.store.data.devices, m[1]) && this.store.data.devices[m[1]];
-    return d && safeEqual(sha256(m[2]), d.tokenHash) ? d.id : null;
+    return d && this.keys.accepts(d, m[2]) ? d.id : null;
   }
 
   attach(id, ws, secure = false) {
@@ -206,15 +210,15 @@ export class Devices extends EventEmitter {
       const p = conn.pending.get(m.id);
       if (!p) return;
       conn.pending.delete(m.id);
-      m.ok ? p.resolve(m.data ?? null) : p.reject(new HttpError(502, m.error || 'The command failed on the tablet'));
+      m.ok ? p.resolve(m.data ?? null) : p.reject(new HttpError(502, m.error ? String(m.error).slice(0, 1000) : 'The command failed on the tablet'));
       return;
     }
     if (m.type === 'hello') {
       const before = d.info.versionCode;
-      d.info = m.info || {};
+      d.info = cleanInfo(m.info);
       if (before && before !== d.info.versionCode) this.installs.delete(id);
     } else if (m.type === 'state') {
-      d.state = m.state || {};
+      d.state = cleanState(m.state);
       this.syncLost(id);
     } else if (m.type === 'install') {
       this.onInstall(id, m);
@@ -430,7 +434,13 @@ export class Devices extends EventEmitter {
   }
 
   /** After restoring a backup: let everyone connect again. */
+  /** Tablets that use http come back over https or not at all. */
+  disconnectInsecure() {
+    for (const [id, { ws }] of this.conns) if (!this.get(id).secure) ws.terminate();
+  }
+
   disconnectAll() {
+    this.keys.sessions.clear();
     for (const { ws } of this.conns.values()) ws.terminate();
     this.installs.clear();
   }

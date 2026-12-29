@@ -242,6 +242,7 @@ test('areas: a restart and a restored backup do not repeat anything', async (t) 
   assert.equal(s.ran(enter), at);
 
   report(400, 6);
+  s.settings.save({ backup: { plain: true } });
   assert.equal((await s.api('POST', 'backups')).status, 200); // here it is outside
   await s.api('PATCH', `areas/${moved}`, { radius: 300 });
   report(0, 5);

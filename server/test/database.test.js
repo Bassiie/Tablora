@@ -72,6 +72,7 @@ test('measurements: part of a backup', async () => {
   const add = async (name) => s.devices.enroll({ token: (await s.enrollments.create({ name, server: 'http://10.0.0.2:8080' }, 'test')).token }).deviceId;
   const a = await add('Kitchen');
   s.history.insert.run(a, Date.now(), 80, null, null, null, null);
+  s.settings.save({ backup: { plain: true } });
   const file = s.backups.path(await s.backups.create());
   const b = await add('Hall');
   for (const id of [a, b]) s.history.insert.run(id, Date.now() + 1, 10, null, null, null, null);

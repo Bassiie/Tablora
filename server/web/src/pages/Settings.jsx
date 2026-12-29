@@ -3,7 +3,7 @@ import { Button } from '@mui/material';
 import Delete from '@mui/icons-material/Delete';
 import Download from '@mui/icons-material/Download';
 import Restore from '@mui/icons-material/SettingsBackupRestore';
-import { api, reload, useRun } from '../api.js';
+import { api, confirmFirst, reload, useRun } from '../api.js';
 import { Check, DataTable, Dim, Field, Fields, FileButton, Form, IconAction, Note, Page, PageTitle, Row, RunButton, Section, Submit } from '../components/ui.jsx';
 import { LANGUAGES, size, t, when } from '../i18n.js';
 import { toLogin } from '../session.js';
@@ -160,16 +160,18 @@ function Authenticity({ s, save }) {
 function Backup({ s, save }) {
   const b = s.backup, st = s.backupStatus;
   return (
-    <Form ok={t('Saved')} onSend={(f) => save({ backup: { enabled: f.has('enabled'), time: f.get('time'), keep: Number(f.get('keep')), ...(f.has('clear') ? { passphrase: '' } : f.get('passphrase') && { passphrase: f.get('passphrase') }) } })}>
+    <Form ok={t('Saved')} onSend={(f) => save({ backup: { enabled: f.has('enabled'), time: f.get('time'), keep: Number(f.get('keep')), plain: f.has('plain'), ...(f.has('plain') ? { passphrase: '' } : f.get('passphrase') && { passphrase: f.get('passphrase') }) } })}>
       {(busy) => (
         <Page>
           <Check label={t('Automatically every day')} name="enabled" defaultChecked={b.enabled} />
           <Fields>
             <Field label={t('Time')} name="time" type="time" defaultValue={b.time} required />
             <Field label={t('Number of automatic backups to keep')} name="keep" type="number" defaultValue={b.keep} required htmlInput={{ min: 1, max: 365 }} />
-            <Field label={t('Passphrase for new backups')} name="passphrase" type="password" autoComplete="new-password" placeholder={b.passphraseSet ? kept() : t('Not encrypted')} htmlInput={{ minLength: 8 }} help={t('Keep it somewhere else: without this passphrase a backup cannot be restored.')} />
+            <Field label={t('Passphrase for new backups')} name="passphrase" type="password" autoComplete="new-password" placeholder={b.passphraseSet ? kept() : ''} htmlInput={{ minLength: 8 }} help={t('Keep it somewhere else: without this passphrase a backup cannot be restored.')} />
           </Fields>
-          {b.passphraseSet ? <Check label={t('Turn off encryption')} name="clear" /> : <Note severity="warning">{t('Backups are not encrypted. They contain PINs, wifi passwords and keys of your tablets.')}</Note>}
+          <Check label={t('Make backups without encryption')} name="plain" defaultChecked={b.plain} help={t('Whoever gets such a backup can read the PINs and wifi passwords in it and pretend to be this server.')} />
+          {!b.passphraseSet && (b.plain ? <Note severity="warning">{t('Backups are not encrypted. They contain PINs, wifi passwords and keys of your tablets.')}</Note>
+            : <Note severity="error">{t('No backups are made until you choose a passphrase.')}</Note>)}
           {st.error && <Note severity="error">{t('The last automatic backup failed on {time}: {reason}', { time: when(st.failedAt), reason: t(st.error) })}</Note>}
           <div><Submit busy={busy}>{t('Save')}</Submit></div>
         </Page>
@@ -185,6 +187,7 @@ function BackupList({ s, refresh }) {
   const restore = async (call) => {
     if (!(await ask(t('Everything on the server is replaced by the backup, users and settings included. The current state is saved first. Continue?'), { action: t('Restore'), danger: true }))) return;
     await go(async () => {
+      await confirmFirst();
       try { await call(''); } catch (e) {
         if (!e.needPassphrase) throw e;
         const pw = await askText(t('Passphrase of this backup'), { type: 'password', action: t('Restore') });
@@ -206,7 +209,7 @@ function BackupList({ s, refresh }) {
           key: x.name,
           cells: [when(x.at), kind(x.name), size(x.size),
             <>
-              <IconAction icon={Download} label={t('Download')} href={`/api/backups/${enc(x.name)}`} download />
+              <IconAction icon={Download} label={t('Download')} onRun={async () => { await confirmFirst(); window.location.assign(`/api/backups/${enc(x.name)}`); }} />
               <IconAction icon={Restore} label={t('Restore')} disabled={busy} onClick={() => restore((passphrase) => api('POST', `backups/${enc(x.name)}/restore`, { passphrase }))} />
               <IconAction icon={Delete} danger label={t('Delete')} confirm={t('Delete this backup?')} onRun={async () => { await api('DELETE', `backups/${enc(x.name)}`); await refresh(); }} />
             </>],

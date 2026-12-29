@@ -10,6 +10,7 @@ export const PROBLEMS = {
   storage: [msg('The storage is almost full'), msg('There is enough free storage again'), 'alertStorageFree'],
   compliance: [msg('The tablet is not compliant'), msg('The tablet is compliant again'), 'alertCompliance'],
   unlocked: [msg('The kiosk is unlocked with the PIN'), msg('The kiosk is locked again'), 'alertUnlocked'],
+  pin: [msg('A wrong PIN is entered 5 times or more'), msg('The right PIN was entered'), 'alertPinFails'],
   update: [msg('Installing an app fails'), msg('The failed app is installed after all'), 'alertUpdateFailed'],
 };
 

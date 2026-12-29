@@ -72,6 +72,7 @@ export function SetupSteps() {
           <li>{t('Upload the MDM app (dist\\tablora.apk) under Updates & apps.')}</li>
           <li>{t('Create a profile with the start page and the kiosk settings.')}</li>
           <li>{t('Add a tablet with a QR code.')}</li>
+          <li>{t('Choose a passphrase for the backups under Settings. Until then none are made.')}</li>
         </Box>
         <Dim>{t('Moving from another server? Restore its backup under Settings.')}</Dim>
         <Row>
