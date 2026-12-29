@@ -29,6 +29,7 @@ export const ACTIONS = {
   reload: ['control', none],
   home: ['control', none],
   screen: ['control', (a) => ({ on: a.on === true })],
+  'screen.black': ['remote', (a) => ({ on: a.on === true })], // only while someone is watching
   brightness: ['control', (a) => ({ value: pct(a.value) })],
   volume: ['control', (a) => ({ value: pct(a.value) })],
   speak: ['control', (a) => ({ text: text(a.text) })],

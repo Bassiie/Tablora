@@ -6,6 +6,9 @@ import android.graphics.Bitmap
 import android.graphics.Path
 import android.graphics.Point
 import android.hardware.display.DisplayManager
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import android.view.Display
@@ -26,6 +29,26 @@ class RemoteService : AccessibilityService() {
     private var next: ScheduledFuture<*>? = null
     @Volatile private var sink: ((ByteArray) -> Boolean)? = null
     private var lastHash = 0
+    private val main = Handler(Looper.getMainLooper())
+    @Volatile private var black: BlackScreen? = null
+    private val endBlack = Runnable { setBlack(false) }
+
+    val isBlack get() = black != null
+
+    /** On the main thread. Never stays on by itself: it ends when nobody is watching, and [BLACK_MS] after the last input. */
+    fun setBlack(on: Boolean) {
+        main.removeCallbacks(endBlack)
+        if (on && black == null) {
+            check(Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) { "The black screen needs Android 14 or newer" }
+            black = BlackScreen(this, worker).also { it.show() }
+        } else if (!on) {
+            val old = black ?: return
+            black = null
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) old.remove()
+            MdmService.instance?.stateSoon()
+        }
+        if (on) main.postDelayed(endBlack, BLACK_MS)
+    }
 
     override fun onServiceConnected() {
         instance = this
@@ -35,6 +58,7 @@ class RemoteService : AccessibilityService() {
     override fun onDestroy() {
         if (instance === this) instance = null
         sink = null
+        setBlack(false)
         worker.shutdownNow()
         super.onDestroy()
     }
@@ -54,6 +78,7 @@ class RemoteService : AccessibilityService() {
 
     fun stopCapture() {
         sink = null
+        setBlack(false)
     }
 
     private fun schedule(delayMs: Long) {
@@ -64,16 +89,31 @@ class RemoteService : AccessibilityService() {
     private fun capture() {
         if (sink == null) return
         val started = SystemClock.uptimeMillis()
+        fun again() = schedule((Prefs.remoteIntervalMs - (SystemClock.uptimeMillis() - started)).coerceAtLeast(10))
+        val cover = black
+        if (cover != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            try {
+                cover.capture(displaySize()) { image ->
+                    if (image != null) deliver(image)
+                    again()
+                }
+            } catch (e: Exception) {
+                Log.w("Tablora", "Capturing behind the black screen failed", e)
+                schedule(1000)
+            }
+            return
+        }
         takeScreenshot(Display.DEFAULT_DISPLAY, worker, object : TakeScreenshotCallback {
             override fun onSuccess(result: ScreenshotResult) {
                 try {
-                    val jpeg = result.hardwareBuffer.use { buffer -> encode(Bitmap.wrapHardwareBuffer(buffer, result.colorSpace)!!) }
-                    val hash = jpeg.contentHashCode()
-                    if (hash != lastHash && sink?.invoke(jpeg) == true) lastHash = hash
+                    result.hardwareBuffer.use { buffer ->
+                        // The cover may have come in the meantime.
+                        if (black == null) deliver(Bitmap.wrapHardwareBuffer(buffer, result.colorSpace)!!.copy(Bitmap.Config.ARGB_8888, false))
+                    }
                 } catch (e: Exception) {
                     Log.w("Tablora", "Capturing the screen failed", e)
                 }
-                schedule((Prefs.remoteIntervalMs - (SystemClock.uptimeMillis() - started)).coerceAtLeast(10))
+                again()
             }
 
             override fun onFailure(errorCode: Int) =
@@ -81,8 +121,13 @@ class RemoteService : AccessibilityService() {
         })
     }
 
-    private fun encode(hw: Bitmap): ByteArray {
-        val soft = hw.copy(Bitmap.Config.ARGB_8888, false)
+    private fun deliver(image: Bitmap) {
+        val jpeg = encode(image)
+        val hash = jpeg.contentHashCode()
+        if (hash != lastHash && sink?.invoke(jpeg) == true) lastHash = hash
+    }
+
+    private fun encode(soft: Bitmap): ByteArray {
         val scale = Prefs.remoteMaxSide.toFloat() / maxOf(soft.width, soft.height)
         val out = if (scale < 1) Bitmap.createScaledBitmap(soft, (soft.width * scale).toInt(), (soft.height * scale).toInt(), true) else soft
         return ByteArrayOutputStream(128 * 1024).also { out.compress(Bitmap.CompressFormat.JPEG, Prefs.remoteQuality, it) }.toByteArray()
@@ -94,6 +139,7 @@ class RemoteService : AccessibilityService() {
     }
 
     fun input(type: String, a: JSONObject) {
+        if (isBlack) setBlack(true) // starts the time again
         when (type) {
             "input.tap" -> gesture(listOf(a.getDouble("x") to a.getDouble("y")), 60)
             "input.path" -> {
@@ -114,7 +160,10 @@ class RemoteService : AccessibilityService() {
             val py = (y * (size.y - 1)).toFloat().coerceAtLeast(0f)
             if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
         }
-        dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0, ms)).build(), null, null)
+        val gesture = GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0, ms)).build()
+        val cover = black
+        if (cover != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) cover.letThrough(ms) { dispatchGesture(gesture, null, null) }
+        else dispatchGesture(gesture, null, null)
     }
 
     private fun key(name: String) {
@@ -133,6 +182,7 @@ class RemoteService : AccessibilityService() {
 
     companion object {
         @Volatile var instance: RemoteService? = null
+        private const val BLACK_MS = 15 * 60_000L
         private val KEYS = mapOf(
             "enter" to KeyEvent.KEYCODE_ENTER, "backspace" to KeyEvent.KEYCODE_DEL, "delete" to KeyEvent.KEYCODE_FORWARD_DEL,
             "tab" to KeyEvent.KEYCODE_TAB, "left" to KeyEvent.KEYCODE_DPAD_LEFT, "right" to KeyEvent.KEYCODE_DPAD_RIGHT,

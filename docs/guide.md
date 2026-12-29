@@ -230,6 +230,18 @@ tablet enters or leaves the area.
 - **Deleting** an area is only possible when no workflow uses it, and deleting a group when no area uses it.
 - **Backup:** restoring one does not change where the tablets are, so it causes no crossings.
 
+## Remote screen
+
+Open the **Screen** tab of a tablet to see and operate its screen. This needs the permission for the remote screen, both for the user and on the tablet.
+
+**Black screen** covers the tablet while you work, so nobody there sees what you do or gets in the way. The tablet then only shows that an administrator is
+working on it, and does not react to touch. Its power and volume buttons keep working. You still see the apps, but without the wallpaper, and only a
+dialog itself instead of also what is behind it.
+
+- It ends by itself when nobody has the Screen tab open, when the connection is lost, after 15 minutes without input from you, and when lost mode begins.
+- It needs Android 14 or newer. Older versions cannot show you what is behind it.
+- It is a screen cover, not a lock: a restart of the tablet ends it.
+
 ## Messages
 
 A message to a tablet is a normal Android notification that opens the full text. In a locked kiosk notifications are not visible, so there
