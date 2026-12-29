@@ -2,6 +2,8 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { randomToken } from './store.js';
 import { HttpError } from './errors.js';
+import { readProblems } from './compliance.js';
+import { ssidOk } from './schema.js';
 
 const SECURITY = new Set(['open', 'wpa2', 'wpa3']);
 const HOUR = 3600_000;
@@ -44,7 +46,7 @@ export class Resources {
     if (wifi !== undefined) {
       if (!Array.isArray(wifi) || wifi.length > 20) bad('Invalid list of wifi networks');
       out.wifi = wifi.map(({ ssid, security, password, hidden }) => {
-        if (typeof ssid !== 'string' || !ssid || Buffer.byteLength(ssid) > 32 || /["\0-\x1f]/.test(ssid)) bad('Invalid name of a wifi network');
+        if (!ssidOk(ssid)) bad('Invalid name of a wifi network');
         if (!SECURITY.has(security)) bad('Invalid security for wifi network {ssid}', { ssid });
         const pw = security === 'open' ? '' : password || old.wifi?.find((w) => w.ssid === ssid)?.password || '';
         if (security !== 'open' && (typeof pw !== 'string' || !/^[\x20-\x7e]{8,63}$/.test(pw))) bad('The password of wifi network {ssid} must have 8 to 63 characters', { ssid });
@@ -104,7 +106,7 @@ export class Resources {
     const again = this.busy.get(id);
     this.busy.delete(id);
     if (!this.store.data.devices[id]) return;
-    d.sync = { at: Date.now(), problems: (Array.isArray(r?.problems) ? r.problems : []).slice(0, 20).map((x) => ({ msg: String(x?.msg ?? x).slice(0, 300), params: Object.fromEntries(Object.entries(x?.params || {}).map(([k, v]) => [k, String(v).slice(0, 300)])) })) };
+    d.sync = { at: Date.now(), problems: readProblems(r?.problems) };
     this.store.save();
     this.devices.emit('change', id);
     if (again) await this.sync(id);
