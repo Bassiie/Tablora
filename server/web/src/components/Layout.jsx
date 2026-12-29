@@ -12,6 +12,7 @@ import Layers from '@mui/icons-material/Layers';
 import Logout from '@mui/icons-material/Logout';
 import MenuIcon from '@mui/icons-material/Menu';
 import People from '@mui/icons-material/People';
+import Place from '@mui/icons-material/PlaceOutlined';
 import SettingsIcon from '@mui/icons-material/Settings';
 import TabletIcon from '@mui/icons-material/TabletAndroid';
 import Translate from '@mui/icons-material/Translate';
@@ -71,6 +72,7 @@ function Navigation({ onClick }) {
     ['apps', t('Updates & apps'), Apps, may(db, 'apps')],
     ['profiles', t('Profiles'), Layers, admin],
     ['groups', t('Groups'), Folder, admin],
+    ['areas', t('Areas'), Place, admin],
     ['workflows', t('Workflows'), Bolt, admin],
     ['add', t('Add tablet'), Add, admin],
     ['users', t('Users'), People, admin],
