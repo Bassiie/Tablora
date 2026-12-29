@@ -1,3 +1,4 @@
+import { settingKey } from './androidSettings.js';
 import { ruleKey } from './appPolicy.js';
 import { HttpError } from './errors.js';
 import { DEFAULTS, LISTS, validateCombination } from './schema.js';
@@ -7,7 +8,7 @@ const unique = (items, key) => {
   const seen = new Set();
   return items.filter((x) => !seen.has(key(x)) && seen.add(key(x)));
 };
-const text = (x) => (typeof x === 'string' ? x : ruleKey(x));
+const text = (x) => (typeof x === 'string' ? x : x.table ? settingKey(x) : ruleKey(x));
 
 /** Checks a list of profile ids from outside; the order is the priority, highest first. */
 export function checkIds(store, ids) {
@@ -18,7 +19,7 @@ export function checkIds(store, ids) {
 
 /**
  * Combines profiles, highest priority first. A profile only stores the settings it takes care of, also when the value is the default.
- * Lists (apps, websites, permissions and settings of apps, files, wifi, certificates) are added together, the highest profile first; for anything else the highest profile that sets it wins.
+ * Lists (apps, websites, permissions and settings of apps, Android settings, files, wifi, certificates, scripts) are added together, the highest profile first; for anything else the highest profile that sets it wins.
  * `from` tells per setting which profiles set it.
  */
 export function merge(profiles) {
@@ -38,6 +39,7 @@ export function merge(profiles) {
     files: unique(all('files'), (f) => f.path.toLowerCase()),
     wifi: unique(all('wifi'), (w) => w.ssid),
     certs: unique(all('certs'), (c) => c.id),
+    scripts: unique(all('scripts'), (s) => s.scriptId),
   };
 }
 

@@ -10,7 +10,7 @@ import { msg, t, when } from '../i18n.js';
 import { ask, askText, byName, groupNames, may, profileNames, toast, useDb } from '../store.js';
 
 /** Actions that ask more in a window of their own. */
-const DIALOGS = new Set(['install', 'uninstall', 'file', 'rename']);
+const DIALOGS = new Set(['install', 'uninstall', 'file', 'rename', 'script']);
 
 /** A profile that is added gets the highest priority. */
 const setProfile = async (d, how, id) => {
@@ -81,6 +81,7 @@ export function Tablets() {
     ...(may(db, 'apps') && newestApps(db.releases, db.agentPackage).length ? [['install', t('Install app')]] : []),
     ...(may(db, 'apps') ? [['uninstall', t('Uninstall app')]] : []),
     ...(may(db, 'files') ? [['file', t('Send file')]] : []),
+    ...(db.scripts?.length ? [['script', t('Run script')]] : []),
     ...(may(db, 'config') ? [['rename', t('Rename')]] : []),
     ...(may(db, 'config') ? [...db.profiles.map((p) => [`add:${p.id}`, t('Add profile: {name}', { name: p.name })]), ...db.profiles.map((p) => [`drop:${p.id}`, t('Remove profile: {name}', { name: p.name })])] : []),
     ...(db.me.admin ? [['join', msg('Add to group: {name}')], ['leave', msg('Remove from group: {name}')]].flatMap(([k, text]) => byName(db.groups).map((g) => [`${k}:${g.id}`, t(text, { name: g.name })])) : []),

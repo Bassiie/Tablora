@@ -15,6 +15,10 @@ export function newNames(pattern, start, count) {
   return { names, error, params: { max: NAME_MAX, name: long } };
 }
 
+/** The versions of every app together, the newest one first. */
+export const byPackage = (releases) => Object.values(Object.groupBy(releases, (r) => r.package))
+  .map((versions) => versions.sort((a, b) => b.versionCode - a.versionCode)).sort(([a], [b]) => a.package.localeCompare(b.package));
+
 /** Newest version of every app that is not held back, without the MDM app: that one has its own action. */
 export function newestApps(releases, agentPackage) {
   const newest = new Map();

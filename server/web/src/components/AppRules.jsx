@@ -72,7 +72,7 @@ function useApps(tablets, packages) {
 const filter = createFilterOptions({ stringify: (o) => `${o.label} ${o.value}` });
 
 /** Text field with suggestions as { value, label }; anything else can be typed. `error` refuses to send the form. */
-function Pick({ label, value, onChange, options, error = '' }) {
+export function Pick({ label, value, onChange, options, error = '' }) {
   return (
     <Autocomplete freeSolo openOnFocus sx={{ flex: '1 1 260px' }} value={null} inputValue={value} onInputChange={(_, v, why) => why !== 'reset' && onChange(v)}
       options={options} filterOptions={filter} getOptionLabel={(o) => o.value ?? o} getOptionKey={(o) => o.value ?? o}
@@ -82,14 +82,14 @@ function Pick({ label, value, onChange, options, error = '' }) {
 }
 
 /** A line to add a rule. Enter must not send the form around it. */
-const AddLine = ({ children, disabled, onAdd }) => (
+export const AddLine = ({ children, disabled, onAdd }) => (
   <Row sx={{ alignItems: 'center' }}>
     <Box sx={{ display: 'contents' }} onKeyDown={(e) => e.key === 'Enter' && e.target.tagName === 'INPUT' && e.preventDefault()}>{children}</Box>
     <Button disabled={disabled} onClick={onAdd}>{t('Add')}</Button>
   </Row>
 );
 
-const Rule = ({ title, name, help, onDelete, children }) => (
+export const Rule = ({ title, name, help, onDelete, children }) => (
   <Row sx={{ alignItems: 'flex-start', flexWrap: { xs: 'wrap', sm: 'nowrap' } }}>
     <Box sx={{ flex: '1 1 260px', minWidth: 0, overflowWrap: 'anywhere' }}>
       <Typography variant="body2">{title}</Typography>
@@ -122,12 +122,12 @@ function Rules({ title, help, list, known, render, children }) {
   );
 }
 
-const useList = (list, onChange) => ({
+export const useList = (list, onChange) => ({
   add: (r) => onChange([...list, r]),
   change: (i, patch) => onChange(list.map((r, n) => (n === i ? { ...r, ...patch } : r))),
   remove: (i) => onChange(list.filter((_, n) => n !== i)),
 });
-const unfinished = (text) => (text ? t('Choose "Add" first, or clear this field') : '');
+export const unfinished = (text) => (text ? t('Choose "Add" first, or clear this field') : '');
 const choose = (live) => !live && <Dim small>{t('No tablet can tell now what an app offers. You can still type the names.')}</Dim>;
 
 export function AppPermissions({ label, help, value: list, onChange, tablets }) {

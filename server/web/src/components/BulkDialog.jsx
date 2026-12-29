@@ -3,7 +3,7 @@ import { Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, Typogra
 import { act, api, reload } from '../api.js';
 import { filePath, knownApps, newestApps, newNames, settle } from '../bulk.js';
 import { t } from '../i18n.js';
-import { toast, useDb } from '../store.js';
+import { byName, toast, useDb } from '../store.js';
 import { DataTable, Dim, Field, Fields, FileButton, Note, Page } from './ui.jsx';
 
 /** Every copy of a file goes from this browser through the server to a tablet, so only a few at the same time. */
@@ -104,9 +104,30 @@ function useFile(tablets) {
   };
 }
 
+function useScript(tablets) {
+  const db = useDb();
+  const [id, setId] = useState('');
+  const script = db.scripts.find((s) => s.id === id);
+  return {
+    run: script && (async (d) => {
+      const { code, output, timedOut } = await api('POST', `devices/${d.id}/script`, { scriptId: id });
+      const text = [timedOut ? t('Stopped, because it took too long. A script in a profile gets 5 minutes.') : t('Exit code {code}', { code }), output.trim().split('\n').at(-1).slice(0, 200)].filter(Boolean).join(': ');
+      if (code !== 0) throw new Error(text);
+      return text;
+    }),
+    form: (
+      <>
+        <Field label={t('Script')} value={script ? id : ''} onChange={(e) => setId(e.target.value)} options={[['', t('Choose a script')], ...byName(db.scripts).map((s) => [s.id, s.name])]} />
+        <Dim small>{t('Only on tablets that are online. Afterwards you see the last line that the script printed on each tablet.')}</Dim>
+        <Names tablets={tablets} />
+      </>
+    ),
+  };
+}
+
 const Names = ({ tablets }) => <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>{t('Tablets: {names}', { names: tablets.map((d) => d.name).join(', ') || '-' })}</Typography>;
 
-const KINDS = { rename: useRename, install: useInstall, uninstall: useUninstall, file: useFile };
+const KINDS = { rename: useRename, install: useInstall, uninstall: useUninstall, file: useFile, script: useScript };
 
 /** Bulk action that needs more than one question. `ids` keeps the order in which the tablets were shown. Give it a new key per `kind`. */
 export function BulkDialog({ kind, label, ids, onClose }) {

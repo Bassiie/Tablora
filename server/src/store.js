@@ -36,6 +36,7 @@ export class Store {
       workflows: [],
       areas: [],
       areaState: {},
+      scripts: [],
       users: [],
       roles: [],
       profiles: [{ id: 'default', name: 'Default', config: {} }],

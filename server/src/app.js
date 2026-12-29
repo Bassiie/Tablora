@@ -28,6 +28,7 @@ import { History } from './history.js';
 import { Locations } from './locations.js';
 import { Groups } from './groups.js';
 import { Reports } from './reports.js';
+import { Scripts } from './scripts.js';
 import { Workflows } from './workflows.js';
 import { Areas } from './areas.js';
 import { Attestation } from './attestation.js';
@@ -64,6 +65,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
   const software = new Software(store, devices, rollouts);
   const { resources } = devices;
   const groups = new Groups(store, devices);
+  const scripts = new Scripts(store, devices);
   const workflows = new Workflows(store, devices, queue, alerts);
   const homeAssistant = new HomeAssistant(devices, store, settings);
   const database = new Database(dataDir);
@@ -280,7 +282,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
       httpsUrl: settings.all.httpsUrl,
       map: settings.all.location.map,
       ...(admin && store.data.setup && { setup: true }),
-      ...(admin && { users: auth.users.map((u) => auth.view(u)), roles: auth.roles, enrollments: enrollments.views(), rollouts: store.data.rollouts, workflows: workflows.view(), areas: areas.list, files: store.data.files }),
+      ...(admin && { users: auth.users.map((u) => auth.view(u)), roles: auth.roles, enrollments: enrollments.views(), rollouts: store.data.rollouts, workflows: workflows.view(), areas: areas.list, files: store.data.files, scripts: scripts.list }),
     });
   });
 
@@ -501,6 +503,21 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     res.json({ ok: true });
   });
 
+  app.post('/api/scripts', adminOnly, json, (req, res) => {
+    const s = scripts.save(null, req.body || {});
+    log(req, 'Created script', s.name);
+    res.json(s);
+  });
+  app.patch('/api/scripts/:id', adminOnly, json, (req, res) => {
+    const s = scripts.save(req.params.id, req.body || {});
+    log(req, 'Changed script', s.name);
+    res.json(s);
+  });
+  app.delete('/api/scripts/:id', adminOnly, (req, res) => {
+    log(req, 'Deleted script', scripts.remove(req.params.id).name);
+    res.json({ ok: true });
+  });
+
   /** Which tablets are in which area. Not in the overview, because this is location data. */
   app.get('/api/areas', adminOnly, (req, res) => res.set('Cache-Control', 'no-store').json(areas.tablets()));
   app.post('/api/areas', adminOnly, json, (req, res) => {
@@ -614,6 +631,15 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     }
     devices.install(d.id, r).catch(() => {}); // can take minutes; the result is shown with the tablet
     res.json({ ok: true });
+  });
+
+  /** Only administrators: a script can read everything that the app knows, secrets included. It never waits in the queue. */
+  app.post('/api/devices/:id/script', adminOnly, json, async (req, res) => {
+    const d = devices.get(req.params.id);
+    const script = scripts.choose(req.body || {});
+    if (!devices.conns.has(d.id)) throw new HttpError(409, 'Tablet is offline');
+    log(req, 'Ran script', [d.name, script.name].filter(Boolean).join(', '));
+    res.json(await scripts.run(d.id, script));
   });
 
   /** Registers the transfer, instructs the tablet and always cleans up, also after an error. */
@@ -915,5 +941,5 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     store.close();
     database.close();
   });
-  return { server, httpsServer, store, database, devices, auth, enrollments, settings, mailer, webhook, alerts, backups, tls, queue, rollouts, software, resources, history, locations, workflows, areas, attestation, homeAssistant, applySettings };
+  return { server, httpsServer, store, database, devices, scripts, auth, enrollments, settings, mailer, webhook, alerts, backups, tls, queue, rollouts, software, resources, history, locations, workflows, areas, attestation, homeAssistant, applySettings };
 }

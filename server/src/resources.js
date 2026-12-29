@@ -4,6 +4,7 @@ import { randomToken } from './store.js';
 import { HttpError } from './errors.js';
 import { readProblems } from './compliance.js';
 import { SCHEMA, ssidOk } from './schema.js';
+import { readScripts } from './scripts.js';
 
 const SECURITY = new Set(['open', 'wpa2', 'wpa3']);
 const HOUR = 3600_000;
@@ -23,7 +24,7 @@ function readCert(text) {
   return { id: c.fingerprint256.replaceAll(':', '').toLowerCase(), subject: c.subject.replaceAll('\n', ', '), validTo: Date.parse(c.validTo), der: c.raw.toString('base64') };
 }
 
-/** Files, wifi networks and certificates that belong to a profile. */
+/** Files, wifi networks, certificates and scripts that belong to a profile. */
 export class Resources {
   constructor(store, devices) {
     Object.assign(this, { store, devices, busy: new Map() });
@@ -31,7 +32,7 @@ export class Resources {
   }
 
   /** Validates what the browser sent; returns the values to store in the profile. */
-  read({ files, wifi, certs }, old = {}) {
+  read({ files, wifi, certs, scripts }, old = {}) {
     const out = {};
     if (files !== undefined) {
       if (!Array.isArray(files) || files.length > 200) bad('Invalid list of files');
@@ -60,6 +61,7 @@ export class Resources {
       if (!Array.isArray(certs) || certs.length > 20) bad('Invalid list of certificates');
       out.certs = [...new Map(certs.map((c) => old.certs?.find((o) => o.id === c.id) || readCert(c.data)).map((c) => [c.id, c])).values()];
     }
+    if (scripts !== undefined) out.scripts = readScripts(this.store, scripts);
     return out;
   }
 
@@ -70,6 +72,7 @@ export class Resources {
       files: p.files || [],
       wifi: (p.wifi || []).map(({ password, ...w }) => ({ ...w, passwordSet: !!password })),
       certs: (p.certs || []).map(({ der, ...c }) => c),
+      scripts: p.scripts || [],
     };
   }
 
@@ -94,6 +97,10 @@ export class Resources {
       files: [...p.files, ...images].flatMap(({ fileId, path }) => {
         const f = this.store.data.files.find((x) => x.id === fileId);
         return f ? [{ id: f.id, path, size: f.size, sha256: f.sha256 }] : [];
+      }),
+      scripts: p.scripts.flatMap(({ scriptId, when }) => {
+        const s = this.store.data.scripts.find((x) => x.id === scriptId);
+        return s ? [{ id: s.id, name: s.name, text: s.text, when }] : [];
       }),
     };
   }
