@@ -158,6 +158,20 @@ make them under **Workflows**, for all tablets or for groups.
 - **Diagnostics:** a report with checks, network details and the log of the app, and charts of the past week.
 - **Compliance:** turn it on in the profile. Problems show up on the Compliance page, in Home Assistant and, if you like, as an alert.
 
+## Reports
+
+Under **Reports** you choose a report and, where it applies, a period of up to 90 days and a group. You only see tablets that you have access to.
+**Download CSV** gives the same rows as the page.
+
+- **Availability and battery:** the percentage of the measurements, one per 15 minutes, in which the tablet was connected, with the lowest and
+  average battery, the highest temperature and the lowest free storage. While the server is off there are no measurements, so that time does not count.
+- **Apps** needs the permission for apps. Apps that came with the tablet are only included if they were updated or are in a profile. A tablet
+  reports the version code; the name of the version is known if that APK was uploaded.
+- **Log** is for administrators. The server keeps the last 1000 lines, so a long period can be incomplete.
+- **All measurements** gives every measurement of the tablets that you tick, only as CSV.
+- **The CSV file** is UTF-8 with commas, a point in decimal numbers and times in UTC. If Excel puts everything in one column, open the file through
+  **Data > From Text/CSV**. An apostrophe is put before text that a spreadsheet would run as a formula, such as `=1+1`.
+
 ## Motion, alerts and backup
 
 - **Screen on with motion:** turn this on in the profile, under Motion and proximity. The tablet compares camera images itself; nothing
