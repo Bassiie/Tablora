@@ -25,7 +25,7 @@ export const SCHEMA = [
     { key: 'allowedApps', type: 'packages', def: [], label: 'Apps in the kiosk', help: 'Package names, separated by commas. They appear in the menu in this order.' },
     { key: 'launcherLinks', type: 'links', def: [], label: 'Web pages in the menu', help: 'One per line: Name | https://address' },
     { key: 'launcherTitle', type: 'text', def: '', max: 60, label: 'Title above the menu' },
-    { key: 'pin', type: 'pin', def: '', label: 'PIN for the admin menu', help: '4 to 12 digits. Empty in a profile gives every tablet its own PIN.' },
+    { key: 'pin', type: 'pin', def: '', label: 'PIN for the admin menu', help: '4 to 12 digits. Empty follows the profiles; without a PIN there, every tablet has its own.' },
     { key: 'unlockTaps', type: 'int', def: 7, min: 3, max: 15, label: 'Number of taps that opens the admin menu' },
     { key: 'unlockCorner', type: 'choice', def: 'tl', options: { tl: 'Top left', tr: 'Top right', bl: 'Bottom left', br: 'Bottom right' }, label: 'Corner for the admin menu' },
     { key: 'unlockMinutes', type: 'int', def: 0, min: 0, max: 1440, label: 'Lock again after unlocking (minutes)', help: '0 never locks automatically' },

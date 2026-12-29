@@ -41,14 +41,15 @@ export class Devices extends EventEmitter {
     return merge(d.profileIds.map((id) => this.profile(id)));
   }
 
-  /** Defaults, then the profiles, then the deviations of this tablet. */
+  /** Defaults, then the profiles, then the deviations of this tablet. The generated PIN only counts if none of them has one. */
   config(d) {
-    return { ...DEFAULTS, ...this.merged(d).config, ...d.overrides };
+    const c = { ...DEFAULTS, ...this.merged(d).config, ...d.overrides };
+    return { ...c, pin: c.pin || d.autoPin || '' };
   }
 
-  /** Without a PIN the admin menu would be open to everyone. */
+  /** Without a PIN the admin menu would be open to everyone. Not a deviation, because then a PIN in a profile would never be used. */
   ensurePin(d) {
-    if (!this.config(d).pin) d.overrides.pin = String(crypto.randomInt(100000, 1000000));
+    if (!this.config(d).pin) d.autoPin = String(crypto.randomInt(100000, 1000000));
   }
 
   compliance(id) {
@@ -57,14 +58,14 @@ export class Devices extends EventEmitter {
   }
 
   view(id) {
-    const { tokenHash, queue = [], ...d } = this.get(id);
+    const { tokenHash, autoPin, queue = [], ...d } = this.get(id);
     const latest = this.store.latest(AGENT_PACKAGE);
     const install = this.installs.get(id);
     const { config: base, from } = this.merged(d);
     return {
       ...d,
       base, from,
-      config: this.config(d),
+      config: this.config(this.get(id)),
       online: this.conns.has(id),
       secure: this.conns.has(id) ? d.secure : null,
       alerts: Object.values(this.store.data.alerts?.[id] || {}),
@@ -224,7 +225,10 @@ export class Devices extends EventEmitter {
     const profiles = ids.map((x) => this.profile(x));
     const base = { ...DEFAULTS, ...merge(profiles).config };
     const overrides = Object.fromEntries(Object.entries({ ...d.overrides, ...patch }).filter(([k, v]) => k in DEFAULTS && !isDeepStrictEqual(v, base[k])));
+    // An empty PIN follows the profiles. Without one there, the tablet keeps the PIN that people know.
+    if (!overrides.pin || (!base.pin && overrides.pin === d.autoPin)) delete overrides.pin;
     checkTogether(d.name, profiles, overrides);
+    if (!overrides.pin && !d.autoPin && d.overrides.pin) d.autoPin = d.overrides.pin;
     Object.assign(d, { profileIds: ids, overrides });
     this.ensurePin(d);
     this.store.flush();

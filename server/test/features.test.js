@@ -303,6 +303,41 @@ test('several profiles on one tablet', async () => {
   await s.stop();
 });
 
+test('PIN: generated until a profile or the tablet sets one', async () => {
+  const s = await start();
+  const t = await s.tablet('Hall');
+  const pin = () => s.devices.view(t.id).config.pin;
+  const sent = (want) => until(() => t.got('config').at(-1)?.args.pin === want, `PIN ${want} on the tablet`);
+  const profile = (value) => s.api('PATCH', 'profiles/default', { name: 'Default', config: { pin: value } });
+  const own = pin();
+  assert.match(own, /^\d{6}$/);
+  assert.deepEqual(s.devices.get(t.id).overrides, {}, 'a generated PIN is not a deviation');
+  assert.ok(!('autoPin' in s.devices.view(t.id)), 'only part of the configuration, which not everyone gets');
+
+  await profile('4321');
+  await sent('4321');
+  await profile(null);
+  await sent(own);
+
+  await profile('4321');
+  await s.api('PATCH', `devices/${t.id}`, { config: { pin: '9999' } });
+  await sent('9999');
+  await profile('5555');
+  assert.equal(pin(), '9999', 'chosen for this tablet');
+  await s.api('PATCH', `devices/${t.id}`, { config: { pin: '' } });
+  await sent('5555');
+
+  // Older versions stored a generated PIN as a deviation. Emptying it follows the profiles; without a PIN there it stays the same.
+  const d = s.devices.get(t.id);
+  delete d.autoPin;
+  d.overrides = { pin: '123456' };
+  await s.api('PATCH', `devices/${t.id}`, { config: { pin: '' } });
+  assert.equal(pin(), '5555');
+  await profile(null);
+  assert.equal(pin(), '123456');
+  await s.stop();
+});
+
 test('languages: choice per user, and every text exists in every language', async () => {
   const s = await start();
   assert.equal((await s.api('PATCH', 'me', { language: 'xx' })).status, 400);
