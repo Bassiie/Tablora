@@ -2,7 +2,6 @@ import java.util.Properties
 
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
 }
 
 // Raise versionCode for every release, otherwise Android refuses the OTA update.
@@ -16,7 +15,7 @@ val signing = Properties().apply {
 
 android {
     namespace = "nl.tablora.agent"
-    compileSdk = 36
+    compileSdk = 37
     defaultConfig {
         applicationId = "nl.tablora.agent"
         minSdk = 33
