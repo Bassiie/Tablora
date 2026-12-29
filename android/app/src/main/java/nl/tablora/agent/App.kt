@@ -227,6 +227,7 @@ object Prefs {
 
     val remoteEnabled get() = config.optBoolean("remoteEnabled", true)
     val remoteNotice get() = config.optBoolean("remoteNotice")
+    val remoteClipboard get() = config.optBoolean("remoteClipboard")
     val remoteQuality get() = config.optInt("remoteQuality", 65)
     val remoteMaxSide get() = config.optInt("remoteMaxSide", 1280)
     val remoteIntervalMs get() = config.optLong("remoteIntervalMs", 340)
