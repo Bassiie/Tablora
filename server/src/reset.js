@@ -3,6 +3,7 @@ import path from 'node:path';
 import { RESET_FILE, hash } from './auth.js';
 import { DB_FILE, readBackup } from './database.js';
 import { randomToken } from './store.js';
+import { Vault } from './vault.js';
 
 /**
  * Lost the password or the phone with the authenticator app?
@@ -11,7 +12,7 @@ import { randomToken } from './store.js';
  * The running server keeps its data in memory, so it applies the new password when it starts.
  */
 const dir = process.env.DATA_DIR || './data';
-const { users = [] } = readBackup(path.join(dir, DB_FILE));
+const { users = [] } = readBackup(path.join(dir, DB_FILE), Vault.read(process.env.SECRET_KEY_FILE));
 const admins = users.filter((u) => u.admin).map((u) => u.username);
 const username = process.argv[2]?.toLowerCase() || admins[0];
 if (!users.some((u) => u.username === username)) {

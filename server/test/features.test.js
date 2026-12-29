@@ -10,7 +10,7 @@ import 'reflect-metadata';
 import * as x509 from '@peculiar/x509';
 import { createApp } from '../src/app.js';
 import { LANGUAGES, translate } from '../src/i18n.js';
-import { handleCommand } from '../src/mqtt.js';
+import { COMMANDS, handleCommand } from '../src/mqtt.js';
 import { SCHEMA } from '../src/schema.js';
 import { PERMISSIONS } from '../src/auth.js';
 import { Store } from '../src/store.js';
@@ -627,14 +627,14 @@ test('languages: choice per user, and every text exists in every language', asyn
   await s.stop();
 
   const here = path.join(import.meta.dirname, '..');
-  const keys = new Set([...Object.values(PERMISSIONS), ...SCHEMA.flatMap((f) => [f.group, f.label, f.help, ...Object.values(f.options || {})])].filter(Boolean));
+  const keys = new Set([...Object.values(PERMISSIONS), ...Object.values(COMMANDS), ...SCHEMA.flatMap((f) => [f.group, f.label, f.help, ...Object.values(f.options || {})])].filter(Boolean));
   const collect = (dir, re) => {
     for (const f of fs.readdirSync(path.join(here, dir), { recursive: true }).filter((x) => /\.jsx?$/.test(x))) {
       for (const m of fs.readFileSync(path.join(here, dir, f), 'utf8').matchAll(re)) keys.add(m[1].replace(/\\(.)/g, '$1'));
     }
   };
   collect('web/src', /\b(?:t|msg)\('((?:[^'\\\n]|\\.)*)'/g);
-  collect('src', /(?:HttpError\(\d+, |\bbad\(|\bfail\(|this\.notify\(|log\(req, |msg: |store\.audit\([\w.]+, |alerts\.event\()'((?:[^'\\\n]|\\.)*)'/g);
+  collect('src', /(?:HttpError\(\d+, |\bbad\(|\bfail\(|\brefuse\(|_ONLY = |\bREFUSED = |_PASSPHRASE = |this\.notify\(|log\(req, |msg: |store\.audit\([\w.]+, |alerts\.event\()'((?:[^'\\\n]|\\.)*)'/g);
   assert.ok(keys.size > 500);
   const slots = (x) => (x.match(/\{\$?\w+\}/g) || []).sort().join();
   assert.deepEqual([...LANGUAGES].sort(), ['de', 'en', 'es', 'fr', 'nl']);

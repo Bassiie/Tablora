@@ -45,7 +45,7 @@ One server in Docker, one app on the tablets, no cloud and no accounts elsewhere
 - **Workflows:** let something happen by itself, such as a message when the battery is almost empty or another profile at night.
 - **Areas:** start a workflow when a tablet enters or leaves a place, such as a building.
 - **Home Assistant:** every tablet appears by itself as a device, through MQTT.
-- **Users:** roles and permissions per tablet or group, two-factor authentication and encrypted backups.
+- **Users:** roles and permissions per tablet or group, passkeys, two-factor authentication and encrypted backups.
 - **Languages:** English, Dutch, German, French and Spanish.
 
 | Control a tablet | Build profiles from modules |
@@ -76,11 +76,16 @@ This downloads a ready-made image, for amd64 and arm64. To build it yourself fro
 
 Open `https://<address of the server>:8443` and accept the warning about the certificate; the server made that certificate itself. Already have a
 reverse proxy with https? Forward it to port 8080 and open that address instead.
-The setup page helps you create the administrator, choose the address and certificate, and connect Home Assistant.
+The setup page helps you create the administrator, choose the address and certificate, and connect Home Assistant. It asks for the setup code, which is only
+in the log of the server:
+
+```
+docker compose logs tablora
+```
 
 ![Setup page](docs/images/setup.png)
 
-> Do the setup before you make the server reachable from outside: whoever gets there first creates the administrator.
+> Do the setup before you make the server reachable from outside. A restart gives a new setup code, until the administrator exists.
 
 On Linux or a NAS, first give the container its backup folder: `mkdir backups && sudo chown 1000 backups`.
 To change the ports, the backup folder or the version, copy `.env.example` to `.env`.
@@ -93,6 +98,19 @@ docker compose pull
 docker compose up -d
 ```
 
+**From version 0.9.1 or older:** the volume with the data is now called `tablora-data` instead of `homemdm-data`. Without the steps below the new version starts as an empty
+server; your data is then still in the old volume. Run this after `git pull` and `docker compose pull`, instead of `docker compose up -d`:
+
+```
+docker compose down
+docker volume ls        # shows the full names; "tablora_" is the name of the folder
+docker compose create
+docker run --rm -v tablora_homemdm-data:/from:ro -v tablora_tablora-data:/to alpine cp -a /from/. /to/
+docker compose up -d
+```
+
+Check that everything is there before you remove the old volume with `docker volume rm`.
+
 Then build the app again, as described below, and install it on the tablets: many new features only work once a tablet has the new app.
 A backup of a newer server cannot be restored on an older one, so keep the backup that you made before updating. The
 [releases page](https://github.com/Bassiie/Tablora/releases) tells what changed.
@@ -103,7 +121,7 @@ Android only accepts updates that are signed with the same key, so you create yo
 
 ```powershell
 .\scripts\create-key.ps1
-.\scripts\build.ps1 -VersionCode 1 -VersionName 0.9.1
+.\scripts\build.ps1 -VersionCode 1 -VersionName 0.9.2
 ```
 
 **Keep a copy of `android/release.jks` and `android/keystore.properties` somewhere safe, and never publish them.** Without this key you
@@ -117,7 +135,7 @@ Upload `dist/tablora.apk` in the web UI under **Updates & apps > Apps**. For eve
 cd android
 keytool -genkeypair -keystore release.jks -storetype PKCS12 -alias tablora -keyalg RSA -keysize 4096 -validity 10000
 printf 'storeFile=release.jks\nstorePassword=YOUR_PASSWORD\nkeyAlias=tablora\n' > keystore.properties
-ANDROID_HOME=~/Android/Sdk ./gradlew assembleRelease -PversionCode=1 -PversionName=0.9.1
+ANDROID_HOME=~/Android/Sdk ./gradlew assembleRelease -PversionCode=1 -PversionName=0.9.2
 ```
 
 The APK ends up in `app/build/outputs/apk/release/`. This route has not been tested yet.
@@ -148,10 +166,20 @@ The [guide](docs/guide.md) covers every feature in detail, and also certificates
 - Management only works over https. The QR code contains the fingerprint of the certificate, so a tablet only trusts your server.
 - Tablets that still use http can be moved to https on their own page. With QR setup the app itself is downloaded over http; Android
   checks the signature with the QR code.
-- Enrollment codes expire and work for a limited number of tablets; every tablet then gets its own key.
+- Enrollment codes expire and work for a limited number of tablets. Every tablet then makes its own key in its security hardware and logs in with that, and
+  the hardware proves it to the server if it can; the key cannot be copied to another device. Tablets that update from an older app do this by themselves.
+- Under **Settings > Address and certificate** you can refuse tablets that use http, and fill in the address of your reverse proxy.
+- Everything that can do much harm, such as erasing tablets, scripts, profiles, uploads, users and settings, asks for your password again.
+- Log in with a **passkey** if your server has a name with a trusted certificate: a fake website cannot steal it. Under **Account** you see where you are
+  logged in, and can log out other browsers.
+- Backups contain the keys of the server, so they are encrypted unless you choose otherwise. The database can be encrypted with a key that you keep
+  elsewhere; see the [guide](docs/guide.md#encryption-and-passwords).
+- **Quantum computers:** https uses a hybrid key exchange (X25519 with ML-KEM) with browsers that support it. The
+  [guide](docs/guide.md#encryption-and-passwords) tells what that does and does not cover.
 - If you fill in wifi details for a QR code, the password is readable in that code. The server keeps it until the code is used up,
   expired or withdrawn, so that administrators can open the QR code again.
-- MQTT bypasses the user accounts: whoever can log in to the broker can control the tablets. So use a password there.
+- MQTT bypasses the user accounts: whoever can log in to the broker can control the tablets. So use a password there, and choose under
+  **Settings > Home Assistant** what it may do.
 
 Found a vulnerability? Please report it privately to the maintainer instead of opening a public issue.
 
@@ -182,6 +210,9 @@ npm test
 npm run build  # builds the web UI into server/dist
 npm start      # https://localhost:8443, data in server/data
 ```
+
+The app has tests as well: `./gradlew :app:testDebugUnitTest :app:lintDebug` in `android/`. GitHub runs all of this for every pull request, and
+Dependabot proposes updates of the packages.
 
 To work on the web UI, keep the server running and start `npm run dev` in a second terminal. That page updates by itself after every change
 and passes requests on to the server; set `TABLORA_URL` if that is not `https://localhost:8443`.

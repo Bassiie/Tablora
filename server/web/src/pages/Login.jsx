@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
+import Key from '@mui/icons-material/Key';
 import { api } from '../api.js';
-import { Field, Form, Page, PageTitle, Section, Submit } from '../components/ui.jsx';
+import { Field, Form, Page, PageTitle, RunButton, Section, Submit } from '../components/ui.jsx';
 import { PlainLayout } from '../components/Layout.jsx';
 import { t } from '../i18n.js';
+import { canPasskey, usePasskey } from '../passkey.js';
 import { start } from '../session.js';
 
 export function Login() {
@@ -21,6 +23,10 @@ export function Login() {
     }
     await start();
   };
+  const passkey = async () => {
+    await api('POST', 'login/passkey', { credential: await usePasskey('login/passkey/options') });
+    await start();
+  };
   return (
     <PlainLayout width={400}>
       <Section sx={{ mt: { sm: 8 } }}>
@@ -32,6 +38,7 @@ export function Login() {
               <Field label={t('Password')} name="pw" type="password" autoComplete="current-password" required />
               {needCode && <Field label={t('Code from your authenticator app, or a recovery code')} name="code" inputRef={code} autoComplete="one-time-code" required htmlInput={{ autoCapitalize: 'none' }} />}
               <Submit busy={busy}>{t('Log in')}</Submit>
+              {canPasskey() && <RunButton startIcon={<Key />} onRun={passkey}>{t('Log in with a passkey')}</RunButton>}
             </Page>
           )}
         </Form>

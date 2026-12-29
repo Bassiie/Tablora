@@ -13,12 +13,58 @@ Back to the [README](../README.md).
   `X-Forwarded-For`, and have no limit on the upload size. Nginx Proxy Manager sends these headers by itself. Open the address of the
   proxy to do the setup; Tablora then fills in the address and the certificate choice. A proxy that you add later is chosen under
   **Settings**, through `https://<ip>:8443`. Only let the proxy reach port 8080.
-- **Lost the password** or the phone with the authenticator app? This prints a new password and turns off two-factor authentication:
+  Fill in the **address of the proxy** there as well, or `172.16.0.0/12` if it runs in Docker. Only that address may then tell who the visitor is;
+  otherwise anybody who reaches port 8080 can pretend to be the proxy.
+- **Tablets over https only:** with this setting the server refuses tablets that use http. Move all tablets to https first, on the page of the tablet. The app for a
+  new tablet is still downloaded over http; Android checks its signature.
+- **Setup code:** a new server asks for a code that is only in its log: `docker compose logs tablora`. So only somebody who can reach the server itself becomes the
+  administrator. Every start gives a new code, until the administrator exists.
+- **Health:** `docker ps` shows whether the server still answers, and so does `http://<ip>:8080/health`. Docker does not restart a container that is
+  `unhealthy`; it only tells you.
+- **Lost the password** or the phone with the authenticator app? This prints a new password, turns off two-factor authentication and removes the passkeys:
   ```powershell
   docker compose exec tablora node src/reset.js
   docker compose restart tablora
   ```
 - **Linux or NAS:** the container runs as user 1000. Give that user the backup folder: `mkdir backups && chown 1000 backups`.
+
+## Encryption and passwords
+
+**Passwords** are not encrypted but hashed with scrypt, which cannot be turned back. Every guess takes 64 MB of memory and part of a second, so guessing from a stolen
+database is slow. Passwords from version 0.9.1 and older get the stronger hash by themselves when the user logs in. After that, that user cannot log in on an older version.
+
+**Encrypting the database** is optional. In the database are secrets that the server has to be able to read, such as wifi passwords, PINs, the passwords for e-mail and MQTT, and
+the keys for two-factor authentication. With a key file the server encrypts the whole configuration and the private keys of its certificates (AES-256-GCM). That only
+helps if the key is not next to the data: then somebody who gets a copy of the data folder, or an old disk, has nothing. It does not help against somebody who can run commands
+on the server itself. Not encrypted are the log, measurements, locations, APKs and files.
+
+1. Make the key in a place that is not backed up together with the data:
+   ```
+   openssl rand -base64 32 > /somewhere/else/tablora.key
+   ```
+   On Linux the container has to be able to read it: `chown 1000 tablora.key && chmod 400 tablora.key`.
+2. Create `docker-compose.override.yml` next to `docker-compose.yml`:
+   ```yaml
+   services:
+     tablora:
+       environment:
+         SECRET_KEY_FILE: /run/secrets/tablora_key
+       secrets: [tablora_key]
+   secrets:
+     tablora_key:
+       file: /somewhere/else/tablora.key
+   ```
+3. Run `docker compose up -d`. The log says that the configuration is now encrypted.
+
+**Keep a copy of the key.** Without it the server does not start and the data cannot be read; only a backup with its passphrase then helps. Backups do not need the key, so you can
+restore them anywhere. One exception: the copy from just before a restore, if you never chose a passphrase. To stop using a key, restore a backup on a server without one.
+After changing from an older version, `db.json.old` can still hold the secrets for up to 30 days; delete it if you do not want to go back.
+
+**Quantum computers** cannot do much against passwords, backups and the database: for scrypt, SHA-256 and AES-256 there is no known attack that makes them unsafe. The
+risk is in https: somebody can record traffic today and decrypt it later. That is why the server uses a hybrid key exchange, X25519 with ML-KEM-768, with everybody who
+supports it. Current browsers do. For tablets it depends on Android and its version; they use X25519 otherwise. Behind a reverse proxy, the proxy decides. The signatures of
+certificates, passkeys and tablet keys are still classic (P-256, for example), because browsers and Android do not support others for this yet. Those cannot be
+forged afterwards, so recording them now is of no use.
 
 ## Settings, profiles and users
 
@@ -43,6 +89,15 @@ Back to the [README](../README.md).
   everything that is shown. A user can get access to a group instead of separate tablets: access then follows the tablets that are put
   into the group or taken out of it, right away. That is why only administrators change groups. Settings come
   from profiles, which can be assigned to a group.
+- **Confirming:** ten minutes after logging in, the server asks for your password again (or a code from your authenticator app, or your passkey) for erasing a tablet,
+  scripts, workflows, profiles, uploading apps, enrollment codes, moving a tablet, backups, users and the settings of the server. So an open browser is not enough to do the most harm.
+- **Failed logins** are in the log, and too many of them give an alert. After 8 failures an address has to wait for 5 minutes, and after 20 failures a
+  user name for 15 minutes, wherever they come from. Somebody who keeps guessing does not lock you out of a browser in which you logged in before.
+- **Passkeys:** under your user name, **Account**, you can add a passkey, on a phone, a computer or a security key. You then log in with a fingerprint, face or PIN instead of your password
+  and code. A passkey belongs to the address of the server, so a fake website cannot use it. Browsers only allow this on https with a name and a certificate that they trust, not on
+  an IP address. The password keeps working. If the address changes, add a new passkey.
+- **Logged-in browsers** are on the same page, with the place and time of their last use. Log out one of them, or all others. A login ends after 7 days.
+- **Users with permission to change settings** see the contents of the profiles on their own tablets only, and can assign only those.
 - The **log** shows who did what. It is kept for a year, unless you choose another number of days under **Settings > General**. **Two-factor authentication** is turned on under your user name at the top of the page, **Account**, and can be made mandatory under Settings.
 - **Languages:** English, Dutch, German, French and Spanish, chosen per user at the top of the page. The language of alerts and of
   names in Home Assistant is set under Settings. Texts on the tablet itself follow the language of Android.
@@ -191,6 +246,10 @@ These settings are in the profile under **Browser rules**. They need a recent ve
   the daily time, it happens a day later. Start pages that need a login, such as Home Assistant, then ask for it again.
 
 ## Restrictions
+
+**New secure kiosk** on the Profiles page starts a profile that locks a tablet as well as possible: kiosk mode, and no safe mode, factory reset, USB debugging, file transfer,
+SD cards or installing apps by hand. You can change everything before saving. Check that the tablet works before you hang it up, because repairing it over USB is then no
+longer possible.
 
 Under **Restrictions** in a profile you block parts of the tablet, such as USB, Bluetooth, the hotspot, the microphone or uninstalling apps.
 An older version of the app on the tablet ignores restrictions that it does not know, so update the app first.
@@ -404,6 +463,9 @@ after an update of Android or the app, and every week. Users who may change sett
   which tablet it is in. Somebody who controls a modified tablet and also has a genuine one with the same app could pass the question on.
 - Anything bad about a tablet that "cannot be proven". A modified tablet can pretend that as well, so use the compliance rule if you want certainty.
 
+**Login key:** the hardware also proves the key with which a tablet logs in. The page of the tablet then says "proven by the hardware" next to **Login of the tablet**. "Not proven" is normal for a tablet
+without such hardware. The key works in the same way, but the server has only the word of the app for where it is kept.
+
 ## Reports
 
 Under **Reports** you choose a report and, where it applies, a period of up to 90 days and a group. You only see tablets that you have access to.
@@ -427,13 +489,13 @@ Under **Reports** you choose a report and, where it applies, a period of up to 9
   camera and works in the dark, but many tablets lack the sensor; the page of the tablet shows whether it is there.
 - **E-mail alerts:** set up the mail server (SMTP) under Settings, and the limits per profile or tablet under Alerts.
 - **Alerts to a webhook:** see [below](#alerts-to-a-webhook). E-mail and the webhook work independently of each other.
-- **Backup:** every day in `BACKUP_PATH` (see `.env.example`). Put that folder on another disk. Set a passphrase to encrypt backups and keep it somewhere
-  else. They contain all data, measurements, locations, APKs, files and the certificate; after restoring on a new server with the same address the tablets
+- **Backup:** every day in `BACKUP_PATH` (see `.env.example`). Put that folder on another disk. No backups are made until you choose a passphrase to encrypt
+  them, or choose to make them without encryption. Keep the passphrase somewhere else. An installation that already made backups without one keeps doing so. They contain all data, measurements, locations, APKs, files and the certificate; after restoring on a new server with the same address the tablets
   connect by themselves. The signing key of the app is not in it. A backup cannot be restored on a server with an older version.
 - **Database:** everything is in one SQLite database, `tablora.db` in the data folder: tablets, profiles, users, settings, the log, measurements and
   locations. Only APKs, files and certificates are separate files. Use a backup to copy it, or stop the server first. When the server starts after an
-  update from 0.9.0 or older, it takes over the old `db.json` and `metrics.db`. The old file stays as `db.json.old`; it contains the same secrets, so delete
-  it once everything works.
+  update from 0.9.0 or older, it takes over the old `db.json` and `metrics.db`. The old file stays as `db.json.old`; it contains the same secrets, so the
+  server deletes it after 30 days.
 
 ## Measurements
 
@@ -476,7 +538,7 @@ The fields in JSON:
 | Field | Contents |
 |---|---|
 | `time` | When it happened, in UTC, such as `2026-01-31T12:00:00.000Z` |
-| `event` | `offline`, `compliance`, `battery`, `temp`, `storage`, `unplugged`, `unlocked`, `update`, `rollout`, `wipe`, `backup`, `certificate`, `workflow`, `test` or `other` |
+| `event` | `offline`, `compliance`, `battery`, `temp`, `storage`, `unplugged`, `unlocked`, `update`, `rollout`, `wipe`, `backup`, `certificate`, `workflow`, `login`, `pin`, `test` or `other` |
 | `recovery` | `true` if the problem is over |
 | `tablet` | Name of the tablet, or `null` if it is about the server |
 | `message` | What happened, in the language of the server |
@@ -494,3 +556,6 @@ Assistant. A restart locks the kiosk right away; with **Stay unlocked after a re
 
 **Without a connection:** tap the top left corner 7 times (adjustable), enter the PIN and choose **Unlock kiosk**. The PIN is on the tablet itself, so this also
 works without a network. After a restart the kiosk is locked again, unless you choose otherwise in the settings.
+
+After 5 wrong PINs the tablet waits a minute, and after every next one longer: 5, 15 and then 60 minutes. A restart does not change that. The right PIN, or a new PIN from the
+server, starts the count again. The page of the tablet shows the attempts, and you get an alert unless you turn it off under Alerts. Unlocking remotely is not affected.

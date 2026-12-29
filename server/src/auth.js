@@ -2,16 +2,51 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { randomToken, sha256 } from './store.js';
+import { randomToken, safeEqual, sha256 } from './store.js';
 import { HttpError } from './errors.js';
 import { checkGroups } from './groups.js';
+import { Passkeys } from './passkeys.js';
 import { checkTotp, newSecret } from './totp.js';
 
 const scrypt = promisify(crypto.scrypt);
 export const RESET_FILE = 'reset.json';
 const SESSION_MS = 7 * 24 * 3600 * 1000;
-const MAX_FAILS = 8;
-const BLOCK_MS = 5 * 60 * 1000;
+const MIN = 60_000;
+/** For so long after logging in or confirming, sensitive actions are possible without entering the password again. */
+const RECENT_MS = 10 * MIN;
+
+/** Counts attempts per key, such as an address or a user. After `max` of them the key is blocked until nothing was tried for `minutes`. */
+export class Limiter {
+  constructor(max, minutes) {
+    Object.assign(this, { max, minutes, keys: new Map() });
+  }
+
+  /** Counts right away, so parallel attempts cannot get around the limit. Returns whether this was the last attempt. */
+  hit(...keys) {
+    const now = Date.now();
+    this.check(...keys);
+    if (this.keys.size > 10_000) this.prune(now);
+    return keys.map((k) => {
+      const f = this.keys.get(k);
+      const count = f && now - f.at < this.minutes * MIN ? f.count + 1 : 1;
+      this.keys.set(k, { count, at: now });
+      return count >= this.max;
+    }).some(Boolean);
+  }
+
+  check(...keys) {
+    const blocked = keys.map((k) => this.keys.get(k)).some((f) => f && f.count >= this.max && Date.now() - f.at < this.minutes * MIN);
+    if (blocked) throw new HttpError(429, 'Too many attempts, try again in {minutes} minutes', { params: { minutes: this.minutes } });
+  }
+
+  clear(...keys) {
+    for (const k of keys) this.keys.delete(k);
+  }
+
+  prune(now = Date.now()) {
+    for (const [k, f] of this.keys) if (now - f.at >= this.minutes * MIN) this.keys.delete(k);
+  }
+}
 
 /** Permissions per user. Viewing assigned tablets is always allowed; the rest is granted separately. */
 export const PERMISSIONS = {
@@ -23,13 +58,34 @@ export const PERMISSIONS = {
   location: 'See where tablets are and were',
 };
 
+/** Takes 64 MB and part of a second, so guessing the passwords from a stolen database is slow. */
+const COST = { N: 2 ** 16, r: 8, p: 2, maxmem: 128 * 1024 * 1024 };
+const STRONG = 'scrypt16:';
+let line = Promise.resolve();
+/** One at a time: many people logging in at once must not use up the memory. */
+const derive = (password, salt, cost) => {
+  const job = line.then(() => scrypt(password, salt, 32, cost));
+  line = job.catch(() => {});
+  return job;
+};
+
 export async function hash(password, salt = crypto.randomBytes(16).toString('base64url')) {
-  return `${salt}:${(await scrypt(password, salt, 32)).toString('base64url')}`;
+  return `${STRONG}${salt}:${(await derive(password, salt, COST)).toString('base64url')}`;
 }
+/** Until 0.9.1 the cost was that of Node. Those are replaced when the user logs in; `better` is the hash for that. */
 async function verify(password, stored) {
-  const [a, b] = [Buffer.from(await hash(password, stored.split(':')[0])), Buffer.from(stored)];
-  return a.length === b.length && crypto.timingSafeEqual(a, b);
+  const old = !stored.startsWith(STRONG);
+  const [salt, key] = stored.slice(old ? 0 : STRONG.length).split(':');
+  // Also for an old one, so the time does not tell which users exist.
+  const strong = await hash(password, old ? undefined : salt);
+  const [a, b] = old ? [await derive(password, salt, {}), Buffer.from(key, 'base64url')] : [Buffer.from(strong), Buffer.from(stored)];
+  const ok = a.length === b.length && crypto.timingSafeEqual(a, b);
+  return { ok, ...(ok && old && { better: strong }) };
 }
+
+/** Without letters and digits that look alike. */
+const SETUP_CHARS = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
+const newSetupCode = () => Array.from({ length: 9 }, (_, i) => (i === 4 ? '-' : SETUP_CHARS[crypto.randomInt(SETUP_CHARS.length)])).join('');
 
 /** What a user may do, apart from administrators: the role decides if there is one. A role that no longer exists grants nothing. */
 export const permissionsOf = (user, roles) => (user.role ? roles.find((r) => r.id === user.role)?.permissions || [] : user.permissions);
@@ -37,8 +93,12 @@ export const permissionsOf = (user, roles) => (user.role ? roles.find((r) => r.i
 export class Auth {
   constructor(store) {
     this.store = store;
-    this.sessions = new Map(); // sid -> { userId, exp }
-    this.fails = new Map();
+    this.sessions = new Map(); // sid -> { userId, exp, id, at, seenAt, provenAt, ip, agent }
+    this.passkeys = new Passkeys(this);
+    this.byAddress = new Limiter(8, 5);
+    // An address can be changed or forged, a user name cannot.
+    this.byUser = new Limiter(20, 15);
+    this.onFail = () => {}; // (user, ip, last) after a failed login; `last` if the next attempt is refused
     this.pending = new Map(); // userId -> 2FA secret that is not confirmed yet
   }
 
@@ -57,8 +117,10 @@ export class Auth {
 
   /** `password` creates the account "admin" right away and skips the setup page; meant for tests. */
   async init(password) {
-    this.dummy = await hash(randomToken());
+    this.dummy = `${STRONG}${randomToken(16)}:${randomToken(32)}`; // for a user who does not exist; no password fits it
     await this.applyReset();
+    // Only in the log of the server: whoever can read that may set it up.
+    if (this.needsSetup) this.setupCode = newSetupCode();
     if (this.users.length || !password) return;
     this.users.push({ id: randomToken(9), username: 'admin', password: await hash(password), admin: true, permissions: [], devices: 'all' });
     this.store.flush();
@@ -73,6 +135,7 @@ export class Auth {
     if (user) {
       Object.assign(user, { password, admin: true });
       delete user.totp; // also the way back when the phone is lost
+      delete user.passkeys;
       this.store.audit(username, 'Password reset on the server');
       this.store.flush();
     }
@@ -92,6 +155,12 @@ export class Auth {
     return !this.users.length;
   }
 
+  checkSetupCode(ip, code) {
+    this.byAddress.hit(ip);
+    if (!safeEqual(String(code ?? '').toUpperCase().replace(/[^A-Z0-9]/g, ''), this.setupCode.replace('-', ''))) throw new HttpError(403, 'The setup code is incorrect. It is in the log of the server');
+    this.byAddress.clear(ip);
+  }
+
   /** The first administrator, created on the setup page. */
   async first({ username, password }) {
     if (!this.needsSetup || this.creating) throw new HttpError(409, 'This server has already been set up');
@@ -103,31 +172,93 @@ export class Auth {
     }
   }
 
-  view({ password, totp, ...u }) {
-    return { ...u, permissions: permissionsOf(u, this.roles), twofa: !!totp };
+  view({ password, totp, passkeys = [], ...u }) {
+    return { ...u, permissions: permissionsOf(u, this.roles), twofa: !!totp, passkeys: [...new Set(passkeys.map((p) => p.site))] };
   }
 
-  async login(ip, username, password, code) {
-    const f = this.fails.get(ip);
-    const recent = f && Date.now() - f.at < BLOCK_MS;
-    if (recent && f.count >= MAX_FAILS) throw new HttpError(429, 'Too many attempts, try again in 5 minutes');
-    // Count right away, so parallel attempts cannot get around the limit.
-    this.fails.set(ip, { count: recent ? f.count + 1 : 1, at: Date.now() });
-    const user = this.users.find((u) => u.username === String(username).trim().toLowerCase());
-    const ok = await verify(String(password ?? '').slice(0, 200), user?.password || this.dummy);
-    if (!user || !ok) throw new HttpError(401, 'Incorrect user name or password');
+  /**
+   * Proof that this browser logged in as this user before. It gives no access: it only gets its own count of attempts, so that
+   * somebody who keeps guessing cannot lock out the user. Worthless after a change of password.
+   */
+  knownBrowser(user) {
+    return `${user.id}.${crypto.createHmac('sha256', user.password).update(`browser ${user.id}`).digest('base64url')}`;
+  }
+
+  /** `known` is what an earlier login in this browser got from knownBrowser. */
+  async login(ip, username, password, code, known) {
+    const name = String(username).trim().toLowerCase().slice(0, 100);
+    const user = this.users.find((u) => u.username === name);
+    const account = user && known && safeEqual(known, this.knownBrowser(user)) ? `known ${user.id}` : `name ${name}`;
+    this.byUser.check(account);
+    const last = [this.byAddress.hit(ip), this.byUser.hit(account)].some(Boolean);
+    const refuse = (message, extra) => {
+      this.onFail(user, ip, last);
+      return new HttpError(401, message, extra);
+    };
+    const { ok, better } = await verify(String(password ?? '').slice(0, 200), user?.password || this.dummy);
+    if (!user || !ok) throw refuse('Incorrect user name or password');
     if (user.totp) {
       if (!code) throw new HttpError(401, 'Enter the code from your authenticator app', { needCode: true });
-      if (!this.checkCode(user, code)) throw new HttpError(401, 'The code is incorrect or was already used', { needCode: true });
+      if (!this.checkCode(user, code)) throw refuse('The code is incorrect or was already used', { needCode: true });
     }
-    this.fails.delete(ip);
+    this.byAddress.clear(ip);
+    this.byUser.clear(account);
+    if (better) {
+      user.password = better;
+      this.store.flush();
+    }
+    return this.session(user);
+  }
+
+  /** `credential` is the answer of the browser; see Passkeys. */
+  loginWithPasskey(ip, credential) {
+    const last = this.byAddress.hit(ip);
+    let user;
+    try {
+      user = this.passkeys.verify(credential);
+    } catch (e) {
+      this.onFail(this.passkeys.find(credential?.id)?.user, ip, last);
+      throw e;
+    }
+    this.byAddress.clear(ip);
     return this.session(user);
   }
 
   session(user) {
     const sid = randomToken(32);
-    this.sessions.set(sid, { userId: user.id, exp: Date.now() + SESSION_MS });
+    const now = Date.now();
+    this.sessions.set(sid, { userId: user.id, exp: now + SESSION_MS, provenAt: now, id: randomToken(9), at: now, seenAt: now });
     return { sid, user, maxAge: SESSION_MS };
+  }
+
+  /** From where a session is used, for the list on the page of the user. */
+  seen(sid, ip, agent) {
+    const s = this.sessions.get(sid);
+    if (s) Object.assign(s, { seenAt: Date.now(), ip, agent: String(agent || '').slice(0, 300) });
+  }
+
+  sessionsOf(user, own) {
+    return [...this.sessions].filter(([, s]) => s.userId === user.id && s.exp > Date.now()).sort((a, b) => b[1].seenAt - a[1].seenAt)
+      .map(([sid, { id, at, seenAt, ip, agent }]) => ({ id, at, seenAt, ip, agent, current: sid === own }));
+  }
+
+  endSession(user, id) {
+    const found = [...this.sessions].find(([, s]) => s.userId === user.id && s.id === id);
+    if (!found) throw new HttpError(404, 'This session has already ended');
+    this.sessions.delete(found[0]);
+  }
+
+  /** Whether the user logged in or proved to be there a short while ago. A session alone can be in the hands of somebody else. */
+  recent(sid) {
+    return Date.now() - (this.sessions.get(sid)?.provenAt || 0) < RECENT_MS;
+  }
+
+  /** `secret` is the password or, with two-factor authentication, a code. A `passkey` works as well. */
+  async prove(user, sid, { secret, passkey } = {}) {
+    if (passkey) await this.limited(user, () => this.passkeys.verify(passkey, user));
+    else await this.limited(user, async () => (user.totp && this.checkCode(user, secret)) || this.matches(user, secret), 'That is not correct');
+    const s = this.sessions.get(sid);
+    if (s) s.provenAt = Date.now();
   }
 
   /** Code from the app, or a recovery code; both work only once. */
@@ -144,8 +275,20 @@ export class Auth {
     return true;
   }
 
-  async confirm(user, password) {
-    if (!(await verify(String(password ?? '').slice(0, 200), user.password))) throw new HttpError(400, 'The password is incorrect');
+  async matches(user, password) {
+    return (await verify(String(password ?? '').slice(0, 200), user.password)).ok;
+  }
+
+  /** Somebody with a session must not be able to keep guessing the password. */
+  async limited(user, check, message) {
+    const key = `prove ${user.id}`;
+    this.byAddress.hit(key);
+    if (!(await check())) throw new HttpError(400, message);
+    this.byAddress.clear(key);
+  }
+
+  confirm(user, password, message = 'The password is incorrect') {
+    return this.limited(user, () => this.matches(user, password), message);
   }
 
   /** Step 1: create a secret. It only counts after it is confirmed with a code, otherwise people lock themselves out. */
@@ -202,7 +345,7 @@ export class Auth {
   }
 
   async changeOwn(user, sid, current, next) {
-    if (!(await verify(String(current ?? '').slice(0, 200), user.password))) throw new HttpError(400, 'The current password is incorrect');
+    await this.confirm(user, current, 'The current password is incorrect');
     user.password = await this.newPassword(next);
     this.endSessions(user.id, sid);
     this.store.flush();
@@ -292,7 +435,10 @@ export class Auth {
     const password = body.password ? await this.newPassword(body.password) : null;
     if (patch.admin === false) this.guardLastAdmin(user);
     Object.assign(user, patch, password && { password });
-    if (body.reset2fa === true) delete user.totp;
+    if (body.reset2fa === true) {
+      delete user.totp;
+      delete user.passkeys;
+    }
     if (password || body.reset2fa === true) this.endSessions(id);
     this.store.flush();
     return user;

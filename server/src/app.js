@@ -8,7 +8,7 @@ import express from 'express';
 import QRCode from 'qrcode';
 import { WebSocketServer } from 'ws';
 import { Store, randomToken } from './store.js';
-import { Auth, PERMISSIONS } from './auth.js';
+import { Auth, Limiter, PERMISSIONS } from './auth.js';
 import { AGENT_PACKAGE, Devices } from './devices.js';
 import { Enrollments } from './enrollment.js';
 import { HttpError } from './errors.js';
@@ -33,14 +33,17 @@ import { Workflows } from './workflows.js';
 import { Areas } from './areas.js';
 import { Attestation } from './attestation.js';
 import { LANGUAGES, translate } from './i18n.js';
-import { HomeAssistant, testMqtt } from './mqtt.js';
-import { forwardedHttps, fromLocalNetwork } from './network.js';
+import { COMMANDS, HomeAssistant, testMqtt } from './mqtt.js';
+import { forwardedHttps, fromLocalNetwork, inRanges, suggestRange } from './network.js';
+import { Vault } from './vault.js';
 import { csp, webui } from './webui.js';
 
 const TRANSFER_WAIT = 20000;
 const TRANSFER_MAX = 60 * 60 * 1000;
 /** Lines of the log per page. */
 const LINES = 300;
+const HTTPS_ONLY = 'This server only accepts tablets over https';
+const FORWARDED = ['x-forwarded-for', 'x-forwarded-proto', 'x-forwarded-host'];
 const INPUTS = new Set(['input.tap', 'input.path', 'input.key', 'input.text']);
 
 /** How a user wants to see the table of tablets: { columns: [names], sort: [name, 'asc' or 'desc'] or null }, or null for the standard. */
@@ -52,16 +55,17 @@ const validGrid = (grid) => {
 
 /**
  * `tls`: also serve https. `httpsPort` is the port as browsers see it. `allowHttp`: allow management over unencrypted http.
- * `adminPassword`: create the account "admin" and skip the setup page.
+ * `keyFile`: file with the key that encrypts the database. `adminPassword`: create the account "admin" and skip the setup page.
  */
-export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls, httpsPort = 8443, allowHttp = !useTls, mailDelay }) {
-  const store = new Store(dataDir);
+export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls, httpsPort = 8443, allowHttp = !useTls, keyFile, mailDelay }) {
+  const vault = Vault.read(keyFile);
+  const store = new Store(dataDir, vault);
   const { database } = store;
   const auth = new Auth(store);
   const can = auth.can.bind(auth);
   await auth.init(adminPassword);
   const settings = new Settings(store);
-  const tls = useTls ? new Tls(dataDir) : null;
+  const tls = useTls ? new Tls(dataDir, vault) : null;
   /** Fingerprint only if the address leads straight to us and uses our own certificate. */
   const ownCert = () => !!tls?.own && !settings.all.trustProxy; // behind a proxy, tablets see the certificate of the proxy
   const trust = (url) => (ownCert() && url === settings.all.httpsUrl ? { pin: tls.pin, httpUrl: settings.all.httpUrl } : {});
@@ -87,9 +91,25 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
   const transfers = new Map();
   const app = express();
   app.disable('x-powered-by');
+  // Attempts are limited, but somebody with many addresses must not be able to fill the log.
+  const failLog = new Limiter(200, 60), failAlerts = new Limiter(10, 60);
+  const within = (limiter, fn) => {
+    try {
+      limiter.hit('all');
+    } catch { return; }
+    fn();
+  };
+  auth.onFail = (user, ip, last) => {
+    // What was typed can be a password in the wrong field, so an unknown name is not stored.
+    within(failLog, () => (user ? store.audit(user.username, 'Login failed', ip) : store.audit('Tablora', 'Login failed: unknown user name', ip)));
+    if (last) within(failAlerts, () => (user ? alerts.event('too many failed logins for {name}, last from {ip}', { name: user.username, ip }, undefined, { event: 'login' })
+      : alerts.event('too many failed logins from {ip}', { ip }, undefined, { event: 'login' })));
+  };
+  /** Without a list of addresses any machine that connects to us directly counts as the proxy. */
+  const isProxy = (address) => settings.all.trustProxy && (!settings.all.proxies.length || inRanges(address, settings.all.proxies));
+  app.set('trust proxy', (address, hop) => hop === 0 && isProxy(address));
   /** Puts the settings of the server into effect, at the start and after every change. */
   const applySettings = async () => {
-    app.set('trust proxy', settings.all.trustProxy ? 1 : false);
     await tls?.load(settings.certNames());
     locations.last = 0; // the number of days can be different
     store.trim(Date.now() - settings.all.log.days * 86400_000);
@@ -98,6 +118,11 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
   };
   await applySettings();
   app.use((req, res, next) => {
+    // A proxy uses the http port. Whoever comes in over our own https is a visitor, who could otherwise pretend to have any address.
+    if (req.socket.encrypted && !auth.needsSetup) for (const h of FORWARDED) delete req.headers[h];
+    next();
+  });
+  app.use((req, res, next) => {
     res.set({
       'X-Content-Type-Options': 'nosniff',
       'X-Frame-Options': 'DENY',
@@ -105,6 +130,11 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
       'Content-Security-Policy': csp(),
     });
     next();
+  });
+  // For Docker, from inside the container; see health.js.
+  app.get('/health', (req, res) => {
+    database.prepare('SELECT 1').get();
+    res.json({ ok: true });
   });
   // Management over https only; tablets and the setup wizard may use http as well.
   app.use((req, res, next) => {
@@ -117,13 +147,19 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
   });
   app.use(webui(() => settings.all.location.map));
   const json = express.json({ limit: '256kb' });
+  // The setup wizard still gets the app over http (see enrollment.js); it checks the signature.
+  app.use('/device', (req, res, next) => next(settings.all.httpsOnly && !req.secure ? new HttpError(403, HTTPS_ONLY) : undefined));
 
   // ---------- tablet side ----------
   app.post('/device/enroll', json, (req, res) => res.json(devices.enroll(req.body || {})));
 
-  // The setup wizard cannot log in: the enrollment code in the address gives access to the MDM app only.
+  // Logging in with the key of the tablet; see TabletKeys.
+  app.post('/device/challenge', json, (req, res) => res.json(devices.keys.challenge(req.body?.id)));
+  app.post('/device/session', json, (req, res) => res.json(devices.keys.login(req.body)));
+
+  // The setup wizard cannot log in: the token in the address gives access to the MDM app only, and does not enroll a tablet.
   app.get('/enroll/:token/tablora.apk', (req, res) => {
-    const r = enrollments.valid(req.params.token) && store.latest(AGENT_PACKAGE, true);
+    const r = enrollments.mayDownload(req.params.token) && store.latest(AGENT_PACKAGE, true);
     if (!r) throw new HttpError(404, 'Not found');
     res.type('application/vnd.android.package-archive').sendFile(path.resolve(store.apkPath(r)));
   });
@@ -132,6 +168,10 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     req.deviceId = devices.authenticate(req);
     next(req.deviceId ? undefined : new HttpError(401, 'Unknown tablet'));
   };
+  app.post('/device/key', deviceAuth, json, (req, res) => {
+    devices.keys.register(req.deviceId, req.body);
+    res.json({ ok: true });
+  });
   app.get('/device/ping', deviceAuth, (req, res) => res.json({ ok: true }));
   const release = (id) => {
     const r = store.data.releases.find((x) => x.id === id);
@@ -169,20 +209,34 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
   // Changes need our own header: together with SameSite=Strict this prevents CSRF.
   app.use('/api', (req, res, next) => {
     if (req.method !== 'GET' && req.headers['x-mdm'] !== '1') throw new HttpError(403, 'Request refused');
+    res.set('Cache-Control', 'no-store'); // nothing of this belongs in a browser that somebody else uses later
     next();
   });
-  const startSession = (req, res, { sid, maxAge }) => res.cookie('mdm_sid', sid, { httpOnly: true, sameSite: 'strict', maxAge, secure: req.secure });
+  const startSession = (req, res, { sid, user, maxAge }) => {
+    auth.seen(sid, req.ip, req.headers['user-agent']);
+    const options = { httpOnly: true, sameSite: 'strict', secure: req.secure };
+    res.cookie('mdm_sid', sid, { ...options, maxAge });
+    res.cookie('mdm_known', auth.knownBrowser(user), { ...options, maxAge: 365 * 86400_000, path: '/api/login' });
+  };
   app.post('/api/login', json, async (req, res) => {
-    const r = await auth.login(req.ip, req.body?.username, req.body?.password, req.body?.code);
+    const r = await auth.login(req.ip, req.body?.username, req.body?.password, req.body?.code, /(?:^|;\s*)mdm_known=([\w.-]+)/.exec(req.headers.cookie || '')?.[1]);
     store.audit(r.user.username, 'Logged in', req.ip);
     startSession(req, res, r);
     res.json({ ok: true });
   });
-  // A new server has no users yet: whoever is on the home network creates the first administrator.
+  app.post('/api/login/passkey/options', (req, res) => res.json(auth.passkeys.request(req.headers.origin)));
+  app.post('/api/login/passkey', json, (req, res) => {
+    const r = auth.loginWithPasskey(req.ip, req.body?.credential);
+    store.audit(r.user.username, 'Logged in with a passkey', req.ip);
+    startSession(req, res, r);
+    res.json({ ok: true });
+  });
+  // A new server has no users yet: whoever is on the home network and can read the log of the server creates the first administrator.
   app.get('/api/setup', (req, res) => res.json({ needed: auth.needsSetup, allowed: fromLocalNetwork(req) }));
   app.post('/api/setup', json, async (req, res) => {
     if (!auth.needsSetup) throw new HttpError(409, 'This server has already been set up');
     if (!fromLocalNetwork(req)) throw new HttpError(403, 'The first setup is only possible from your own network');
+    auth.checkSetupCode(req.ip, req.body?.code);
     const { language } = req.body || {};
     // Set up through an https proxy: from now on that proxy is trusted, and its address is the address of this server.
     let proxy = {};
@@ -204,7 +258,9 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     res.json({ ok: true });
   });
   app.use('/api', (req, res, next) => {
-    req.user = auth.user(auth.sid(req));
+    const sid = auth.sid(req);
+    req.user = auth.user(sid);
+    if (req.user) auth.seen(sid, req.ip, req.headers['user-agent']);
     next(req.user ? undefined : new HttpError(401, 'Not logged in'));
   });
 
@@ -216,6 +272,14 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     throw new HttpError(403, 'Set up two-factor authentication first');
   });
 
+  /** For what does the most damage: whoever takes over an open browser or a session still has to know the password. */
+  const mustBeRecent = (req) => {
+    if (!auth.recent(auth.sid(req))) throw new HttpError(403, 'Confirm that it is you', { needConfirm: true, twofa: !!req.user.totp });
+  };
+  const recent = (req, res, next) => {
+    mustBeRecent(req);
+    next();
+  };
   const adminOnly = (req, res, next) => next(req.user.admin ? undefined : new HttpError(403, 'Administrators only'));
   /** A tablet that is not assigned gives the same answer as an unknown one. */
   const allow = (req, permission) => {
@@ -263,6 +327,43 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     store.flush();
     res.json(auth.view(req.user));
   });
+  // Answers only if no confirmation is needed; for the browser to ask before a download or an upload starts.
+  app.get('/api/me/recent', recent, (req, res) => res.json({ ok: true }));
+  app.post('/api/me/confirm', json, async (req, res) => {
+    try {
+      await auth.prove(req.user, auth.sid(req), req.body);
+    } catch (e) {
+      if (e.status === 400) log(req, 'Confirmation failed', req.ip);
+      throw e;
+    }
+    res.json({ ok: true });
+  });
+  app.post('/api/me/confirm/options', (req, res) => res.json(auth.passkeys.request(req.headers.origin, req.user)));
+  const accountView = (req) => ({ sessions: auth.sessionsOf(req.user, auth.sid(req)), passkeys: auth.passkeys.view(req.user) });
+  app.get('/api/me/security', (req, res) => res.json(accountView(req)));
+  /** Closes the screens that belong to a session that was ended. */
+  const kickEnded = () => kick((c) => !auth.sessions.has(c.sid));
+  app.delete('/api/me/sessions', (req, res) => {
+    auth.endSessions(req.user.id, auth.sid(req));
+    kickEnded();
+    log(req, 'Logged out all other browsers');
+    res.json(accountView(req));
+  });
+  app.delete('/api/me/sessions/:id', (req, res) => {
+    auth.endSession(req.user, req.params.id);
+    kickEnded();
+    log(req, 'Logged out another browser');
+    res.json(accountView(req));
+  });
+  app.post('/api/me/passkeys/options', recent, (req, res) => res.json(auth.passkeys.creation(req.headers.origin, req.user)));
+  app.post('/api/me/passkeys', recent, json, (req, res) => {
+    log(req, 'Added a passkey', auth.passkeys.add(req.headers.origin, req.user, req.body).name);
+    res.json(accountView(req));
+  });
+  app.delete('/api/me/passkeys/:id', recent, (req, res) => {
+    log(req, 'Removed a passkey', auth.passkeys.remove(req.user, req.params.id).name);
+    res.json(accountView(req));
+  });
   app.post('/api/me/password', json, async (req, res) => {
     await auth.changeOwn(req.user, auth.sid(req), req.body?.current, req.body?.next);
     log(req, 'Changed own password');
@@ -282,6 +383,9 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     log(req, 'Turned off two-factor authentication');
     res.json({ ok: true });
   });
+  /** The profiles on the tablets of this user. Others can hold PINs and settings of tablets that are none of their business. */
+  const knownProfiles = (user) => new Set(user.admin ? store.data.profiles.map((p) => p.id)
+    : Object.values(store.data.devices).filter((d) => can(user, d.id)).flatMap((d) => devices.profileIds(d)));
   /** To whom a profile is assigned mentions other groups and tablets, so only administrators see that. */
   const profileView = (user, p) => {
     if (!auth.has(user, 'config')) return { id: p.id, name: p.name };
@@ -290,10 +394,11 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
   };
   app.get('/api/overview', ({ user }, res) => {
     const { admin } = user;
+    const known = knownProfiles(user);
     res.json({
       me: auth.view(user),
       devices: Object.keys(store.data.devices).filter((id) => can(user, id)).map((id) => deviceView(user, id)),
-      profiles: store.data.profiles.map((p) => profileView(user, p)),
+      profiles: store.data.profiles.filter((p) => known.has(p.id)).map((p) => profileView(user, p)),
       groups: groups.visible(user),
       releases: auth.has(user, 'apps') ? store.data.releases : [],
       images: auth.has(user, 'config') ? resources.images() : [],
@@ -315,18 +420,25 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     res.json({ ok: true });
   });
   app.get('/api/audit', adminOnly, (req, res) => res.json(store.log({ limit: LINES, before: Number(req.query.before) || undefined })));
-  const settingsView = () => ({
+  const settingsView = (req) => ({
     ...settings.view(),
+    proxySeen: !req.socket.encrypted && req.headers['x-forwarded-proto'] ? suggestRange(req.socket.remoteAddress) : null,
     tls: tls && { own: ownCert(), ca: ownCert() && !!tls.ca, custom: tls.custom && { subject: tls.custom.subject, names: tls.custom.names, validTo: tls.custom.validTo } },
-    homeAssistant: homeAssistant.view(),
+    onHttp: Object.values(store.data.devices).filter((d) => d.secure === false).map((d) => d.name),
+    homeAssistant: homeAssistant.view(), commands: COMMANDS,
     mail: mailer.status, webhookStatus: webhook.status,
     attestationStatus: attestation.status, backupStatus: backups.status, backups: backups.list(),
   });
-  app.get('/api/settings', adminOnly, (req, res) => res.json(settingsView()));
-  app.patch('/api/settings', adminOnly, json, async (req, res) => {
+  app.get('/api/settings', adminOnly, (req, res) => res.json(settingsView(req)));
+  app.patch('/api/settings', adminOnly, recent, json, async (req, res) => {
     const { certificate, ...patch } = req.body || {}; // certificate: { cert, key } as PEM text, or null to go back to our own
     if (patch.require2fa === true && !req.user.totp) throw new HttpError(400, 'Turn on two-factor authentication for your own account first');
     const next = settings.merged(patch);
+    // Whoever is here through the proxy would lock themselves out.
+    if (isProxy(req.socket.remoteAddress) && !req.socket.encrypted && forwardedHttps(req) && next.trustProxy && next.proxies.length && !inRanges(req.socket.remoteAddress, next.proxies)) {
+      throw new HttpError(400, 'You opened this page through {address}, which is not in the list of proxies', { params: { address: suggestRange(req.socket.remoteAddress) } });
+    }
+    if (patch.httpsOnly && !tls && !next.trustProxy) throw new HttpError(400, 'This server does not use https');
     if (certificate !== undefined) {
       if (!tls) throw new HttpError(400, 'This server does not use https');
       if (certificate) tls.checkNew(certificate, next.httpsUrl && new URL(next.httpsUrl).hostname.replace(/^\[|\]$/g, ''));
@@ -335,10 +447,11 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     const { map } = settings.all.location;
     settings.save(patch);
     await applySettings();
+    if (next.httpsOnly) devices.disconnectInsecure();
     log(req, 'Changed server settings', Object.keys(req.body || {}).join(', '));
     if (patch.language) devices.emit('reset'); // names in Home Assistant
     kick((c) => map !== next.location.map || mustSetup(auth.get(c.userId))); // open pages fetch the overview again and follow the map
-    res.json(settingsView());
+    res.json(settingsView(req));
   });
   app.post('/api/settings/testmail', adminOnly, json, async (req, res) => {
     const { smtp } = settings.merged({ smtp: { ...req.body, enabled: true } });
@@ -370,19 +483,19 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     res.type('application/x-x509-ca-cert').attachment('tablora-ca.crt').send(tls.ca);
   });
 
-  app.post('/api/backups', adminOnly, async (req, res) => {
+  app.post('/api/backups', adminOnly, recent, async (req, res) => {
     log(req, 'Created backup', await backups.create());
-    res.json(settingsView());
+    res.json(settingsView(req));
   });
-  app.get('/api/backups/:name', adminOnly, (req, res) => {
+  app.get('/api/backups/:name', adminOnly, recent, (req, res) => {
     const file = backups.path(req.params.name);
     log(req, 'Downloaded backup', req.params.name);
     res.download(path.resolve(file), req.params.name, { dotfiles: 'allow' });
   });
-  app.delete('/api/backups/:name', adminOnly, (req, res) => {
+  app.delete('/api/backups/:name', adminOnly, recent, (req, res) => {
     fs.rmSync(backups.path(req.params.name));
     log(req, 'Deleted backup', req.params.name);
-    res.json(settingsView());
+    res.json(settingsView(req));
   });
   /** Replaces everything, users included: everyone has to log in again. */
   const restore = async (req, res, file, passphrase, source) => {
@@ -401,9 +514,9 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     store.flush();
     res.clearCookie('mdm_sid').json({ ok: true, safety });
   };
-  app.post('/api/backups/:name/restore', adminOnly, json, (req, res) =>
+  app.post('/api/backups/:name/restore', adminOnly, recent, json, (req, res) =>
     restore(req, res, backups.path(req.params.name), String(req.body?.passphrase || ''), req.params.name));
-  app.put('/api/restore', adminOnly, async (req, res) => {
+  app.put('/api/restore', adminOnly, recent, async (req, res) => {
     const file = backups.uploadPath();
     try {
       await pipeline(req, fs.createWriteStream(file, { mode: 0o600 }));
@@ -419,55 +532,56 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     }
   });
 
-  app.post('/api/users', adminOnly, json, async (req, res) => {
+  app.post('/api/users', adminOnly, recent, json, async (req, res) => {
     const u = await auth.create(req.body || {});
     log(req, 'Created user', u.username);
     res.json(auth.view(u));
   });
-  app.patch('/api/users/:id', adminOnly, json, async (req, res) => {
+  app.patch('/api/users/:id', adminOnly, recent, json, async (req, res) => {
     const u = await auth.update(req.params.id, req.body || {});
     log(req, 'Changed user', u.username);
     kick((c) => c.userId === u.id);
     res.json(auth.view(u));
   });
-  app.delete('/api/users/:id', adminOnly, (req, res) => {
+  app.delete('/api/users/:id', adminOnly, recent, (req, res) => {
     const u = auth.remove(req.params.id);
     log(req, 'Deleted user', u.username);
     kick((c) => c.userId === u.id);
     res.json({ ok: true });
   });
-  app.post('/api/roles', adminOnly, json, (req, res) => {
+  app.post('/api/roles', adminOnly, recent, json, (req, res) => {
     const r = auth.saveRole(null, req.body || {});
     log(req, 'Created role', r.name);
     res.json(r);
   });
-  app.patch('/api/roles/:id', adminOnly, json, (req, res) => {
+  app.patch('/api/roles/:id', adminOnly, recent, json, (req, res) => {
     const r = auth.saveRole(req.params.id, req.body || {});
     log(req, 'Changed role', r.name);
     kick((c) => auth.users.find((u) => u.id === c.userId)?.role === r.id);
     res.json(r);
   });
-  app.delete('/api/roles/:id', adminOnly, (req, res) => {
+  app.delete('/api/roles/:id', adminOnly, recent, (req, res) => {
     log(req, 'Deleted role', auth.removeRole(req.params.id).name);
     res.json({ ok: true });
   });
-  app.post('/api/enrollments', adminOnly, json, async (req, res) => {
+  app.post('/api/enrollments', adminOnly, recent, json, async (req, res) => {
+    if (settings.all.httpsOnly && !/^https:/i.test(req.body?.server)) throw new HttpError(400, HTTPS_ONLY);
     const e = await enrollments.create(req.body || {}, req.user.username);
     log(req, 'Created enrollment code', e.name);
     res.json(e);
   });
-  app.get('/api/enrollments/:id', adminOnly, async (req, res) => res.set('Cache-Control', 'no-store').json(await enrollments.show(req.params.id)));
+  app.get('/api/enrollments/:id', adminOnly, recent, async (req, res) => res.json(await enrollments.show(req.params.id)));
   app.delete('/api/enrollments/:id', adminOnly, (req, res) => {
     enrollments.remove(req.params.id);
     log(req, 'Withdrew enrollment code');
     res.json({ ok: true });
   });
-  app.post('/api/profiles', adminOnly, json, (req, res) => {
+  app.post('/api/profiles', adminOnly, recent, json, (req, res) => {
     const p = devices.saveProfile(null, req.body || {});
     log(req, 'Created profile', p.name);
     res.json(Resources.view(p));
   });
-  app.patch('/api/profiles/:id', adminOnly, json, (req, res) => {
+  app.patch('/api/profiles/:id', adminOnly, recent, json, (req, res) => {
     const p = devices.saveProfile(req.params.id, req.body || {});
     log(req, 'Changed profile', p.name);
     res.json(Resources.view(p));
@@ -514,12 +628,12 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     res.json({ ok: true });
   });
 
-  app.post('/api/workflows', adminOnly, json, (req, res) => {
+  app.post('/api/workflows', adminOnly, recent, json, (req, res) => {
     const w = workflows.save(null, req.body || {}, req.user.username);
     log(req, 'Created workflow', w.name);
     res.json({ id: w.id });
   });
-  app.patch('/api/workflows/:id', adminOnly, json, (req, res) => {
+  app.patch('/api/workflows/:id', adminOnly, recent, json, (req, res) => {
     const before = workflows.get(req.params.id).enabled;
     const w = workflows.save(req.params.id, req.body || {}, req.user.username);
     if (before === w.enabled) log(req, 'Changed workflow', w.name);
@@ -532,12 +646,12 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     res.json({ ok: true });
   });
 
-  app.post('/api/scripts', adminOnly, json, (req, res) => {
+  app.post('/api/scripts', adminOnly, recent, json, (req, res) => {
     const s = scripts.save(null, req.body || {});
     log(req, 'Created script', s.name);
     res.json(s);
   });
-  app.patch('/api/scripts/:id', adminOnly, json, (req, res) => {
+  app.patch('/api/scripts/:id', adminOnly, recent, json, (req, res) => {
     const s = scripts.save(req.params.id, req.body || {});
     log(req, 'Changed script', s.name);
     res.json(s);
@@ -564,7 +678,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
   });
 
   /** Which tablets are in which area. Not in the overview, because this is location data. */
-  app.get('/api/areas', adminOnly, (req, res) => res.set('Cache-Control', 'no-store').json(areas.tablets()));
+  app.get('/api/areas', adminOnly, (req, res) => res.json(areas.tablets()));
   app.post('/api/areas', adminOnly, json, (req, res) => {
     const a = areas.save(null, req.body || {});
     log(req, 'Created area', a.name);
@@ -591,6 +705,9 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
   app.patch('/api/devices/:id', json, (req, res) => {
     const d = allow(req, 'config');
     const { name, config, profileIds } = req.body || {};
+    // Assigning a profile shows its contents, so that is only possible with profiles that this user already sees.
+    const known = knownProfiles(req.user);
+    if (Array.isArray(profileIds) && profileIds.some((p) => !known.has(p) && store.data.profiles.some((x) => x.id === p))) throw new HttpError(403, 'Only administrators can assign a profile that is on none of your tablets');
     if (config || profileIds !== undefined) devices.setConfig(d.id, config, profileIds);
     if (name !== undefined) devices.rename(d.id, name);
     log(req, 'Changed settings', d.name);
@@ -621,7 +738,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     res.json(deviceView(req.user, d.id));
   });
   /** Moves a tablet to the https address; it tests the address first and otherwise stays on the old one. */
-  app.post('/api/devices/:id/move', adminOnly, async (req, res) => {
+  app.post('/api/devices/:id/move', adminOnly, recent, async (req, res) => {
     const d = devices.get(req.params.id);
     const url = settings.all.httpsUrl;
     if (!url) throw new HttpError(400, 'Fill in the https address under Settings first');
@@ -634,6 +751,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     const permission = actionPermission(action);
     const d = allow(req, permission === 'admin' ? undefined : permission);
     if (permission === 'admin' && !req.user.admin) throw new HttpError(403, 'Administrators only');
+    if (permission === 'admin') mustBeRecent(req);
     if (action === 'releaseOwner' && d.lost) throw new HttpError(409, 'End lost mode first');
     const duration = action === 'unlock' && Number.isInteger(req.body?.minutes) && `${req.body.minutes} min`;
     const target = [d.name, req.body?.path || req.body?.package || duration].filter(Boolean).join(', ');
@@ -679,7 +797,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
   });
 
   /** Only administrators: a script can read everything that the app knows, secrets included. It never waits in the queue. */
-  app.post('/api/devices/:id/script', adminOnly, json, async (req, res) => {
+  app.post('/api/devices/:id/script', adminOnly, recent, json, async (req, res) => {
     const d = devices.get(req.params.id);
     const script = scripts.choose(req.body || {});
     if (!devices.conns.has(d.id)) throw new HttpError(409, 'Tablet is offline');
@@ -722,7 +840,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     }, fs.createWriteStream(file));
     return { size, sha256: hash.digest('hex') };
   };
-  app.put('/api/releases', adminOnly, async (req, res) => {
+  app.put('/api/releases', adminOnly, recent, async (req, res) => {
     const id = randomToken(9);
     const file = store.apkPath({ id });
     try {
@@ -873,13 +991,16 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
   function kick(match) {
     for (const [ws, c] of uiClients) if (match(c)) ws.close(4003, 'permissions changed');
   }
-  const deny = (socket) => socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
+  const deny = (socket, status = '401 Unauthorized') => socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\n\r\n`);
 
   const upgrade = (req, socket, head) => {
     socket.on('error', () => socket.destroy());
+    // Not every path that a client can send is a valid address; an error here would stop the server.
+    if (!URL.canParse(req.url, 'http://x')) return deny(socket);
     const { pathname } = new URL(req.url, 'http://x');
-    const secure = !!socket.encrypted || (settings.all.trustProxy && /https\s*$/.test(req.headers['x-forwarded-proto'] || ''));
+    const secure = !!socket.encrypted || (isProxy(socket.remoteAddress) && forwardedHttps(req));
     if (pathname === '/device/ws') {
+      if (settings.all.httpsOnly && !secure) return deny(socket, '403 Forbidden');
       const id = devices.authenticate(req);
       if (!id) return deny(socket);
       return wss.handleUpgrade(req, socket, head, (ws) => devices.attach(id, ws, secure));

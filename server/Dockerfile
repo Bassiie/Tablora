@@ -25,4 +25,6 @@ RUN mkdir /data /backups && chown node:node /data /backups
 VOLUME /data
 USER node
 EXPOSE 8080 8443
+# Shown by `docker ps`. Docker does not restart a container for this; other software can.
+HEALTHCHECK --interval=30s --timeout=6s --start-period=60s --start-interval=2s --retries=3 CMD ["node", "src/health.js"]
 CMD ["node", "src/index.js"]

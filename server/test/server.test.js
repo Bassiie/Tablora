@@ -214,7 +214,7 @@ test('server', async (t) => {
     assert.equal((await api('GET', 'enrollments/old')).status, 409, 'made by an older version');
     enrollments.remove('old');
     assert.equal((await fetch(`${base}/enroll/${d.token}/tablora.apk`)).status, 404);
-    const q = qrPayload({ server: 'http://s', token: 't', cert: 'c', wifi: { ssid: 'home', password: 'secret12' } });
+    const q = qrPayload({ server: 'http://s', token: 't', apkToken: 'a', cert: 'c', wifi: { ssid: 'home', password: 'secret12' } });
     assert.equal(q['android.app.extra.PROVISIONING_WIFI_SECURITY_TYPE'], 'WPA');
     const ssid = (quoted) => qrPayload({ server: 'http://s', token: 't', cert: 'c', wifi: { ssid: 'home', quoted } })['android.app.extra.PROVISIONING_WIFI_SSID'];
     assert.deepEqual([ssid(false), ssid(true)], ['home', '"home"']);

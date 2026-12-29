@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { t } from './i18n.js';
-import { newId, setState, toast } from './store.js';
+import { canPasskey, usePasskey } from './passkey.js';
+import { askText, getState, newId, OTHER, setState, toast } from './store.js';
 
 /** Sends a file and shows how far it is; fetch cannot report that. */
 function upload(method, url, file, headers) {
@@ -25,14 +26,38 @@ function upload(method, url, file, headers) {
   });
 }
 
+let confirming = null;
+/** Asks for the password, once for everything that waits for it, and again if it was wrong. */
+const confirmIdentity = (twofa) => (confirming ??= (async () => {
+  const text = twofa ? t('Confirm that it is you with your password or a code from your authenticator app.') : t('Confirm that it is you with your password.');
+  const passkey = canPasskey() && !!getState().db?.me.passkeys?.includes(window.location.hostname);
+  for (let error = ''; ;) {
+    const secret = await askText(`${error}${text}`, { type: 'password', action: t('Confirm'), other: passkey && t('Use a passkey') });
+    if (!secret) throw new Error(t('Not done, because it was not confirmed'));
+    try {
+      return await api('POST', 'me/confirm', secret === OTHER ? { passkey: await usePasskey('me/confirm/options') } : { secret });
+    } catch (e) {
+      if (getState().phase === 'login' || (!e.msg && secret !== OTHER)) throw e;
+      error = `${e.message}. `;
+    }
+  }
+})().finally(() => { confirming = null; }));
+
+/** Before a download or an upload: those cannot ask halfway. */
+export const confirmFirst = () => api('GET', 'me/recent');
+
 export async function api(method, url, body, headers) {
   const raw = body instanceof Blob;
   const all = { 'X-MDM': '1', ...(body && !raw && { 'Content-Type': 'application/json' }), ...headers };
   const res = raw ? await upload(method, `/api/${url}`, body, all) : await fetch(`/api/${url}`, { method, headers: all, body: body && JSON.stringify(body) });
   const data = await res.json().catch(() => ({}));
-  if (res.status === 401 && url !== 'login') {
+  if (res.status === 401 && !url.startsWith('login')) {
     setState({ phase: 'login', db: null });
     throw new Error(t('Log in again'));
+  }
+  if (data.needConfirm) {
+    await confirmIdentity(data.twofa);
+    return api(method, url, body, headers);
   }
   if (!res.ok) throw Object.assign(new Error(data.msg ? t(data.msg, data.params) : t('Error {status}', { status: res.status })), data);
   return data;

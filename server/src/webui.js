@@ -10,7 +10,7 @@ const PLACEHOLDER = '__CSP_NONCE__';
 const TILES = ' https://tile.openstreetmap.org';
 
 /** Without a nonce, no inline styles are allowed. Material UI adds its styles while running, so the page gets a nonce for them. */
-export const csp = (nonce, map) => `default-src 'self'; style-src 'self'${nonce ? ` 'nonce-${nonce}'` : ''}; img-src 'self' blob: data:${map ? TILES : ''}; connect-src 'self' ws: wss:; frame-ancestors 'none'`;
+export const csp = (nonce, map) => `default-src 'self'; style-src 'self'${nonce ? ` 'nonce-${nonce}'` : ''}; img-src 'self' blob: data:${map ? TILES : ''}; connect-src 'self' ws: wss:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`;
 
 /** Serves the built web UI and the dictionaries. `map` tells whether the page may load the map of OpenStreetMap. */
 export function webui(map) {

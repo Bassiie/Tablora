@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { AGENT_PACKAGE } from './devices.js';
 import { HttpError } from './errors.js';
-import { GOOGLE_ROOTS, verify } from './keyattestation.js';
+import { GOOGLE_ROOTS, keyHash, verify } from './keyattestation.js';
 
 const HOUR = 3600_000;
 const DAY = 24 * HOUR;
@@ -39,6 +39,7 @@ export class Attestation {
       const { at, serials } = JSON.parse(fs.readFileSync(this.file, 'utf8'));
       this.list = { at, serials: new Set(serials) };
     } catch { /* not fetched yet */ }
+    devices.keys.prove = (...args) => this.proveKey(...args);
     devices.on('hello', (id) => this.start(id));
     devices.on('removed', (id) => this.tries.delete(id));
   }
@@ -101,10 +102,23 @@ export class Attestation {
     this.devices.emit('change', id);
   }
 
-  judge(chain, challenge, info) {
+  verify(chain, challenge, list = this.revocation ? this.list : null) {
     const cert = this.store.latest(AGENT_PACKAGE)?.cert;
+    return verify(chain, { challenge, app: { package: AGENT_PACKAGE, cert: cert && Buffer.from(cert, 'base64url').toString('hex') }, roots: this.roots, revoked: list?.serials });
+  }
+
+  /** Whether the hardware vouches for the key with which a tablet logs in: `level` is only there if it does. */
+  proveKey(chain, challenge, key) {
+    const { status, reason, level } = this.verify(chain, challenge);
+    const at = Date.now();
+    if (!level) return { at, status, reason };
+    if (keyHash(new crypto.X509Certificate(Buffer.from(chain[0], 'base64')).publicKey) !== keyHash(key)) return { at, status: 'failed', reason: { msg: 'The proof is about a different key' } };
+    return { at, status, level };
+  }
+
+  judge(chain, challenge, info) {
     const list = this.revocation ? this.list : null;
-    const r = verify(chain, { challenge, app: { package: AGENT_PACKAGE, cert: cert && Buffer.from(cert, 'base64url').toString('hex') }, roots: this.roots, revoked: list?.serials });
+    const r = this.verify(chain, challenge, list);
     return { ...r, differs: differences(info, r), ...(list && { listAt: list.at }) };
   }
 

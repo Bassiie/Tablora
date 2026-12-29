@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Alert, Box, Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogContentText, LinearProgress, Paper, Snackbar, Stack, TextField, Typography } from '@mui/material';
 import { t } from '../i18n.js';
-import { setState, useStore } from '../store.js';
+import { OTHER, setState, useStore } from '../store.js';
 
 /** Messages at the bottom of the screen, see toast(). */
 export function ToastHost() {
@@ -51,6 +51,7 @@ function DialogBody({ dialog, close }) {
       </DialogContent>
       <DialogActions sx={{ px: 3, pb: 2 }}>
         <Button variant="text" onClick={() => close(dialog.input ? null : false)}>{t('Cancel')}</Button>
+        {dialog.other && <Button onClick={() => close(OTHER)}>{dialog.other}</Button>}
         <Button type="submit" variant="contained" color={dialog.danger ? 'error' : 'primary'} autoFocus={!dialog.input}>{dialog.action || t('OK')}</Button>
       </DialogActions>
     </form>

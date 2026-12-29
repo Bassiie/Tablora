@@ -19,7 +19,7 @@ function ConfigForm({ d, onSaved }) {
   const [self] = useState([d.id]);
   const base = { ...defaults(schema), ...d.base };
   // Settings where the order of the profiles matters.
-  const value = (id, k) => JSON.stringify(db.profiles.find((p) => p.id === id)?.config[k]);
+  const value = (id, k) => JSON.stringify(db.profiles.find((p) => p.id === id)?.config?.[k]);
   const clash = schema.filter((f) => !Array.isArray(f.def) && new Set(d.from[f.key]?.map((id) => value(id, f.key))).size > 1);
   const own = Object.keys(d.overrides).length;
   const oldApp = d.info.versionCode && !d.info.features?.includes('network') && schema.some((f) => f.group === 'Network' && JSON.stringify(d.config[f.key]) !== JSON.stringify(f.def));

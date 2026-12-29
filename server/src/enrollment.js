@@ -1,5 +1,5 @@
 import QRCode from 'qrcode';
-import { randomToken, sha256 } from './store.js';
+import { randomToken, safeEqual, sha256 } from './store.js';
 import { AGENT_PACKAGE } from './devices.js';
 import { HttpError } from './errors.js';
 import { activeIds, checkIds, checkTogether } from './profiles.js';
@@ -7,12 +7,15 @@ import { checkGroups } from './groups.js';
 
 const X = 'android.app.extra.PROVISIONING_';
 
-/** Content of the QR code that the Android setup wizard scans after a factory reset. */
-export function qrPayload({ server, apkServer = server, pin, token, cert, wifi }) {
+/**
+ * Content of the QR code that the Android setup wizard scans after a factory reset. The app is often downloaded over http, where others in the
+ * network can read the address. So that address holds `apkToken`, which is good for nothing else; `token` only goes to the app itself.
+ */
+export function qrPayload({ server, apkServer = server, pin, token, apkToken, cert, wifi }) {
   return {
     [`${X}DEVICE_ADMIN_COMPONENT_NAME`]: `${AGENT_PACKAGE}/${AGENT_PACKAGE}.AdminReceiver`,
     [`${X}DEVICE_ADMIN_SIGNATURE_CHECKSUM`]: cert,
-    [`${X}DEVICE_ADMIN_PACKAGE_DOWNLOAD_LOCATION`]: `${apkServer}/enroll/${token}/tablora.apk`,
+    [`${X}DEVICE_ADMIN_PACKAGE_DOWNLOAD_LOCATION`]: `${apkServer}/enroll/${apkToken}/tablora.apk`,
     [`${X}LEAVE_ALL_SYSTEM_APPS_ENABLED`]: true,
     ...(wifi?.ssid && {
       // Some devices expect quotes around the name, Google's wizard does not.
@@ -43,6 +46,12 @@ export class Enrollments {
     return this.list.find((e) => e.tokenHash === h && e.expiresAt > Date.now() && e.uses < e.maxUses);
   }
 
+  /** Whether the app may be downloaded with this token. Codes from older versions have one token for everything, until they expire. */
+  mayDownload(token) {
+    const old = this.valid(token);
+    return (!!old && !old.apkToken) || this.list.some((e) => e.apkToken && safeEqual(e.apkToken, token) && e.expiresAt > Date.now() && e.uses < e.maxUses);
+  }
+
   /** Drops codes that are used up or expired, along with the secrets in them. */
   purge() {
     const open = this.list.filter((e) => e.expiresAt > Date.now() && e.uses < e.maxUses);
@@ -59,7 +68,7 @@ export class Enrollments {
   /** For the web UI, without secrets. Codes from before 0.8.2 were not kept and cannot be shown again. */
   views() {
     this.purge();
-    return this.list.map(({ tokenHash, token, wifi, ...e }) => ({ ...e, canShow: !!token }));
+    return this.list.map(({ tokenHash, token, apkToken, wifi, ...e }) => ({ ...e, canShow: !!token }));
   }
 
   /** The QR code of an open code. Made anew each time, so it fits the current certificate and address settings. */
@@ -68,11 +77,11 @@ export class Enrollments {
     const e = this.list.find((x) => x.id === id);
     if (!e) throw new HttpError(404, 'This code has expired or was already used');
     if (!e.token) throw new HttpError(409, 'This code cannot be shown again. Withdraw it and create a new one.');
-    const { token, server, wifi, name } = e;
+    const { token, apkToken = token, server, wifi, name } = e;
     const { pin, httpUrl } = this.trusted(server);
     const cert = this.store.latest(AGENT_PACKAGE, true)?.cert;
     const qr = cert
-      ? await QRCode.toString(JSON.stringify(qrPayload({ server, apkServer: pin ? httpUrl : server, pin, token, cert, wifi })), { type: 'svg', errorCorrectionLevel: 'L', margin: 3 })
+      ? await QRCode.toString(JSON.stringify(qrPayload({ server, apkServer: pin ? httpUrl : server, pin, token, apkToken, cert, wifi })), { type: 'svg', errorCorrectionLevel: 'L', margin: 3 })
       : null;
     return { id, token, server, pin, name, qr, wifiPassword: !!wifi?.password };
   }
@@ -104,7 +113,7 @@ export class Enrollments {
       id: randomToken(6), tokenHash: sha256(token), name: String(name || '').trim().slice(0, 50) || 'Tablet',
       profileIds, groups: inGroups, maxUses, uses: 0, expiresAt: Date.now() + hours * 3600_000, createdBy,
       // Kept only as long as the code is open, to be able to show the QR code again.
-      token, server: url, ...(wifi?.ssid && { wifi: { ssid: wifi.ssid, password: String(wifi.password || ''), hidden: wifi.hidden === true, quoted: wifi.quoted === true } }),
+      token, apkToken: randomToken(), server: url, ...(wifi?.ssid && { wifi: { ssid: wifi.ssid, password: String(wifi.password || ''), hidden: wifi.hidden === true, quoted: wifi.quoted === true } }),
     };
     this.list.push(e);
     this.store.flush();

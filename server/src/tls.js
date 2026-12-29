@@ -6,6 +6,7 @@ import tls from 'node:tls';
 import crypto from 'node:crypto';
 import * as x509 from '@peculiar/x509';
 import { HttpError } from './errors.js';
+import { isSealed, unseal } from './vault.js';
 
 const DAY = 86400_000;
 const ALG = { name: 'ECDSA', namedCurve: 'P-256', hash: 'SHA-256' };
@@ -22,7 +23,9 @@ const keyPem = async (keys) => pem(await subtle.exportKey('pkcs8', keys.privateK
  * fingerprint in the QR code and trust only that. An uploaded certificate takes its place.
  */
 export class Tls {
-  constructor(dataDir) {
+  /** `vault` encrypts the private keys. */
+  constructor(dataDir, vault = null) {
+    this.vault = vault;
     this.dir = path.join(dataDir, 'tls');
     this.custom = null; // details of the uploaded certificate, if it is in use
     this.servers = new Set();
@@ -38,25 +41,30 @@ export class Tls {
 
   write(name, text) {
     const tmp = this.path(`${name}.tmp`);
-    fs.writeFileSync(tmp, text, { mode: 0o600 });
+    fs.writeFileSync(tmp, this.vault && name.endsWith('.key') ? this.vault.seal(text, `tls:${name}`) : text, { mode: 0o600 });
     fs.renameSync(tmp, this.path(name));
+  }
+
+  read(name) {
+    return unseal(this.vault, fs.readFileSync(this.path(name), 'utf8'), `tls:${name}`);
   }
 
   /** Loads or renews the certificate for these names and addresses. */
   async load(names = []) {
     fs.mkdirSync(this.dir, { recursive: true });
+    if (this.vault) for (const f of ['ca.key', 'server.key', 'custom.key']) if (fs.existsSync(this.path(f)) && !isSealed(fs.readFileSync(this.path(f), 'utf8'))) this.write(f, this.read(f));
     if (!fs.existsSync(this.path('ca.key')) || !fs.existsSync(this.path('ca.crt'))) await this.createCa();
     const want = [...new Set(['localhost', '127.0.0.1', ...names])].sort();
     if (!this.usable(want)) await this.createLeaf(want);
     const ca = fs.readFileSync(this.path('ca.crt'), 'utf8');
     this.ca = ca;
     this.pin = crypto.createHash('sha256').update(new crypto.X509Certificate(ca).publicKey.export({ type: 'spki', format: 'der' })).digest('base64url');
-    this.context = { cert: fs.readFileSync(this.path('server.crt'), 'utf8') + ca, key: fs.readFileSync(this.path('server.key'), 'utf8') };
+    this.context = { cert: fs.readFileSync(this.path('server.crt'), 'utf8') + ca, key: this.read('server.key') };
     this.custom = null;
     if (fs.existsSync(this.path('custom.crt'))) {
       try {
-        const own = { cert: fs.readFileSync(this.path('custom.crt'), 'utf8'), key: fs.readFileSync(this.path('custom.key'), 'utf8') };
-        this.custom = this.read(own);
+        const own = { cert: fs.readFileSync(this.path('custom.crt'), 'utf8'), key: this.read('custom.key') };
+        this.custom = this.inspect(own);
         this.context = own;
       } catch (e) {
         // The admin page has to stay reachable to repair this.
@@ -68,7 +76,7 @@ export class Tls {
   }
 
   /** Checks an uploaded certificate with its key; returns the details to show. */
-  read({ cert, key } = {}) {
+  inspect({ cert, key } = {}) {
     let c;
     try {
       c = new crypto.X509Certificate(cert);
@@ -93,7 +101,7 @@ export class Tls {
   /** For a new certificate; an expired one that is already in use keeps working for people who accept the warning. */
   checkNew(files, host) {
     if (typeof files?.cert !== 'string' || typeof files.key !== 'string') throw new HttpError(400, 'Choose both the certificate and the key');
-    const c = this.read(files);
+    const c = this.inspect(files);
     if (c.validTo < Date.now()) throw new HttpError(400, 'This certificate has expired');
     if (host && !c.covers(host)) throw new HttpError(400, 'This certificate is not valid for {host}', { params: { host } });
   }
@@ -133,7 +141,7 @@ export class Tls {
 
   async createLeaf(names) {
     const caCert = new x509.X509Certificate(fs.readFileSync(this.path('ca.crt'), 'utf8'));
-    const caKey = await subtle.importKey('pkcs8', crypto.createPrivateKey(fs.readFileSync(this.path('ca.key'))).export({ type: 'pkcs8', format: 'der' }), ALG, false, ['sign']);
+    const caKey = await subtle.importKey('pkcs8', crypto.createPrivateKey(this.read('ca.key')).export({ type: 'pkcs8', format: 'der' }), ALG, false, ['sign']);
     const keys = await newKeys();
     const cert = await x509.X509CertificateGenerator.create({
       serialNumber: serial(), subject: 'CN=Tablora server', issuer: caCert.subject, publicKey: keys.publicKey, signingKey: caKey, signingAlgorithm: ALG,
