@@ -432,7 +432,7 @@ Under **Reports** you choose a report and, where it applies, a period of up to 9
   connect by themselves. The signing key of the app is not in it. A backup cannot be restored on a server with an older version.
 - **Database:** everything is in one SQLite database, `tablora.db` in the data folder: tablets, profiles, users, settings, the log, measurements and
   locations. Only APKs, files and certificates are separate files. Use a backup to copy it, or stop the server first. When the server starts after an
-  update from 0.9 or older, it takes over the old `db.json` and `metrics.db`. The old file stays as `db.json.old`; it contains the same secrets, so delete
+  update from 0.9.0 or older, it takes over the old `db.json` and `metrics.db`. The old file stays as `db.json.old`; it contains the same secrets, so delete
   it once everything works.
 
 ## Measurements

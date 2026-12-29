@@ -90,7 +90,7 @@ export class Database {
     this.written = new Map([...COLLECTIONS, 'state'].map((name) => [name, new Map()]));
   }
 
-  /** Until 0.9 there was a separate database, with only measurements and locations. */
+  /** Until 0.9.0 there was a separate database, with only measurements and locations. */
   adopt(old) {
     if (!fs.existsSync(old)) return;
     // Finishes what an unexpected stop interrupted; the file with that has the old name.

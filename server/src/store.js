@@ -31,7 +31,7 @@ export class Store {
     const known = this.database.load();
     const old = path.join(dir, 'db.json');
     if (known || !fs.existsSync(old)) return void this.use(known);
-    // Until 0.9 everything was in a JSON file. It stays, under another name, in case somebody has to go back.
+    // Until 0.9.0 everything was in a JSON file. It stays, under another name, in case somebody has to go back.
     this.replace(JSON.parse(fs.readFileSync(old, 'utf8')));
     fs.renameSync(old, `${old}.old`);
   }
