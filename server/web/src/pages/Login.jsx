@@ -1,0 +1,41 @@
+import { useEffect, useRef, useState } from 'react';
+import { api } from '../api.js';
+import { Field, Form, Page, PageTitle, Section, Submit } from '../components/ui.jsx';
+import { PlainLayout } from '../components/Layout.jsx';
+import { t } from '../i18n.js';
+import { start } from '../session.js';
+
+export function Login() {
+  const [needCode, setNeedCode] = useState(false);
+  const code = useRef(null);
+  useEffect(() => { if (needCode) code.current.focus(); }, [needCode]);
+  const login = async (f) => {
+    try {
+      await api('POST', 'login', { username: f.get('user'), password: f.get('pw'), code: (f.get('code') || '').trim() });
+    } catch (e) {
+      if (!e.needCode) throw e;
+      if (!needCode) return setNeedCode(true);
+      code.current.value = '';
+      code.current.focus();
+      throw e;
+    }
+    await start();
+  };
+  return (
+    <PlainLayout width={400}>
+      <Section sx={{ mt: { sm: 8 } }}>
+        <Form onSend={login}>
+          {(busy) => (
+            <Page>
+              <PageTitle>{t('Log in')}</PageTitle>
+              <Field label={t('User name')} name="user" autoComplete="username" autoFocus required htmlInput={{ autoCapitalize: 'none' }} />
+              <Field label={t('Password')} name="pw" type="password" autoComplete="current-password" required />
+              {needCode && <Field label={t('Code from your authenticator app, or a recovery code')} name="code" inputRef={code} autoComplete="one-time-code" required htmlInput={{ autoCapitalize: 'none' }} />}
+              <Submit busy={busy}>{t('Log in')}</Submit>
+            </Page>
+          )}
+        </Form>
+      </Section>
+    </PlainLayout>
+  );
+}

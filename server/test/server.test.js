@@ -240,3 +240,29 @@ test('server', async (t) => {
   await once(server, 'close');
   fs.rmSync(dir, { recursive: true });
 });
+
+test('web UI: styles only with the nonce of that page', async () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tablora-'));
+  const a = await createApp({ dataDir, adminPassword: 'secret123' });
+  a.server.listen(0, '127.0.0.1');
+  await once(a.server, 'listening');
+  const base = `http://127.0.0.1:${a.server.address().port}`;
+  const nonces = [];
+  for (const url of ['/', '/index.html']) {
+    const r = await fetch(base + url);
+    const page = await r.text();
+    assert.equal(r.status, 200);
+    const [, nonce] = r.headers.get('content-security-policy').match(/style-src 'self' 'nonce-([^']+)'/);
+    assert.ok(page.includes(`nonce="${nonce}"`));
+    assert.ok(!page.includes('__CSP_NONCE__'));
+    nonces.push(nonce);
+    const [script] = page.match(/\/assets\/[^"]+\.js/);
+    assert.equal((await fetch(base + script)).status, 200);
+  }
+  assert.notEqual(nonces[0], nonces[1]);
+  assert.ok(!(await fetch(`${base}/api/setup`)).headers.get('content-security-policy').includes('nonce'));
+  a.server.close();
+  a.server.closeAllConnections();
+  await once(a.server, 'close');
+  fs.rmSync(dataDir, { recursive: true, force: true });
+});

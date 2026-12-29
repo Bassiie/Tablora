@@ -1,0 +1,27 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import express from 'express';
+
+const SERVER = path.join(import.meta.dirname, '..');
+const DIST = path.join(SERVER, 'dist'); // made by `npm run build`
+const PLACEHOLDER = '__CSP_NONCE__';
+
+/** Without a nonce, no inline styles are allowed. Material UI adds its styles while running, so the page gets a nonce for them. */
+export const csp = (nonce) => `default-src 'self'; style-src 'self'${nonce ? ` 'nonce-${nonce}'` : ''}; img-src 'self' blob: data:; connect-src 'self' ws: wss:; frame-ancestors 'none'`;
+
+/** Serves the built web UI and the dictionaries. */
+export function webui() {
+  const router = express.Router();
+  const file = path.join(DIST, 'index.html');
+  const page = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
+  router.get(['/', '/index.html'], (req, res) => {
+    if (!page) return res.status(503).type('text').send('The web UI has not been built yet. Run "npm run build" in the folder "server" and restart.');
+    const nonce = crypto.randomBytes(16).toString('base64');
+    res.set({ 'Content-Security-Policy': csp(nonce), 'Cache-Control': 'no-store' }).type('html').send(page.replaceAll(PLACEHOLDER, nonce));
+  });
+  // The names of these files contain a hash of their contents.
+  router.use('/assets', express.static(path.join(DIST, 'assets'), { immutable: true, maxAge: '1y' }));
+  router.use(express.static(path.join(SERVER, 'public')));
+  return router;
+}

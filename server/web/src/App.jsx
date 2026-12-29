@@ -1,0 +1,49 @@
+import { useEffect } from 'react';
+import { Box, CircularProgress } from '@mui/material';
+import { Layout } from './components/Layout.jsx';
+import { DialogHost, ToastHost, UploadHost } from './components/Hosts.jsx';
+import { may, useRoute, useStore } from './store.js';
+import { Account } from './pages/Account.jsx';
+import { AddTablet } from './pages/AddTablet.jsx';
+import { AuditLog } from './pages/AuditLog.jsx';
+import { Compliance } from './pages/Compliance.jsx';
+import { Device } from './pages/device/Device.jsx';
+import { Login } from './pages/Login.jsx';
+import { Profiles } from './pages/Profiles.jsx';
+import { Releases } from './pages/Releases.jsx';
+import { Settings } from './pages/Settings.jsx';
+import { SetupAccount, SetupSteps } from './pages/Setup.jsx';
+import { Tablets } from './pages/Tablets.jsx';
+import { TwoFactor } from './pages/TwoFactor.jsx';
+import { Users } from './pages/Users.jsx';
+
+const PAGES = { device: Device, account: Account, compliance: Compliance };
+const ADMIN_PAGES = { add: AddTablet, profiles: Profiles, users: Users, log: AuditLog, settings: Settings };
+
+function Page() {
+  const { db } = useStore();
+  const [page = ''] = useRoute();
+  useEffect(() => { window.scrollTo(0, 0); }, [page]);
+  const Shown = PAGES[page] || (page === 'apps' && may(db, 'apps') && Releases) || (db.me.admin && ADMIN_PAGES[page]) || Tablets;
+  return <Shown />;
+}
+
+function Screen() {
+  const { phase, db } = useStore();
+  const [page] = useRoute();
+  if (phase === 'loading') return <Box sx={{ display: 'grid', placeItems: 'center', height: '100vh' }}><CircularProgress /></Box>;
+  if (phase === 'setup') return <SetupAccount />;
+  if (phase === 'login' || !db) return <Login />;
+  if (db.mustSetup2fa) return <Layout bare><TwoFactor must /></Layout>;
+  if (db.setup || (db.me.admin && page === 'setup')) return <SetupSteps />;
+  return <Layout><Page /></Layout>;
+}
+
+export const App = () => (
+  <>
+    <Screen />
+    <UploadHost />
+    <ToastHost />
+    <DialogHost />
+  </>
+);
