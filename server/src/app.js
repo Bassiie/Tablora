@@ -151,7 +151,10 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
   app.use('/device', (req, res, next) => next(settings.all.httpsOnly && !req.secure ? new HttpError(403, HTTPS_ONLY) : undefined));
 
   // ---------- tablet side ----------
-  app.post('/device/enroll', json, (req, res) => res.json(devices.enroll(req.body || {})));
+  app.post('/device/enroll', json, (req, res) => {
+    res.json(devices.enroll(req.body || {}));
+    changed(); // the code was used
+  });
 
   // Logging in with the key of the tablet; see TabletKeys.
   app.post('/device/challenge', json, (req, res) => res.json(devices.keys.challenge(req.body?.id)));
@@ -262,6 +265,12 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     req.user = auth.user(sid);
     if (req.user) auth.seen(sid, req.ip, req.headers['user-agent']);
     next(req.user ? undefined : new HttpError(401, 'Not logged in'));
+  });
+
+  // Other open screens fetch the overview again after a change. What only concerns one tablet or the own account is sent in another way.
+  app.use('/api', (req, res, next) => {
+    if (!['GET', 'HEAD'].includes(req.method) && !/^\/(me|logout|devices\/[^/]+\/.+)(\/|$)/.test(req.path)) res.on('finish', () => res.statusCode < 400 && changed());
+    next();
   });
 
   const mustSetup = (user) => settings.all.require2fa && !user.totp;
@@ -1058,6 +1067,14 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
       if (m) ws.send(JSON.stringify(m));
     }
   };
+  let changing = null;
+  /** Tells the open screens that the overview is different; several changes in a row count as one. */
+  function changed() {
+    changing ??= setTimeout(() => {
+      changing = null;
+      broadcast(() => ({ type: 'changed' }));
+    }, 100).unref();
+  }
   devices.on('change', (id) => broadcast((u) => can(u, id) && { type: 'device', device: deviceView(u, id) }));
   for (const event of ['alerts', 'measured']) devices.on(event, (id) => broadcast((u) => can(u, id) && { type: 'device', device: deviceView(u, id) }));
   // Without the position itself: the page fetches that.

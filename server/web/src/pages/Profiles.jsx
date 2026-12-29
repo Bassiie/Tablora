@@ -192,6 +192,9 @@ export function Profiles() {
   if (sel && (p || sel === 'new')) return <ProfileForm key={`${sel}/${preset}`} p={p} preset={sel === 'new' && preset === 'secure' ? SECURE_KIOSK : null} />;
   // The default profile is always the lowest one.
   const list = [...db.profiles.filter((x) => x.id !== 'default'), ...db.profiles.filter((x) => x.id === 'default')];
+  const movable = list.filter((x) => x.id !== 'default').length;
+  const question = (x) => (x.id === 'default' ? t('Delete the default profile? It is also taken off the {count} tablet(s) that have it, and they lose its settings. New tablets then only get the profiles that you choose.', { count: db.devices.filter((d) => d.activeProfileIds.includes(x.id)).length })
+    : t('Delete this profile?'));
   const move = async (i, step) => {
     const ids = list.map((x) => x.id);
     ids.splice(i + step, 0, ...ids.splice(i, 1));
@@ -212,10 +215,12 @@ export function Profiles() {
         <DataTable head={[t('Name'), t('Assigned to'), t('Contents'), '']} rows={list.map((x, i) => ({
           key: x.id,
           cells: [<Link href={`#/profiles/${x.id}`}>{x.name}</Link>, <>{assigned(x).map((line, n) => <div key={n}>{line}</div>)}</>, contents(db.schema, x),
-            x.id !== 'default' && <>
-              <IconAction icon={ArrowUpward} label={t('Move {name} up', { name: x.name })} disabled={!i} onRun={() => move(i, -1)} />
-              <IconAction icon={ArrowDownward} label={t('Move {name} down', { name: x.name })} disabled={i >= list.length - 2} onRun={() => move(i, 1)} />
-              <IconAction icon={Delete} danger label={t('Delete')} confirm={t('Delete this profile?')} onRun={async () => { await api('DELETE', `profiles/${x.id}`); await reload(); }} />
+            <>
+              {x.id !== 'default' && <>
+                <IconAction icon={ArrowUpward} label={t('Move {name} up', { name: x.name })} disabled={!i} onRun={() => move(i, -1)} />
+                <IconAction icon={ArrowDownward} label={t('Move {name} down', { name: x.name })} disabled={i >= movable - 1} onRun={() => move(i, 1)} />
+              </>}
+              <IconAction icon={Delete} danger label={t('Delete')} confirm={question(x)} onRun={async () => { await api('DELETE', `profiles/${x.id}`); await reload(); }} />
             </>],
         }))} />
       </Section>

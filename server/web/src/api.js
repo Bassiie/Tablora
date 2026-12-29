@@ -66,10 +66,15 @@ export async function api(method, url, body, headers) {
 /** The server queues commands for an offline tablet if they still make sense later. */
 export const act = (id, action, args) => api('POST', `devices/${id}/actions/${action}?queue=1`, args || {});
 
-/** Fetches everything again, after a change. */
+let asked = 0, shown = 0;
+/** Fetches everything again, after a change. An answer that is overtaken by a newer one is not shown. */
 export const reload = async () => {
+  const n = ++asked;
   const db = await api('GET', 'overview');
-  setState({ db });
+  if (n > shown && getState().db) {
+    shown = n;
+    setState({ db });
+  }
   return db;
 };
 

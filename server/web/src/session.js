@@ -1,4 +1,4 @@
-import { api } from './api.js';
+import { api, reload } from './api.js';
 import { LANGUAGES, setLanguage, t } from './i18n.js';
 import { getState, setDb, setState, toast } from './store.js';
 
@@ -22,6 +22,7 @@ export function watchScreen(device, draw) {
 
 function receive(m) {
   if (m.type === 'error') return toast(t(m.message, m.params), 'error');
+  if (m.type === 'changed') return reload().catch(() => {}); // the next change or page tries again
   if (m.type === 'rollouts') return setDb({ rollouts: m.rollouts });
   if (m.type === 'workflows') return setDb({ workflows: m.workflows });
   if (m.type === 'groups') return setDb({ groups: m.groups });

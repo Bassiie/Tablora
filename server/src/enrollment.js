@@ -2,7 +2,7 @@ import QRCode from 'qrcode';
 import { randomToken, safeEqual, sha256 } from './store.js';
 import { AGENT_PACKAGE } from './devices.js';
 import { HttpError } from './errors.js';
-import { activeIds, checkIds, checkTogether } from './profiles.js';
+import { activeIds, checkIds, checkTogether, fallbackIds } from './profiles.js';
 import { checkGroups } from './groups.js';
 
 const X = 'android.app.extra.PROVISIONING_';
@@ -92,7 +92,7 @@ export class Enrollments {
     return r;
   }
 
-  async create({ name, profileIds = ['default'], groups = [], hours = 24, maxUses = 1, server, wifi }, createdBy) {
+  async create({ name, profileIds = fallbackIds(this.store), groups = [], hours = 24, maxUses = 1, server, wifi }, createdBy) {
     const url = String(server || '').replace(/\/+$/, '');
     if (!/^https?:\/\/[^\s'"/]+$/.test(url)) throw new HttpError(400, 'Enter the address of the server, for example http://192.168.1.10:8080');
     if (/^https?:\/\/(localhost|127\.|\[::1\])/.test(url)) throw new HttpError(400, 'The tablet cannot reach "localhost"; enter the IP address of the server');

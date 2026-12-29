@@ -10,9 +10,12 @@ const unique = (items, key) => {
 };
 const text = (x) => (typeof x === 'string' ? x : x.table ? settingKey(x) : ruleKey(x));
 
-/** Checks a list of profile ids from outside; the order is the priority, highest first. */
+/** What a tablet gets if nothing else is chosen: the default profile, or no profile if an administrator deleted that one. */
+export const fallbackIds = (store) => (store.data.profiles.some((p) => p.id === 'default') ? ['default'] : []);
+
+/** Checks a list of profile ids from outside; the order is the priority, highest first. It can only be empty if there is no default profile. */
 export function checkIds(store, ids) {
-  if (!Array.isArray(ids) || !ids.length) throw new HttpError(400, 'Choose at least one profile');
+  if (!Array.isArray(ids) || (!ids.length && fallbackIds(store).length)) throw new HttpError(400, 'Choose at least one profile');
   if (new Set(ids).size !== ids.length || !ids.every((id) => store.data.profiles.some((p) => p.id === id))) throw new HttpError(400, 'Profile not found');
   return [...ids];
 }
