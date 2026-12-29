@@ -62,6 +62,11 @@ export class Store {
     }
     // Before 0.5 tablets spoke Dutch by default; keep that for existing installations.
     if (!d.version && d.users.length) for (const p of d.profiles) p.config.speechLanguage ??= 'nl-NL';
+    // Before 0.9 a waiting factory reset expired like any other command.
+    for (const dev of Object.values(d.devices)) {
+      dev.queue = dev.queue?.filter((q) => q.action !== 'wipe' || q.expiresAt === null || q.expiresAt > Date.now());
+      for (const q of dev.queue || []) if (q.action === 'wipe') q.expiresAt = null;
+    }
     d.version = 6;
     for (const r of d.releases) if (r.cert === undefined) r.cert = certChecksum(this.apkPath(r));
   }

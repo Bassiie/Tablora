@@ -440,6 +440,8 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     try {
       res.json({ data: await runAction(devices, d.id, action, req.body) });
     } catch (e) {
+      // Without confirmation a factory reset stays in the queue, even if the tablet seems connected; repeating it is safe.
+      if (action === 'wipe' && req.query.queue && (e.status === 504 || e.status === 409) && store.data.devices[d.id]) return enqueue();
       // It takes a while to notice that a tablet is gone; the command may then be lost halfway.
       if (e.status !== 504 || ONCE.has(action) || !store.data.devices[d.id] || !offline()) throw e;
       enqueue();
@@ -693,6 +695,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     enrollments.purge();
     history.tick();
     rollouts.tick();
+    queue.tick();
     software.syncAll();
     resources.syncAll();
     const r = await backups.tick();
