@@ -41,8 +41,10 @@ One server in Docker, one app on the tablets, no cloud and no accounts elsewhere
 ```
 git clone https://github.com/Bassiie/Tablora.git
 cd Tablora
-docker compose up -d --build
+docker compose up -d
 ```
+
+This downloads a ready-made image, for amd64 and arm64. To build it yourself from the source, use `docker compose up -d --build`.
 
 Open `https://<address of the server>:8443` and accept the warning about the certificate; the server made that certificate itself. Already have a
 reverse proxy with https? Forward it to port 8080 and open that address instead.
@@ -53,7 +55,15 @@ The setup page helps you create the administrator, choose the address and certif
 > Do the setup before you make the server reachable from outside: whoever gets there first creates the administrator.
 
 On Linux or a NAS, first give the container its backup folder: `mkdir backups && sudo chown 1000 backups`.
-To change the ports or the backup folder, copy `.env.example` to `.env`.
+To change the ports, the backup folder or the version, copy `.env.example` to `.env`.
+
+To update later, create a backup under **Settings** and run:
+
+```
+git pull
+docker compose pull
+docker compose up -d
+```
 
 ### 2. Build the app
 
@@ -140,6 +150,9 @@ npm start      # https://localhost:8443, data in server/data
 
 To work on the web UI, keep the server running and start `npm run dev` in a second terminal. That page updates by itself after every change
 and passes requests on to the server; set `TABLORA_URL` if that is not `https://localhost:8443`.
+
+A tag such as `v0.8.5` on `main`, equal to the version in `server/package.json`, makes GitHub test, build and publish the image
+`ghcr.io/bassiie/tablora`. Changes on `develop` are tested and built, but not published.
 
 Texts of the web UI are in `server/public/i18n/`, with the English text as key; the tests check that no translation is missing. Texts of
 the app are in `android/app/src/main/res/values*/`.
