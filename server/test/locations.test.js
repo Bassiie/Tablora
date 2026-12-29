@@ -114,7 +114,7 @@ test('locations: nothing is kept while reporting is off, except in lost mode and
   const admin = s.as('admin');
   const get = async () => (await admin.api('GET', `devices/${v.id}/location?from=0&to=${Date.now() + DAY}`)).body;
   assert.equal((await v.report([point()])).length, 1);
-  assert.deepEqual(await get(), { reporting: false, latest: null, points: [], more: false });
+  assert.deepEqual(await get(), { reporting: false, latest: null, points: [], more: false, areas: [] });
 
   await admin.api('PUT', `devices/${v.id}/lost`, { message: 'x' });
   await v.report([point()]);

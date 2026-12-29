@@ -29,6 +29,7 @@ import { Locations } from './locations.js';
 import { Groups } from './groups.js';
 import { Reports } from './reports.js';
 import { Workflows } from './workflows.js';
+import { Areas } from './areas.js';
 import { LANGUAGES, translate } from './i18n.js';
 import { HomeAssistant, testMqtt } from './mqtt.js';
 import { forwardedHttps, fromLocalNetwork } from './network.js';
@@ -67,6 +68,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
   const database = new Database(dataDir);
   const history = new History(database, devices, dataDir);
   const locations = new Locations(database, devices, settings);
+  const areas = new Areas(store, devices, locations, workflows);
   const backups = new Backups(store, database, settings, tls, backupDir || path.join(dataDir, 'backups'));
   const transfers = new Map();
   const app = express();
@@ -274,7 +276,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
       httpsUrl: settings.all.httpsUrl,
       map: settings.all.location.map,
       ...(admin && store.data.setup && { setup: true }),
-      ...(admin && { users: auth.users.map((u) => auth.view(u)), roles: auth.roles, enrollments: enrollments.views(), rollouts: store.data.rollouts, workflows: workflows.view(), files: store.data.files }),
+      ...(admin && { users: auth.users.map((u) => auth.view(u)), roles: auth.roles, enrollments: enrollments.views(), rollouts: store.data.rollouts, workflows: workflows.view(), areas: areas.list, files: store.data.files }),
     });
   });
 
@@ -359,6 +361,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     const { username } = req.user;
     const safety = await backups.restore(file, passphrase);
     workflows.load();
+    areas.load();
     await applySettings();
     auth.sessions.clear();
     auth.pending.clear();
@@ -471,6 +474,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
   });
   app.delete('/api/groups/:id', adminOnly, (req, res) => {
     workflows.checkUnused({ group: req.params.id });
+    areas.checkUnused(req.params.id);
     log(req, 'Deleted group', regroup(() => groups.remove(req.params.id)).name);
     res.json({ ok: true });
   });
@@ -490,6 +494,23 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
   });
   app.delete('/api/workflows/:id', adminOnly, (req, res) => {
     log(req, 'Deleted workflow', workflows.remove(req.params.id).name);
+    res.json({ ok: true });
+  });
+
+  /** Which tablets are in which area. Not in the overview, because this is location data. */
+  app.get('/api/areas', adminOnly, (req, res) => res.set('Cache-Control', 'no-store').json(areas.tablets()));
+  app.post('/api/areas', adminOnly, json, (req, res) => {
+    const a = areas.save(null, req.body || {});
+    log(req, 'Created area', a.name);
+    res.json(a);
+  });
+  app.patch('/api/areas/:id', adminOnly, json, (req, res) => {
+    const a = areas.save(req.params.id, req.body || {});
+    log(req, 'Changed area', a.name);
+    res.json(a);
+  });
+  app.delete('/api/areas/:id', adminOnly, (req, res) => {
+    log(req, 'Deleted area', areas.remove(req.params.id).name);
     res.json({ ok: true });
   });
 
@@ -720,10 +741,11 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
   app.get('/api/devices/:id/location', allowed('location'), (req, res) => {
     const [from, to] = [req.query.from, req.query.to].map(Number);
     if (!Number.isFinite(from) || !Number.isFinite(to)) throw new HttpError(400, 'Choose a period');
-    res.set('Cache-Control', 'no-store').json(locations.view(req.params.id, from, to));
+    res.set('Cache-Control', 'no-store').json({ ...locations.view(req.params.id, from, to), areas: areas.of(req.params.id) });
   });
   app.delete('/api/devices/:id/location', adminOnly, (req, res) => {
     const d = devices.get(req.params.id);
+    areas.forget(d.id);
     locations.clear(d.id);
     log(req, 'Deleted location history', d.name);
     res.json({ ok: true });
@@ -881,5 +903,5 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     store.close();
     database.close();
   });
-  return { server, httpsServer, store, database, devices, auth, enrollments, settings, mailer, webhook, alerts, backups, tls, queue, rollouts, software, resources, history, locations, workflows, homeAssistant, applySettings };
+  return { server, httpsServer, store, database, devices, auth, enrollments, settings, mailer, webhook, alerts, backups, tls, queue, rollouts, software, resources, history, locations, workflows, areas, homeAssistant, applySettings };
 }

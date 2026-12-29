@@ -90,6 +90,16 @@ export const TRIGGERS = {
     about: (t, kind) => t.kind === kind,
     holds: (t, id, store) => !!store.data.alerts?.[id]?.[t.kind] === (t.phase === 'start'),
   },
+  /** The event itself comes from Areas and tells which area it is about. */
+  area: {
+    args({ area, phase }, store) {
+      if (!['enter', 'leave'].includes(phase)) throw new HttpError(400, 'Choose when the workflow has to run');
+      if (!store.data.areas.some((a) => a.id === area)) throw new HttpError(400, 'Choose an area');
+      return { area, phase };
+    },
+    about: (t, area) => t.area === area,
+    holds: (t, id, store) => store.data.areaState[id]?.inside[t.area] === (t.phase === 'enter'),
+  },
   time: {
     args({ at, days, zone }) {
       if (typeof at !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(at)) throw new HttpError(400, 'Fill in the time');
@@ -186,7 +196,7 @@ export class Workflows {
     const steps = actions.map((a) => ({ type: a?.type, ...this.args(a) }));
     if (steps.slice(0, -1).some((a) => a.type === 'reboot')) throw new HttpError(400, 'Restarting the tablet has to be the last action');
     return {
-      name: label, groups: groups === 'all' ? groups : [...new Set(groups)], trigger: { type: trigger.type, ...kind.args(trigger) },
+      name: label, groups: groups === 'all' ? groups : [...new Set(groups)], trigger: { type: trigger.type, ...kind.args(trigger, this.store) },
       ...(kind.holds ? { minutes, cooldown } : { minutes: 0, cooldown: 60 }), actions: steps,
     };
   }
@@ -223,9 +233,9 @@ export class Workflows {
     return w;
   }
 
-  /** Refuses to delete a group or profile that a rule needs, because the rule would then do something else than intended. */
-  checkUnused({ group, profile: p }) {
-    const names = this.list.filter((w) => (group && w.groups.includes(group)) || w.actions.some((a) => p && a.profile === p)).map((w) => w.name).join(', ');
+  /** Refuses to delete a group, profile or area that a rule needs, because the rule would then do something else than intended. */
+  checkUnused({ group, profile: p, area }) {
+    const names = this.list.filter((w) => (group && w.groups.includes(group)) || (area && w.trigger.area === area) || w.actions.some((a) => p && a.profile === p)).map((w) => w.name).join(', ');
     if (names) throw new HttpError(409, 'Still used by these workflows: {names}. Change or delete them first.', { params: { names } });
   }
 
@@ -254,6 +264,11 @@ export class Workflows {
       this.soon = null;
       this.tick();
     });
+  }
+
+  /** What still waits for this kind of event no longer runs. */
+  cancel(type, data) {
+    for (const w of this.list) if (w.trigger.type === type && TRIGGERS[type].about(w.trigger, data)) for (const t of Object.values(w.state.tablets)) delete t.due;
   }
 
   /** The tablets for which the rule has to run now, or null. Whatever is returned counts as handled. */
@@ -304,6 +319,8 @@ export class Workflows {
     this.changed();
     if (!ids.length) return;
     const by = `Tablora (${w.name})`;
+    // Everybody who sees the tablet can see who sent a message or command. A name such as "Left the office" would tell them where it is.
+    const shown = w.trigger.type === 'area' ? 'Tablora' : by;
     const failed = new Set();
     let queued = false;
     for (const action of w.actions) {
@@ -312,7 +329,7 @@ export class Workflows {
         last.state = 'stopped';
         break;
       }
-      const results = await Promise.all(ids.map((id, i) => this.step(id, last.names[i], action, by)));
+      const results = await Promise.all(ids.map((id, i) => this.step(id, last.names[i], action, shown)));
       const params = { $action: own(STEPS, action.type)?.msg || String(action.type) };
       const detail = action.profile ? ` (${this.store.data.profiles.find((p) => p.id === action.profile)?.name})` : '';
       const names = (state) => results.filter((r) => r.state === state).map((r) => r.name).join(', ');
