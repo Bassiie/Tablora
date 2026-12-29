@@ -14,6 +14,7 @@ import { SCHEMA } from '../src/schema.js';
 import { PERMISSIONS } from '../src/auth.js';
 import { Store } from '../src/store.js';
 import { keepWipes } from '../src/queue.js';
+import { keepScheduled, windowOpen } from '../src/rollouts.js';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tablora-'));
 test.after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -235,6 +236,104 @@ test('apps per profile: install, update and remove by itself, without endless re
   for (let i = 0; i < 3; i++) { t.hello(); await sleep(40); }
   assert.equal(t.got('install').filter((m) => m.args.releaseId === 'nl.radio-3').length, 1, 'waits after a failure');
   await s.stop();
+});
+
+test('scheduled rollout: nothing before the start, then the tablets of that moment', async () => {
+  const s = await start();
+  const release = s.release('com.example.app', 2);
+  const old = s.release('com.example.app', 1);
+  s.devices.saveProfile('default', { name: 'Default', config: { requiredApps: ['com.example.app'] } });
+  const a = await s.tablet('A', { packages: { 'com.example.app': 2 } });
+  const b = await s.tablet('B', { packages: { 'com.example.app': 1 } });
+  await until(() => b.info.packages['com.example.app'] === 2, 'automatic as long as nothing is scheduled');
+  b.info.packages['com.example.app'] = 1;
+  const at = Date.now() + 48 * HOUR;
+  const make = (body) => s.api('POST', 'rollouts', { releaseId: release.id, percents: [100], startAt: at, ...body });
+  s.devices.get(b.id).info.packages['com.example.app'] = 1;
+  for (const body of [{ startAt: Date.now() - HOUR }, { startAt: 'x' }, { startAt: at * 10 }, { window: { from: '22:00', until: '', zone: 'UTC' } }, { window: { from: '22:00', until: '22:00', zone: 'UTC' } }, { window: { from: '22:00', until: '23:00', zone: 'Nowhere/City' } }]) assert.equal((await make(body)).status, 400, JSON.stringify(body));
+  assert.ok(!release.held);
+  assert.equal((await make()).body.status, 'scheduled');
+  const [r] = s.store.data.rollouts;
+  const control = (action, body) => s.api('POST', `rollouts/${r.id}/${action}`, body);
+  assert.equal((await make()).status, 409, 'one rollout per app');
+  assert.equal((await s.api('DELETE', `releases/${release.id}`)).status, 409);
+  assert.equal((await s.api('PATCH', `releases/${release.id}`, { held: false })).status, 409);
+  for (const action of ['pause', 'resume', 'next']) assert.equal((await control(action)).status, 409);
+
+  // A tablet that is added in the meantime gets the previous version, and takes part later.
+  b.seen.length = 0;
+  const c = await s.tablet('C');
+  await until(() => c.info.packages['com.example.app'] === 1, 'previous version');
+  s.software.syncAll();
+  s.rollouts.tick(at - 1000);
+  await sleep(50);
+  assert.deepEqual([b.got('install').length, c.got('install').length, r.status], [0, 1, 'scheduled']);
+  assert.equal(c.got('install')[0].args.releaseId, old.id);
+  assert.equal((await control('schedule', { startAt: Date.now() - HOUR })).status, 400);
+  assert.equal((await control('schedule', { startAt: at + HOUR })).body.startAt, at + HOUR);
+  s.rollouts.tick(at + 1000);
+  assert.equal(r.status, 'scheduled', 'moved');
+  s.rollouts.tick(at + 100 * HOUR);
+  assert.deepEqual(r.order, [b.id, c.id], 'also when the server was off at the start');
+  await until(() => r.status === 'done', 'done');
+  assert.equal(a.got('install').length, 0);
+  assert.equal((await control('start')).status, 409);
+
+  const next = s.release('com.example.app', 3);
+  await make({ releaseId: next.id });
+  const [q] = s.store.data.rollouts;
+  await s.api('POST', `rollouts/${q.id}/stop`);
+  s.software.syncAll();
+  await sleep(50);
+  assert.deepEqual([q.status, next.held, a.got('install').length], ['stopped', true, 0]);
+  await make({ releaseId: next.id });
+  assert.equal((await s.api('POST', `rollouts/${s.store.data.rollouts[0].id}/start`)).body.status, 'running');
+  await until(() => s.store.data.rollouts[0].status === 'done');
+
+  // Nobody left at the start: the version is not released untested.
+  const last = s.release('com.example.app', 4);
+  await make({ releaseId: last.id });
+  for (const t of [a, b, c]) s.devices.get(t.id).info.packages['com.example.app'] = 4;
+  s.rollouts.tick(at);
+  assert.deepEqual([s.store.data.rollouts[0].status, last.held], ['stopped', true]);
+  await s.stop();
+});
+
+test('rollout with daily times: installs and moves on only within the window', async () => {
+  const w = { from: '22:00', until: '06:00', zone: 'Europe/Amsterdam' };
+  const open = (iso, x = w) => windowOpen(x, Date.parse(iso));
+  assert.deepEqual(['2027-01-10T20:59Z', '2027-01-10T21:00Z', '2027-01-11T04:59Z', '2027-01-11T05:00Z'].map((x) => open(x)), [false, true, true, false], 'winter');
+  assert.deepEqual(['2027-07-10T19:59Z', '2027-07-10T20:00Z', '2027-07-11T03:59Z', '2027-07-11T04:00Z'].map((x) => open(x)), [false, true, true, false], 'summer');
+  assert.deepEqual(['2027-01-10T00:30Z', '2027-01-10T02:00Z'].map((x) => open(x, { from: '00:00', until: '02:00', zone: 'UTC' })), [true, false]);
+  assert.ok(windowOpen(null, 0));
+
+  const s = await start();
+  const release = s.release('nl.tablora.agent', 2, { held: true });
+  const [a, b, c] = [await s.tablet('A'), await s.tablet('B'), await s.tablet('C')];
+  // Closed now, and for the next hour.
+  const hour = (h) => `${String((new Date().getUTCHours() + h) % 24).padStart(2, '0')}:00`;
+  await s.api('POST', 'rollouts', { releaseId: release.id, percents: [34, 67, 100], waitHours: 1, first: [a.id], window: { from: hour(3), until: hour(6), zone: 'UTC' } });
+  const [r] = s.store.data.rollouts;
+  const base = Math.floor(Date.now() / HOUR) * HOUR;
+  s.rollouts.tick(base + 2 * HOUR);
+  assert.deepEqual([r.status, r.tablets[a.id].state], ['running', 'waiting']);
+  s.rollouts.tick(base + 3 * HOUR);
+  await until(() => a.info.versionCode === 2 && s.devices.get(a.id).info.versionCode === 2, 'first tablet');
+  await b.close();
+  await c.close();
+  s.rollouts.tick(base + 8 * HOUR);
+  assert.deepEqual([r.stage, r.status], [0, 'running'], 'the closed window does not skip stages or count as a failure');
+  s.rollouts.tick(base + 27 * HOUR);
+  assert.ok(r.stage > 0);
+  await s.stop();
+});
+
+test('scheduled rollout: a backup does not bring back a cancelled one', () => {
+  const r = (id, status, startAt) => ({ id, status, startAt, package: 'p', versionName: id });
+  const db = { rollouts: [r('gone', 'scheduled', 1), r('moved', 'scheduled', 1), r('busy', 'running')] };
+  assert.deepEqual(keepScheduled(db, { rollouts: [r('gone', 'stopped', 1), r('moved', 'scheduled', 2)] }), ['p gone']);
+  assert.deepEqual(db.rollouts.map((x) => [x.status, x.startAt]), [['stopped', 1], ['scheduled', 2], ['running', undefined]]);
+  assert.deepEqual(keepScheduled({}, { rollouts: [] }), []);
 });
 
 test('staged rollout: test tablet first, pause on failures, then the rest', async () => {

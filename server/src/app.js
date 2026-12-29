@@ -566,11 +566,12 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
 
   app.post('/api/rollouts', adminOnly, json, (req, res) => {
     const r = rollouts.create(req.body || {}, req.user.username);
-    log(req, 'Started rollout', `${r.package} ${r.versionName}`);
+    if (r.status === 'scheduled') log(req, 'Scheduled rollout', `${r.package} ${r.versionName}`);
+    else log(req, 'Started rollout', `${r.package} ${r.versionName}`);
     res.json(r);
   });
-  app.post('/api/rollouts/:id/:action', adminOnly, (req, res) => {
-    const r = rollouts.control(req.params.id, req.params.action);
+  app.post('/api/rollouts/:id/:action', adminOnly, json, (req, res) => {
+    const r = rollouts.control(req.params.id, req.params.action, req.body);
     log(req, 'Rollout: {command}', `${r.package} ${r.versionName}`, { command: req.params.action });
     res.json(r);
   });
