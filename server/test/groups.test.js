@@ -168,6 +168,18 @@ test('groups and roles: the group decides which tablets, the role decides what i
   await s.stop();
 });
 
+test('about: everybody sees the version, only administrators see more', async () => {
+  const s = await start();
+  const admin = await s.login('admin', 'secret123');
+  await admin.api('POST', 'users', { username: 'child', password: 'password1', permissions: [], devices: [] });
+  const { version } = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url)));
+  assert.deepEqual((await (await s.login('child', 'password1')).api('GET', 'about')).body, { version });
+  const { body } = await admin.api('GET', 'about');
+  assert.deepEqual([body.version, body.node, typeof body.startedAt], [version, process.versions.node, 'number']);
+  assert.equal((await fetch(`${s.base}/api/about`)).status, 401);
+  await s.stop();
+});
+
 test('profiles: through a group, except some tablets', async () => {
   const s = await start();
   const { api } = await s.login('admin', 'secret123');

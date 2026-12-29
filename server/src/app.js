@@ -38,6 +38,7 @@ import { forwardedHttps, fromLocalNetwork, inRanges, suggestRange } from './netw
 import { Vault } from './vault.js';
 import { csp, webui } from './webui.js';
 
+const { version: VERSION } = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url)));
 const TRANSFER_WAIT = 20000;
 const TRANSFER_MAX = 60 * 60 * 1000;
 /** Lines of the log per page. */
@@ -421,6 +422,12 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
       ...(admin && { users: auth.users.map((u) => auth.view(u)), roles: auth.roles, enrollments: enrollments.views(), rollouts: store.data.rollouts, workflows: workflows.view(), areas: areas.list, files: store.data.files, scripts: scripts.list, sources: Object.entries(SOURCES).map(([key, { msg, unit = '', kind }]) => ({ key, msg, unit, kind })) }),
     });
   });
+
+  const startedAt = Date.now();
+  app.get('/api/about', ({ user }, res) => res.json({
+    version: VERSION,
+    ...(user.admin && { app: store.latest(AGENT_PACKAGE)?.versionName, node: process.versions.node, startedAt }),
+  }));
 
   // ---------- administrators only ----------
   app.post('/api/setup/finish', adminOnly, (req, res) => {

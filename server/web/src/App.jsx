@@ -8,6 +8,7 @@ import { Login } from './pages/Login.jsx';
 
 /** Every page is a file of its own, which the browser only fetches when it is opened. */
 const page = (load, name) => lazy(() => load().then((m) => ({ default: m[name] })));
+const About = page(() => import('./pages/About.jsx'), 'About');
 const Account = page(() => import('./pages/Account.jsx'), 'Account');
 const AddTablet = page(() => import('./pages/AddTablet.jsx'), 'AddTablet');
 const Areas = page(() => import('./pages/Areas.jsx'), 'Areas');
@@ -31,7 +32,7 @@ const Roles = page(() => import('./pages/Users.jsx'), 'Roles');
 const Users = page(() => import('./pages/Users.jsx'), 'Users');
 const Workflows = page(() => import('./pages/Workflows.jsx'), 'Workflows');
 
-const PAGES = { device: Device, account: Account, compliance: Compliance, reports: Reports };
+const PAGES = { about: About, device: Device, account: Account, compliance: Compliance, reports: Reports };
 const ADMIN_PAGES = { add: AddTablet, profiles: Profiles, groups: Groups, areas: Areas, workflows: Workflows, scripts: Scripts, metrics: Metrics, rollouts: Rollouts, files: ProfileFiles, users: Users, roles: Roles, log: AuditLog, settings: Settings };
 
 const Loading = ({ height = '60vh' }) => <Box sx={{ display: 'grid', placeItems: 'center', height }}><CircularProgress /></Box>;
