@@ -1,0 +1,28 @@
+# Pull requests for newer versions, against develop. New versions wait a week, so a bad or hijacked release is usually noticed first.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /server
+    target-branch: develop
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+    groups:
+      small: { update-types: [minor, patch] }
+  - package-ecosystem: gradle
+    directory: /android
+    target-branch: develop
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+    groups:
+      small: { update-types: [minor, patch] }
+  - package-ecosystem: github-actions
+    directory: /
+    target-branch: develop
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+    groups:
+      all: { patterns: ['*'] }
+  - package-ecosystem: docker
+    directory: /server
+    target-branch: develop
+    schedule: { interval: weekly }

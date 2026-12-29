@@ -31,6 +31,8 @@ import kotlin.math.abs
 
 /** Compares two coarse brightness grids. Independent of Android, so the rules live in one place. */
 class MotionDetector {
+    private companion object { const val TAG = "TabloraMotion" }
+
     private var last: IntArray? = null
     private var hits = 0
 
@@ -48,8 +50,8 @@ class MotionDetector {
         val cells = 2 + grid.size * slack / 2000
         val changed = grid.indices.filter { abs(grid[it] - prev[it] - shift) > threshold }
         // Tuning: adb shell setprop log.tag.TabloraMotion VERBOSE
-        if (Log.isLoggable("TabloraMotion", Log.VERBOSE)) {
-            Log.v("TabloraMotion", "${changed.size}/$cells cells above $threshold, largest ${grid.indices.maxOf { abs(grid[it] - prev[it] - shift) }}, where ${changed.take(12)}")
+        if (Log.isLoggable(TAG, Log.VERBOSE)) {
+            Log.v(TAG, "${changed.size}/$cells cells above $threshold, largest ${grid.indices.maxOf { abs(grid[it] - prev[it] - shift) }}, where ${changed.take(12)}")
         }
         hits = if (changed.size >= cells) hits + 1 else 0
         return hits >= 2

@@ -62,7 +62,7 @@ function UserForm({ u }) {
             <PageTitle>{u ? u.username : t('New user')}</PageTitle>
             {!u && <Field label={t('User name')} name="username" required autoComplete="off" htmlInput={{ autoCapitalize: 'none' }} />}
             <Field label={u ? t('New password (empty keeps the current one)') : t('Password, at least 8 characters')} name="password" type="password" autoComplete="new-password" required={!u} htmlInput={{ minLength: 8 }} />
-            {u?.twofa && <Check name="reset2fa" label={t('Turn off two-factor authentication (phone lost)')} />}
+            {(u?.twofa || u?.passkeys.length > 0) && <Check name="reset2fa" label={t('Turn off two-factor authentication and remove the passkeys (phone lost)')} />}
             <Check label={t('Administrator: may do everything, including users, profiles and new tablets')} checked={admin} onChange={(e) => setAdmin(e.target.checked)} />
             <FormControl component="fieldset" sx={hide(admin)}>
               <FormLabel component="legend">{t('Permissions')}</FormLabel>

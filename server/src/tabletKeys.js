@@ -1,8 +1,8 @@
 import crypto from 'node:crypto';
 import { HttpError } from './errors.js';
+import { Nonces } from './nonces.js';
 import { randomToken, safeEqual, sha256 } from './store.js';
 
-const NONCE_MS = 60_000;
 const SESSION_MS = 24 * 3600_000;
 
 /**
@@ -12,39 +12,36 @@ const SESSION_MS = 24 * 3600_000;
  */
 export class TabletKeys {
   constructor(store) {
-    Object.assign(this, { store, secret: crypto.randomBytes(32), used: new Map(), sessions: new Map() });
+    // `prove` judges the certificates of a new key: (chain, challenge, key) => { status, ... }; see Attestation.
+    Object.assign(this, { store, nonces: new Nonces(), sessions: new Map(), prove: null });
   }
 
   device(id) {
     return typeof id === 'string' && Object.hasOwn(this.store.data.devices, id) ? this.store.data.devices[id] : null;
   }
 
-  mac(text) {
-    return crypto.createHmac('sha256', this.secret).update(text).digest('base64url');
-  }
-
-  /** Nothing is stored for a nonce, so asking for many of them does no harm. `known` tells the tablet which way to log in. */
+  /** `known` tells the tablet which way to log in. */
   challenge(id) {
-    const body = `${Date.now()}.${randomToken(18)}`;
-    return { nonce: `${body}.${this.mac(`${id}.${body}`)}`, known: !!this.device(id)?.key };
+    return { nonce: this.nonces.make(id), known: !!this.device(id)?.key };
   }
 
   /** Checks the signature over a nonce of ours. Every nonce works once. */
   verify(purpose, id, key, nonce, signature) {
     this.prune();
-    const [at, random, mac] = String(nonce).split('.');
-    const fresh = Date.now() - Number(at) < NONCE_MS && safeEqual(mac, this.mac(`${id}.${at}.${random}`)) && !this.used.has(nonce);
-    if (!fresh) return false;
+    if (!this.nonces.valid(id, nonce)) return false;
     let ok = false;
     try {
       ok = crypto.verify('sha256', Buffer.from(`${purpose}\n${id}\n${nonce}`), key, Buffer.from(String(signature), 'base64'));
     } catch { /* not a signature */ }
-    if (ok) this.used.set(nonce, Date.now() + NONCE_MS);
+    if (ok) this.nonces.spend(nonce);
     return ok;
   }
 
-  /** The first key of a tablet; it proves that it has the private key. */
-  register(id, { key: der, nonce, signature } = {}) {
+  /**
+   * The first key of a tablet; it proves that it has the private key. `chain` are the certificates of the security hardware about the key, if there
+   * are any. The result is only shown: a tablet without them can still be managed.
+   */
+  register(id, { key: der, nonce, signature, chain } = {}) {
     const d = this.device(id);
     if (d.key) throw new HttpError(409, 'This tablet already has a key');
     let key;
@@ -53,6 +50,7 @@ export class TabletKeys {
     } catch { /* below */ }
     if (key?.asymmetricKeyDetails?.namedCurve !== 'prime256v1' || !this.verify('tablora-key', id, key, nonce, signature)) throw new HttpError(400, 'Invalid key');
     d.key = key.export({ format: 'der', type: 'spki' }).toString('base64');
+    d.keyProof = chain && this.prove ? this.prove(chain, crypto.createHash('sha256').update(`tablora-key\n${id}\n${nonce}`).digest(), key) : undefined;
     this.store.audit(d.name, 'Tablet now logs in with its own key');
     this.store.flush();
   }
@@ -75,7 +73,6 @@ export class TabletKeys {
   }
 
   prune(now = Date.now()) {
-    for (const [k, exp] of this.used) if (exp < now) this.used.delete(k);
     for (const [k, s] of this.sessions) if (s.exp < now || !this.device(s.id)) this.sessions.delete(k);
   }
 }

@@ -24,19 +24,35 @@ export function safeEqual(a, b) {
  * or right away with `flush`.
  */
 export class Store {
-  constructor(dir) {
+  constructor(dir, vault = null) {
     this.dir = dir;
     this.apkDir = path.join(dir, 'apks');
     this.fileDir = path.join(dir, 'files');
     fs.mkdirSync(this.apkDir, { recursive: true });
     fs.mkdirSync(this.fileDir, { recursive: true });
-    this.database = new Database(dir);
+    this.database = new Database(dir, vault);
     this.lines = []; // of the log, not written yet
     this.oldFile = path.join(dir, 'db.json.old');
     this.dropOld();
+    try {
+      this.open();
+    } catch (e) {
+      this.database.close(); // for example without the right key
+      throw e;
+    }
+  }
+
+  open() {
     const known = this.database.load();
-    const old = path.join(dir, 'db.json');
-    if (known || !fs.existsSync(old)) return void this.use(known);
+    const old = path.join(this.dir, 'db.json');
+    if (known || !fs.existsSync(old)) {
+      const { exposed } = this.database;
+      this.use(known);
+      if (!exposed) return;
+      this.database.compact();
+      console.log('The configuration in the database is now encrypted with the key from SECRET_KEY_FILE');
+      return;
+    }
     // Until 0.9.0 everything was in a JSON file. It stays, under another name, in case somebody has to go back.
     this.replace(JSON.parse(fs.readFileSync(old, 'utf8')));
     fs.renameSync(old, this.oldFile);

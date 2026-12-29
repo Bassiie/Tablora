@@ -11,7 +11,7 @@ export default defineConfig({
   plugins: [react()],
   // The server replaces this placeholder on every request, see src/webui.js.
   html: { cspNonce: '__CSP_NONCE__' },
-  build: { outDir: '../dist', emptyOutDir: true, assetsInlineLimit: 0, chunkSizeWarningLimit: 1400 },
+  build: { outDir: '../dist', emptyOutDir: true, assetsInlineLimit: 0, chunkSizeWarningLimit: 600 },
   server: {
     proxy: {
       // The server only accepts websockets from its own origin.

@@ -35,6 +35,7 @@ import { Attestation } from './attestation.js';
 import { LANGUAGES, translate } from './i18n.js';
 import { COMMANDS, HomeAssistant, testMqtt } from './mqtt.js';
 import { forwardedHttps, fromLocalNetwork, inRanges, suggestRange } from './network.js';
+import { Vault } from './vault.js';
 import { csp, webui } from './webui.js';
 
 const TRANSFER_WAIT = 20000;
@@ -54,16 +55,17 @@ const validGrid = (grid) => {
 
 /**
  * `tls`: also serve https. `httpsPort` is the port as browsers see it. `allowHttp`: allow management over unencrypted http.
- * `adminPassword`: create the account "admin" and skip the setup page.
+ * `keyFile`: file with the key that encrypts the database. `adminPassword`: create the account "admin" and skip the setup page.
  */
-export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls, httpsPort = 8443, allowHttp = !useTls, mailDelay }) {
-  const store = new Store(dataDir);
+export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls, httpsPort = 8443, allowHttp = !useTls, keyFile, mailDelay }) {
+  const vault = Vault.read(keyFile);
+  const store = new Store(dataDir, vault);
   const { database } = store;
   const auth = new Auth(store);
   const can = auth.can.bind(auth);
   await auth.init(adminPassword);
   const settings = new Settings(store);
-  const tls = useTls ? new Tls(dataDir) : null;
+  const tls = useTls ? new Tls(dataDir, vault) : null;
   /** Fingerprint only if the address leads straight to us and uses our own certificate. */
   const ownCert = () => !!tls?.own && !settings.all.trustProxy; // behind a proxy, tablets see the certificate of the proxy
   const trust = (url) => (ownCert() && url === settings.all.httpsUrl ? { pin: tls.pin, httpUrl: settings.all.httpUrl } : {});
@@ -128,6 +130,11 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
       'Content-Security-Policy': csp(),
     });
     next();
+  });
+  // For Docker, from inside the container; see health.js.
+  app.get('/health', (req, res) => {
+    database.prepare('SELECT 1').get();
+    res.json({ ok: true });
   });
   // Management over https only; tablets and the setup wizard may use http as well.
   app.use((req, res, next) => {
@@ -206,6 +213,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     next();
   });
   const startSession = (req, res, { sid, user, maxAge }) => {
+    auth.seen(sid, req.ip, req.headers['user-agent']);
     const options = { httpOnly: true, sameSite: 'strict', secure: req.secure };
     res.cookie('mdm_sid', sid, { ...options, maxAge });
     res.cookie('mdm_known', auth.knownBrowser(user), { ...options, maxAge: 365 * 86400_000, path: '/api/login' });
@@ -216,11 +224,19 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     startSession(req, res, r);
     res.json({ ok: true });
   });
-  // A new server has no users yet: whoever is on the home network creates the first administrator.
+  app.post('/api/login/passkey/options', (req, res) => res.json(auth.passkeys.request(req.headers.origin)));
+  app.post('/api/login/passkey', json, (req, res) => {
+    const r = auth.loginWithPasskey(req.ip, req.body?.credential);
+    store.audit(r.user.username, 'Logged in with a passkey', req.ip);
+    startSession(req, res, r);
+    res.json({ ok: true });
+  });
+  // A new server has no users yet: whoever is on the home network and can read the log of the server creates the first administrator.
   app.get('/api/setup', (req, res) => res.json({ needed: auth.needsSetup, allowed: fromLocalNetwork(req) }));
   app.post('/api/setup', json, async (req, res) => {
     if (!auth.needsSetup) throw new HttpError(409, 'This server has already been set up');
     if (!fromLocalNetwork(req)) throw new HttpError(403, 'The first setup is only possible from your own network');
+    auth.checkSetupCode(req.ip, req.body?.code);
     const { language } = req.body || {};
     // Set up through an https proxy: from now on that proxy is trusted, and its address is the address of this server.
     let proxy = {};
@@ -242,7 +258,9 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     res.json({ ok: true });
   });
   app.use('/api', (req, res, next) => {
-    req.user = auth.user(auth.sid(req));
+    const sid = auth.sid(req);
+    req.user = auth.user(sid);
+    if (req.user) auth.seen(sid, req.ip, req.headers['user-agent']);
     next(req.user ? undefined : new HttpError(401, 'Not logged in'));
   });
 
@@ -313,12 +331,38 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
   app.get('/api/me/recent', recent, (req, res) => res.json({ ok: true }));
   app.post('/api/me/confirm', json, async (req, res) => {
     try {
-      await auth.prove(req.user, auth.sid(req), req.body?.secret);
+      await auth.prove(req.user, auth.sid(req), req.body);
     } catch (e) {
       if (e.status === 400) log(req, 'Confirmation failed', req.ip);
       throw e;
     }
     res.json({ ok: true });
+  });
+  app.post('/api/me/confirm/options', (req, res) => res.json(auth.passkeys.request(req.headers.origin, req.user)));
+  const accountView = (req) => ({ sessions: auth.sessionsOf(req.user, auth.sid(req)), passkeys: auth.passkeys.view(req.user) });
+  app.get('/api/me/security', (req, res) => res.json(accountView(req)));
+  /** Closes the screens that belong to a session that was ended. */
+  const kickEnded = () => kick((c) => !auth.sessions.has(c.sid));
+  app.delete('/api/me/sessions', (req, res) => {
+    auth.endSessions(req.user.id, auth.sid(req));
+    kickEnded();
+    log(req, 'Logged out all other browsers');
+    res.json(accountView(req));
+  });
+  app.delete('/api/me/sessions/:id', (req, res) => {
+    auth.endSession(req.user, req.params.id);
+    kickEnded();
+    log(req, 'Logged out another browser');
+    res.json(accountView(req));
+  });
+  app.post('/api/me/passkeys/options', recent, (req, res) => res.json(auth.passkeys.creation(req.headers.origin, req.user)));
+  app.post('/api/me/passkeys', recent, json, (req, res) => {
+    log(req, 'Added a passkey', auth.passkeys.add(req.headers.origin, req.user, req.body).name);
+    res.json(accountView(req));
+  });
+  app.delete('/api/me/passkeys/:id', recent, (req, res) => {
+    log(req, 'Removed a passkey', auth.passkeys.remove(req.user, req.params.id).name);
+    res.json(accountView(req));
   });
   app.post('/api/me/password', json, async (req, res) => {
     await auth.changeOwn(req.user, auth.sid(req), req.body?.current, req.body?.next);
@@ -386,7 +430,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     attestationStatus: attestation.status, backupStatus: backups.status, backups: backups.list(),
   });
   app.get('/api/settings', adminOnly, (req, res) => res.json(settingsView(req)));
-  app.patch('/api/settings', adminOnly, json, async (req, res) => {
+  app.patch('/api/settings', adminOnly, recent, json, async (req, res) => {
     const { certificate, ...patch } = req.body || {}; // certificate: { cert, key } as PEM text, or null to go back to our own
     if (patch.require2fa === true && !req.user.totp) throw new HttpError(400, 'Turn on two-factor authentication for your own account first');
     const next = settings.merged(patch);
@@ -520,24 +564,24 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     log(req, 'Deleted role', auth.removeRole(req.params.id).name);
     res.json({ ok: true });
   });
-  app.post('/api/enrollments', adminOnly, json, async (req, res) => {
+  app.post('/api/enrollments', adminOnly, recent, json, async (req, res) => {
     if (settings.all.httpsOnly && !/^https:/i.test(req.body?.server)) throw new HttpError(400, HTTPS_ONLY);
     const e = await enrollments.create(req.body || {}, req.user.username);
     log(req, 'Created enrollment code', e.name);
     res.json(e);
   });
-  app.get('/api/enrollments/:id', adminOnly, async (req, res) => res.json(await enrollments.show(req.params.id)));
+  app.get('/api/enrollments/:id', adminOnly, recent, async (req, res) => res.json(await enrollments.show(req.params.id)));
   app.delete('/api/enrollments/:id', adminOnly, (req, res) => {
     enrollments.remove(req.params.id);
     log(req, 'Withdrew enrollment code');
     res.json({ ok: true });
   });
-  app.post('/api/profiles', adminOnly, json, (req, res) => {
+  app.post('/api/profiles', adminOnly, recent, json, (req, res) => {
     const p = devices.saveProfile(null, req.body || {});
     log(req, 'Created profile', p.name);
     res.json(Resources.view(p));
   });
-  app.patch('/api/profiles/:id', adminOnly, json, (req, res) => {
+  app.patch('/api/profiles/:id', adminOnly, recent, json, (req, res) => {
     const p = devices.saveProfile(req.params.id, req.body || {});
     log(req, 'Changed profile', p.name);
     res.json(Resources.view(p));
@@ -584,12 +628,12 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     res.json({ ok: true });
   });
 
-  app.post('/api/workflows', adminOnly, json, (req, res) => {
+  app.post('/api/workflows', adminOnly, recent, json, (req, res) => {
     const w = workflows.save(null, req.body || {}, req.user.username);
     log(req, 'Created workflow', w.name);
     res.json({ id: w.id });
   });
-  app.patch('/api/workflows/:id', adminOnly, json, (req, res) => {
+  app.patch('/api/workflows/:id', adminOnly, recent, json, (req, res) => {
     const before = workflows.get(req.params.id).enabled;
     const w = workflows.save(req.params.id, req.body || {}, req.user.username);
     if (before === w.enabled) log(req, 'Changed workflow', w.name);
@@ -694,7 +738,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     res.json(deviceView(req.user, d.id));
   });
   /** Moves a tablet to the https address; it tests the address first and otherwise stays on the old one. */
-  app.post('/api/devices/:id/move', adminOnly, async (req, res) => {
+  app.post('/api/devices/:id/move', adminOnly, recent, async (req, res) => {
     const d = devices.get(req.params.id);
     const url = settings.all.httpsUrl;
     if (!url) throw new HttpError(400, 'Fill in the https address under Settings first');
@@ -796,7 +840,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     }, fs.createWriteStream(file));
     return { size, sha256: hash.digest('hex') };
   };
-  app.put('/api/releases', adminOnly, async (req, res) => {
+  app.put('/api/releases', adminOnly, recent, async (req, res) => {
     const id = randomToken(9);
     const file = store.apkPath({ id });
     try {

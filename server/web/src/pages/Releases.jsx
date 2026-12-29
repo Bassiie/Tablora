@@ -1,7 +1,7 @@
 import { Fragment, useState } from 'react';
 import { Box, Chip, FormControl, FormGroup, FormLabel, Typography } from '@mui/material';
 import Delete from '@mui/icons-material/Delete';
-import { api, reload, useRun } from '../api.js';
+import { api, confirmFirst, reload, useRun } from '../api.js';
 import { byPackage } from '../bulk.js';
 import { Collapsible } from '../components/Collapsible.jsx';
 import { Check, DataTable, Dim, Field, Fields, FileButton, Form, IconAction, Page, PageTitle, Row, RunButton, Section, Submit, useVersion } from '../components/ui.jsx';
@@ -113,7 +113,7 @@ export function Releases() {
   const apps = useVersions(db.releases);
   const targets = byName(db.devices);
 
-  const addApk = ([file]) => addRun(async () => { await api('PUT', `releases${hold ? '?hold=1' : ''}`, file); await reload(); }, t('APK added'));
+  const addApk = ([file]) => addRun(async () => { await confirmFirst(); await api('PUT', `releases${hold ? '?hold=1' : ''}`, file); await reload(); }, t('APK added'));
   const install = async (id) => {
     const r = await Promise.allSettled(db.devices.map((d) => api('POST', `devices/${d.id}/install/${id}`)));
     const bad = r.filter((x) => x.status === 'rejected');

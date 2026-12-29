@@ -22,8 +22,10 @@ export const toast = (text, severity = 'info') => setState({ toast: { id: newId(
 const openDialog = (dialog) => new Promise((resolve) => setState({ dialog: { id: newId(), open: true, resolve, ...dialog } }));
 /** Asks for confirmation. `action` is the text on the button. */
 export const ask = (text, { action, danger } = {}) => openDialog({ text, action, danger });
+/** The answer of askText when the user chose the button `other`. */
+export const OTHER = Symbol('other');
 /** Asks for a text; null when cancelled. */
-export const askText = (text, { value = '', action, danger, type = 'text' } = {}) => openDialog({ text, value, action, danger, type, input: true });
+export const askText = (text, { value = '', action, danger, type = 'text', other } = {}) => openDialog({ text, value, action, danger, type, other, input: true });
 
 const onHash = (f) => { window.addEventListener('hashchange', f); return () => window.removeEventListener('hashchange', f); };
 /** Parts of the address: #/device/<id>/<tab> gives ['device', id, tab]. */

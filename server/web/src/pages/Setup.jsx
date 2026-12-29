@@ -26,7 +26,7 @@ export function SetupAccount() {
   if (!setupAllowed) return <Frame step={0}><Note severity="error">{t('The first setup is only possible from your own network')}</Note></Frame>;
   const create = async (f) => {
     if (f.get('pw') !== f.get('pw2')) throw new Error(t('The passwords are not the same'));
-    await api('POST', 'setup', { username: f.get('user'), password: f.get('pw'), language });
+    await api('POST', 'setup', { username: f.get('user'), password: f.get('pw'), code: f.get('code'), language });
     await start();
   };
   return (
@@ -36,7 +36,9 @@ export function SetupAccount() {
           {(busy) => (
             <Page>
               <Dim>{t('With this account you manage everything. You can add other users later.')}</Dim>
-              <Field label={t('User name')} name="user" autoComplete="username" autoFocus required htmlInput={{ autoCapitalize: 'none', pattern: '[A-Za-z0-9._\\-]{2,40}', title: t('User name: 2 to 40 letters, digits, dots or dashes') }} />
+              <Field label={t('Setup code')} name="code" autoComplete="off" autoFocus required htmlInput={{ autoCapitalize: 'characters', maxLength: 20 }}
+                help={t('It is in the log of the server. In Docker: docker compose logs tablora')} />
+              <Field label={t('User name')} name="user" autoComplete="username" required htmlInput={{ autoCapitalize: 'none', pattern: '[A-Za-z0-9._\\-]{2,40}', title: t('User name: 2 to 40 letters, digits, dots or dashes') }} />
               <Field label={t('Password (at least 8 characters)')} name="pw" type="password" autoComplete="new-password" required htmlInput={{ minLength: 8, maxLength: 200 }} />
               <Field label={t('Repeat password')} name="pw2" type="password" autoComplete="new-password" required />
               <Box><Submit busy={busy}>{t('Create account')}</Submit></Box>

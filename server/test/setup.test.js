@@ -47,7 +47,7 @@ async function broker(login) {
 
 test('setup through a reverse proxy', async () => {
   const s = await start({ tls: true, allowHttp: false });
-  const me = { username: 'boss', password: 'long enough' };
+  const me = { username: 'boss', password: 'long enough', code: s.auth.setupCode };
   const via = (ip, more) => ({ 'X-Forwarded-Proto': 'https', ...(ip && { 'X-Forwarded-For': ip }), Origin: 'https://127.0.0.1', ...more });
   assert.equal((await s.api('GET', 'setup')).status, 403, 'plain http stays closed');
   assert.equal((await s.api('GET', 'setup', undefined, { 'X-Forwarded-Proto': 'http' })).status, 403);
@@ -89,7 +89,12 @@ test('a new server starts with the setup page', async () => {
   assert.deepEqual((await s.api('GET', 'setup')).body, { needed: true, allowed: true });
   assert.equal((await s.api('GET', 'overview')).status, 401);
   assert.equal((await s.api('POST', 'login', { username: 'admin', password: 'admin' })).status, 401);
-  const me = { username: 'Boss', password: 'long enough', language: 'nl' };
+  assert.match(s.auth.setupCode, /^[2-9A-HJ-NP-Z]{4}-[2-9A-HJ-NP-Z]{4}$/);
+  const me = { username: 'Boss', password: 'long enough', language: 'nl', code: s.auth.setupCode };
+  for (const code of [undefined, '', 'AAAA-AAAA', null, {}]) assert.equal((await s.api('POST', 'setup', { ...me, code })).status, 403, `code ${code}`);
+  s.auth.byAddress.clear('127.0.0.1');
+  assert.ok(!JSON.stringify((await s.api('GET', 'setup')).body).includes(me.code));
+  me.code = me.code.toLowerCase().replace('-', ' '); // as people type it
   assert.equal((await s.api('POST', 'setup', me, { 'X-Forwarded-For': '203.0.113.9' })).status, 403, 'not from the internet');
   assert.equal((await s.api('POST', 'setup', { ...me, password: 'short' })).status, 400);
   assert.equal((await s.api('POST', 'setup', { ...me, language: 'xx' })).status, 400);
@@ -199,7 +204,7 @@ test('uploading a certificate and going back to our own', async () => {
 
 test('lost password: reset on the server', async () => {
   const s = await start();
-  await s.api('POST', 'setup', { username: 'boss', password: 'forgotten!' });
+  await s.api('POST', 'setup', { username: 'boss', password: 'forgotten!', code: s.auth.setupCode });
   await s.stop();
   const run = (...args) => execFileSync(process.execPath, [path.join(import.meta.dirname, '../src/reset.js'), ...args], { env: { ...process.env, DATA_DIR: s.dataDir }, stdio: 'pipe' }).toString();
   assert.throws(() => run('nobody'));

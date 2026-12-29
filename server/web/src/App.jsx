@@ -1,53 +1,62 @@
-import { useEffect } from 'react';
+import { Suspense, lazy, useEffect } from 'react';
 import { Box, CircularProgress } from '@mui/material';
 import { Layout } from './components/Layout.jsx';
 import { DialogHost, ToastHost, UploadHost } from './components/Hosts.jsx';
 import { may, useRoute, useStore } from './store.js';
-import { Account } from './pages/Account.jsx';
-import { AddTablet } from './pages/AddTablet.jsx';
-import { Areas } from './pages/Areas.jsx';
-import { AuditLog } from './pages/AuditLog.jsx';
-import { Compliance } from './pages/Compliance.jsx';
-import { Device } from './pages/device/Device.jsx';
-import { Groups } from './pages/Groups.jsx';
 import { Login } from './pages/Login.jsx';
-import { Metrics } from './pages/Metrics.jsx';
-import { Profiles } from './pages/Profiles.jsx';
-import { ProfileFiles, Releases, Rollouts } from './pages/Releases.jsx';
-import { Reports } from './pages/Reports.jsx';
-import { Scripts } from './pages/Scripts.jsx';
-import { Settings } from './pages/Settings.jsx';
-import { SetupAccount, SetupSteps } from './pages/Setup.jsx';
-import { Tablets } from './pages/Tablets.jsx';
-import { TwoFactor } from './pages/TwoFactor.jsx';
-import { Roles, Users } from './pages/Users.jsx';
-import { Workflows } from './pages/Workflows.jsx';
+
+/** Every page is a file of its own, which the browser only fetches when it is opened. */
+const page = (load, name) => lazy(() => load().then((m) => ({ default: m[name] })));
+const Account = page(() => import('./pages/Account.jsx'), 'Account');
+const AddTablet = page(() => import('./pages/AddTablet.jsx'), 'AddTablet');
+const Areas = page(() => import('./pages/Areas.jsx'), 'Areas');
+const AuditLog = page(() => import('./pages/AuditLog.jsx'), 'AuditLog');
+const Compliance = page(() => import('./pages/Compliance.jsx'), 'Compliance');
+const Device = page(() => import('./pages/device/Device.jsx'), 'Device');
+const Groups = page(() => import('./pages/Groups.jsx'), 'Groups');
+const Metrics = page(() => import('./pages/Metrics.jsx'), 'Metrics');
+const Profiles = page(() => import('./pages/Profiles.jsx'), 'Profiles');
+const ProfileFiles = page(() => import('./pages/Releases.jsx'), 'ProfileFiles');
+const Releases = page(() => import('./pages/Releases.jsx'), 'Releases');
+const Rollouts = page(() => import('./pages/Releases.jsx'), 'Rollouts');
+const Reports = page(() => import('./pages/Reports.jsx'), 'Reports');
+const Scripts = page(() => import('./pages/Scripts.jsx'), 'Scripts');
+const Settings = page(() => import('./pages/Settings.jsx'), 'Settings');
+const SetupAccount = page(() => import('./pages/Setup.jsx'), 'SetupAccount');
+const SetupSteps = page(() => import('./pages/Setup.jsx'), 'SetupSteps');
+const Tablets = page(() => import('./pages/Tablets.jsx'), 'Tablets');
+const TwoFactor = page(() => import('./pages/TwoFactor.jsx'), 'TwoFactor');
+const Roles = page(() => import('./pages/Users.jsx'), 'Roles');
+const Users = page(() => import('./pages/Users.jsx'), 'Users');
+const Workflows = page(() => import('./pages/Workflows.jsx'), 'Workflows');
 
 const PAGES = { device: Device, account: Account, compliance: Compliance, reports: Reports };
 const ADMIN_PAGES = { add: AddTablet, profiles: Profiles, groups: Groups, areas: Areas, workflows: Workflows, scripts: Scripts, metrics: Metrics, rollouts: Rollouts, files: ProfileFiles, users: Users, roles: Roles, log: AuditLog, settings: Settings };
 
+const Loading = ({ height = '60vh' }) => <Box sx={{ display: 'grid', placeItems: 'center', height }}><CircularProgress /></Box>;
+
 function Page() {
   const { db } = useStore();
-  const [page = '', part] = useRoute();
-  useEffect(() => { window.scrollTo(0, 0); }, [page, page === 'device' || part]);
-  const Shown = PAGES[page] || (page === 'apps' && may(db, 'apps') && Releases) || (db.me.admin && ADMIN_PAGES[page]) || Tablets;
-  return <Shown />;
+  const [name = '', part] = useRoute();
+  useEffect(() => { window.scrollTo(0, 0); }, [name, name === 'device' || part]);
+  const Shown = PAGES[name] || (name === 'apps' && may(db, 'apps') && Releases) || (db.me.admin && ADMIN_PAGES[name]) || Tablets;
+  return <Suspense fallback={<Loading />}><Shown /></Suspense>;
 }
 
 function Screen() {
   const { phase, db } = useStore();
-  const [page] = useRoute();
-  if (phase === 'loading') return <Box sx={{ display: 'grid', placeItems: 'center', height: '100vh' }}><CircularProgress /></Box>;
+  const [name] = useRoute();
+  if (phase === 'loading') return <Loading height="100vh" />;
   if (phase === 'setup') return <SetupAccount />;
   if (phase === 'login' || !db) return <Login />;
   if (db.mustSetup2fa) return <Layout bare><TwoFactor must /></Layout>;
-  if (db.setup || (db.me.admin && page === 'setup')) return <SetupSteps />;
+  if (db.setup || (db.me.admin && name === 'setup')) return <SetupSteps />;
   return <Layout><Page /></Layout>;
 }
 
 export const App = () => (
   <>
-    <Screen />
+    <Suspense fallback={<Loading height="100vh" />}><Screen /></Suspense>
     <UploadHost />
     <ToastHost />
     <DialogHost />

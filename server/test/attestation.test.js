@@ -345,3 +345,31 @@ test('attestation: the list of revoked keys is only fetched when that is on', as
   const again = await start(t, dataDir);
   assert.equal(again.attestation.status.count, 1, 'kept after a restart');
 });
+
+test('the key with which a tablet logs in is proven by the hardware', async (t) => {
+  const s = await start(t);
+  const { keys } = s.devices;
+  /** Registers a new key as the app does; `said` and `other` change what the hardware says. */
+  const register = async (said = {}, other) => {
+    const code = await s.enrollments.create({ name: 'Hall', server: 'http://10.0.0.2:8080' }, 'test');
+    const { deviceId: id } = s.devices.enroll({ token: code.token });
+    const { nonce } = keys.challenge(id);
+    const text = `tablora-key\n${id}\n${nonce}`;
+    const chain = await hardware({ challenge: crypto.createHash('sha256').update(text).digest(), ...said });
+    const pair = other || chain[0].keys;
+    const der = Buffer.from(await crypto.webcrypto.subtle.exportKey('pkcs8', pair.privateKey));
+    const signature = crypto.sign('sha256', Buffer.from(text), crypto.createPrivateKey({ key: der, format: 'der', type: 'pkcs8' })).toString('base64');
+    keys.register(id, { key: Buffer.from(await crypto.webcrypto.subtle.exportKey('spki', pair.publicKey)).toString('base64'), nonce, signature, chain: said.chain === null ? undefined : chain.map(base64) });
+    const v = s.devices.view(id);
+    assert.equal(v.ownKey, true, 'the tablet can log in anyway');
+    return v.keyProof;
+  };
+  const good = await register();
+  assert.deepEqual([good.status, good.level], ['verified', 'tee']);
+  assert.equal((await register({ level: 2 })).level, 'strongbox');
+  const bad = async (...args) => { const p = await register(...args); assert.equal(p.level, undefined); return says(p); };
+  assert.equal(await bad({ challenge }), 'failed: The proof does not belong to this check');
+  assert.equal(await bad({}, await newKeys()), 'failed: The proof is about a different key');
+  assert.equal(await bad({ level: 0 }), 'unsupported: The proof comes from software, not from the hardware');
+  assert.equal(await register({ chain: null }), undefined);
+});
