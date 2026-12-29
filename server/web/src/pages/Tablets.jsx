@@ -14,6 +14,7 @@ const setProfile = async (d, how, id) => {
 };
 
 function Tile({ d, db, selected, onSelect }) {
+  const queued = d.queue.filter((q) => !q.confirmedAt).length;
   const problem = (text, key) => <Typography key={key} variant="body2" color="error">{text}</Typography>;
   return (
     <Card sx={{ display: 'flex', alignItems: 'stretch' }}>
@@ -34,7 +35,8 @@ function Tile({ d, db, selected, onSelect }) {
             <Dim small>{t('Profiles: {names}', { names: profileNames(db, d.profileIds) })}</Dim>
             {d.alerts.map((a, i) => problem(t(a.msg ?? a.text, a.params), i))}
             {d.compliance?.length > 0 && problem(t('Not compliant: {count} problem(s)', { count: d.compliance.length }))}
-            {d.queue.length > 0 && <Typography variant="body2">{t('{count} command(s) in the queue', { count: d.queue.length })}</Typography>}
+            {queued > 0 && <Typography variant="body2">{t('{count} command(s) in the queue', { count: queued })}</Typography>}
+            {queued < d.queue.length && <Typography variant="body2">{t('Factory reset confirmed by the tablet')}</Typography>}
             {d.update && <Typography variant="body2" color="primary">{t('Update {version} available', { version: d.update.versionName })}</Typography>}
           </Stack>
         </CardContent>
