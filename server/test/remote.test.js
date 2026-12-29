@@ -74,7 +74,7 @@ test('clipboard: needs the permission, checks the text and keeps it out of every
   assert.equal((await watcher('POST', `${url}.set`, { text })).status, 200);
   assert.deepEqual(s.got.filter((m) => m.cmd === 'clipboard.set').map((m) => m.args), [{ text }], 'exactly as typed');
   assert.deepEqual((await watcher('POST', `${url}.get`)).body, { data: 'from-tablet-secret' });
-  const stored = JSON.stringify(s.store.data) + JSON.stringify((await s.admin('GET', 'overview')).body);
+  const stored = JSON.stringify([s.store.data, s.store.log()]) + JSON.stringify((await s.admin('GET', 'overview')).body);
   assert.ok(!/(from|to)-tablet-secret/.test(stored));
   assert.ok(stored.includes('clipboard.get') && stored.includes('watcher'), 'the use itself is in the log');
   assert.equal((await s.admin('GET', 'overview')).body.devices[0].config.remoteClipboard, false, 'off by default');

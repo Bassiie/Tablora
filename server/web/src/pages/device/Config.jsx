@@ -57,7 +57,7 @@ function ConfigForm({ d, onSaved }) {
           <Section>
             <Fields>
               <Field label={t('Name')} name="tablet-name" defaultValue={d.name} required htmlInput={{ maxLength: 60 }} />
-              <ProfilePicker ids={ids} onChange={changeProfiles} />
+              <ProfilePicker ids={ids} onChange={changeProfiles} d={d} />
             </Fields>
             {clash.length > 0 && (
               <div>

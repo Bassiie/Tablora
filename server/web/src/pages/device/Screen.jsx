@@ -112,6 +112,42 @@ export function Screen({ d }) {
     img.close();
   }), [d.id]);
 
+  // The wheel becomes a swipe of the same distance. What is turned during a swipe goes into the next one, because Android does one at a time.
+  useEffect(() => {
+    const c = canvas.current;
+    const turned = { x: 0, y: 0, at: null, timer: null };
+    const swipe = () => {
+      turned.timer = null;
+      const [x, y] = [turned.x, turned.y];
+      if (touch.current) return Object.assign(turned, { x: 0, y: 0 });
+      if (Math.hypot(x, y) < 0.02) return; // too little to notice; it counts for the next one
+      // From the edge a swipe would open the panels of Android, so it stays away from there.
+      const inside = (v) => Math.min(0.88, Math.max(0.12, v));
+      const [from, to] = [[], []];
+      [x, y].forEach((d, i) => {
+        from[i] = inside(turned.at[i]);
+        if (inside(from[i] - d) !== from[i] - d) from[i] = inside(d > 0 ? Math.max(from[i], 0.12 + d) : Math.min(from[i], 0.88 + d));
+        to[i] = inside(from[i] - d);
+      });
+      const ms = Math.round(Math.min(400, 150 + Math.hypot(from[0] - to[0], from[1] - to[1]) * 500));
+      send({ type: 'input.path', args: { points: [from, to], ms } });
+      Object.assign(turned, { x: x - (from[0] - to[0]), y: y - (from[1] - to[1]) });
+      turned.timer = setTimeout(swipe, ms + 60);
+    };
+    const wheel = (e) => {
+      if (e.ctrlKey || touch.current) return; // zooming the browser, or dragging
+      e.preventDefault();
+      const r = c.getBoundingClientRect();
+      const unit = [1, 16, r.height * 0.8][e.deltaMode] ?? 1; // pixels, lines or pages
+      const [dx, dy] = e.shiftKey && !e.deltaX ? [e.deltaY, 0] : [e.deltaX, e.deltaY];
+      const add = (sum, d) => Math.min(2, Math.max(-2, sum + d)); // does not go on for long after the wheel stopped
+      Object.assign(turned, { x: add(turned.x, (dx * unit) / r.width), y: add(turned.y, (dy * unit) / r.height), at: position({ currentTarget: c, clientX: e.clientX, clientY: e.clientY }) });
+      turned.timer ??= setTimeout(swipe, 40);
+    };
+    c.addEventListener('wheel', wheel, { passive: false }); // React listens passively, and then the page scrolls along
+    return () => { c.removeEventListener('wheel', wheel); clearTimeout(turned.timer); };
+  }, [d.id]);
+
   const down = (e) => {
     if (e.button !== 0) return; // the right button opens the menu
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -148,7 +184,7 @@ export function Screen({ d }) {
         <Button startIcon={<HomeIcon />} onClick={() => pressKey('home')}>{t('Home key')}</Button>
         <Button startIcon={<RecentsIcon />} onClick={() => pressKey('recents')}>{t('Recent apps')}</Button>
         <Button endIcon={<MoreVert />} aria-haspopup="menu" aria-expanded={!!menu} onClick={(e) => setMenu({ element: e.currentTarget })}>{t('Actions')}</Button>
-        <Dim small>{t('Click, drag or hold; right-click for the actions. You can type once a text field on the tablet is active.')}</Dim>
+        <Dim small>{t('Click, drag, hold or scroll; right-click for the actions. You can type once a text field on the tablet is active.')}</Dim>
       </Row>
       {d.state.black && <Note>{t('The tablet shows a black screen and does not react to touch. You still see and operate what is behind it. It ends by itself when you leave this page or do nothing for 15 minutes.')}</Note>}
       <Box component="canvas" ref={canvas} tabIndex={0} width={1280} height={800} aria-label={t('Screen of {name}', { name: d.name })}

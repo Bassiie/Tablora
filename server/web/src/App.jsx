@@ -11,6 +11,7 @@ import { Compliance } from './pages/Compliance.jsx';
 import { Device } from './pages/device/Device.jsx';
 import { Groups } from './pages/Groups.jsx';
 import { Login } from './pages/Login.jsx';
+import { Metrics } from './pages/Metrics.jsx';
 import { Profiles } from './pages/Profiles.jsx';
 import { ProfileFiles, Releases, Rollouts } from './pages/Releases.jsx';
 import { Reports } from './pages/Reports.jsx';
@@ -23,7 +24,7 @@ import { Roles, Users } from './pages/Users.jsx';
 import { Workflows } from './pages/Workflows.jsx';
 
 const PAGES = { device: Device, account: Account, compliance: Compliance, reports: Reports };
-const ADMIN_PAGES = { add: AddTablet, profiles: Profiles, groups: Groups, areas: Areas, workflows: Workflows, scripts: Scripts, rollouts: Rollouts, files: ProfileFiles, users: Users, roles: Roles, log: AuditLog, settings: Settings };
+const ADMIN_PAGES = { add: AddTablet, profiles: Profiles, groups: Groups, areas: Areas, workflows: Workflows, scripts: Scripts, metrics: Metrics, rollouts: Rollouts, files: ProfileFiles, users: Users, roles: Roles, log: AuditLog, settings: Settings };
 
 function Page() {
   const { db } = useStore();

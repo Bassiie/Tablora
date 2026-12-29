@@ -59,7 +59,7 @@ export class Scripts {
     this.store.flush();
     if (changed) {
       const profiles = new Set(this.usedBy(s.id).map((p) => p.id));
-      for (const d of Object.values(this.store.data.devices)) if (d.profileIds.some((p) => profiles.has(p))) this.devices.resources.sync(d.id);
+      for (const d of Object.values(this.store.data.devices)) if (this.devices.profileIds(d).some((p) => profiles.has(p))) this.devices.resources.sync(d.id);
     }
     return s;
   }

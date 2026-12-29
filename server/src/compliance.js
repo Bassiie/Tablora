@@ -19,7 +19,7 @@ function authentic({ info, attestation: a }, fail, now) {
 export const readProblems = (list) => (Array.isArray(list) ? list : []).slice(0, 20).map((x) => ({ msg: String(x?.msg ?? x).slice(0, 300), params: Object.fromEntries(Object.entries(x?.params || {}).map(([k, v]) => [k, String(v).slice(0, 300)])) }));
 
 /** Compares the last known state of a tablet with the rules in its profiles. Returns what is wrong; null means not checked. */
-export function compliance(d, c, store, online, now = Date.now()) {
+export function compliance(d, c, store, online, profileIds = d.profileIds, now = Date.now()) {
   if (!c.complyEnabled) return null;
   const out = [];
   const fail = (msg, params) => out.push({ msg, ...(params && { params }) });
@@ -44,7 +44,7 @@ export function compliance(d, c, store, online, now = Date.now()) {
       }
       for (const p of c.removedApps) if (p in info.packages) fail('Unwanted app is installed: {package}', { package: p });
     }
-    if (!info.features?.includes('scripts') && store.data.profiles.some((p) => p.scripts?.length && d.profileIds.includes(p.id))) fail('The MDM app is too old for scripts');
+    if (!info.features?.includes('scripts') && store.data.profiles.some((p) => p.scripts?.length && profileIds.includes(p.id))) fail('The MDM app is too old for scripts');
     if (usesAppPolicy(c) && !info.features?.includes('appPolicy')) fail('The MDM app is too old for app permissions and app settings');
     for (const x of d.sync?.problems || []) fail(x.msg, x.params);
     if (info.features?.includes('network')) for (const x of readProblems(state.networkProblems)) fail(x.msg, x.params);

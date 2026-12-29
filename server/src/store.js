@@ -3,6 +3,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { certChecksum } from './apk.js';
+import { Database } from './database.js';
 import { DEFAULTS } from './schema.js';
 
 export const sha256 = (s) => crypto.createHash('sha256').update(s).digest('hex');
@@ -14,19 +15,34 @@ export function safeEqual(a, b) {
   return crypto.timingSafeEqual(x, y);
 }
 
-/** Small JSON file as a database: more than enough for dozens of tablets. */
+/**
+ * The configuration of everything. `data` is the working copy in memory; what changes in it is written to the database a moment later,
+ * or right away with `flush`.
+ */
 export class Store {
   constructor(dir) {
     this.dir = dir;
     this.apkDir = path.join(dir, 'apks');
     this.fileDir = path.join(dir, 'files');
-    this.file = path.join(dir, 'db.json');
     fs.mkdirSync(this.apkDir, { recursive: true });
     fs.mkdirSync(this.fileDir, { recursive: true });
-    this.replace(fs.existsSync(this.file) ? JSON.parse(fs.readFileSync(this.file, 'utf8')) : {});
+    this.database = new Database(dir);
+    this.lines = []; // of the log, not written yet
+    const known = this.database.load();
+    const old = path.join(dir, 'db.json');
+    if (known || !fs.existsSync(old)) return void this.use(known);
+    // Until 0.9 everything was in a JSON file. It stays, under another name, in case somebody has to go back.
+    this.replace(JSON.parse(fs.readFileSync(old, 'utf8')));
+    fs.renameSync(old, `${old}.old`);
   }
 
-  replace(data) {
+  /** Takes over all data, the log included, from an older version or a backup. */
+  replace({ audit = [], ...data }) {
+    this.lines = Array.isArray(audit) ? audit.filter((x) => Number.isFinite(x?.at)) : [];
+    this.use(data, true);
+  }
+
+  use(data, fresh = false) {
     this.data = {
       devices: {},
       releases: [],
@@ -37,15 +53,15 @@ export class Store {
       areas: [],
       areaState: {},
       scripts: [],
+      metrics: [],
       users: [],
       roles: [],
       profiles: [{ id: 'default', name: 'Default', config: {} }],
       enrollments: [],
-      audit: [],
       ...data,
     };
     this.migrate();
-    this.flush();
+    this.flush(fresh);
   }
 
   migrate() {
@@ -74,32 +90,52 @@ export class Store {
       dev.queue = dev.queue?.filter((q) => q.action !== 'wipe' || q.expiresAt === null || q.expiresAt > Date.now());
       for (const q of dev.queue || []) if (q.action === 'wipe') q.expiresAt = null;
     }
-    d.version = 6;
+    d.version = 7;
     for (const r of d.releases) if (r.cert === undefined) r.cert = certChecksum(this.apkPath(r));
   }
 
   /** `action` is an English template for the dictionaries; `target` is shown as is. */
   audit(user, action, target = '', params) {
-    this.data.audit.push({ at: Date.now(), user, action, target, ...(params && { params }) });
-    if (this.data.audit.length > 1000) this.data.audit.splice(0, this.data.audit.length - 1000);
+    this.lines.push({ at: Date.now(), user, action, target, ...(params && { params }) });
     this.save();
   }
 
-  save() {
-    if (!this.timer && !this.closed) this.timer = setTimeout(() => this.flush(), 200);
+  /** Lines of the log, the newest first; see Database. */
+  log(query) {
+    if (this.lines.length) this.flush();
+    return this.database.log(query);
   }
 
-  flush() {
+  /** Removes lines of the log from before this time. */
+  trim(before) {
+    this.database.prepare('DELETE FROM audit WHERE at < ?').run(before);
+  }
+
+  save(wait = 200) {
+    if (this.timer || this.closed) return;
+    this.timer = setTimeout(() => {
+      try {
+        this.flush();
+      } catch (e) {
+        console.error('Saving failed, trying again', e); // a full disk, for example
+        this.save(10_000);
+      }
+    }, wait);
+  }
+
+  flush(fresh = false) {
     clearTimeout(this.timer);
     this.timer = null;
-    const tmp = `${this.file}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(this.data, null, 2), { mode: 0o600 });
-    fs.renameSync(tmp, this.file);
+    if (this.closed) return;
+    this.database.save(this.data, this.lines, fresh);
+    this.lines = [];
   }
 
   close() {
+    if (this.closed) return;
     this.flush();
     this.closed = true;
+    this.database.close();
   }
 
   apkPath(release) {

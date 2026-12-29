@@ -232,7 +232,7 @@ test('lost mode: reaches the tablet whenever it connects, and only administrator
   state({ lostAt: have });
   await until(() => !view().lostEnding, 'ended');
   assert.deepEqual(t.got('lost').at(-1).args, { on: false });
-  const log = s.store.data.audit.map((a) => a.action);
+  const log = s.store.log().map((a) => a.action);
   for (const a of ['Turned on lost mode', 'Changed lost mode', 'Ended lost mode']) assert.equal(log.filter((x) => x === a).length, 1, a);
 
   // An older app does not know it; after an update it follows by itself.
@@ -261,7 +261,7 @@ test('remote unlock of the kiosk: always temporary, never in the queue', async (
   assert.equal(t.got('unlock').length, 0);
   assert.equal((await unlock({ minutes: 15 })).status, 200);
   assert.deepEqual(t.got('unlock')[0].args, { minutes: 15 });
-  const entry = s.store.data.audit.at(-1);
+  const entry = s.store.log()[0];
   assert.deepEqual([entry.target, entry.params], ['Kitchen, 15 min', { command: 'unlock' }]);
   t.on.unlock = () => { throw new Error('Unknown command; update the app'); };
   const old = await unlock({ minutes: 15 });
@@ -690,7 +690,7 @@ test('queue: a factory reset waits without an end date and goes first', async ()
   assert.equal(queue()[0].error, 'The app is not Device Owner');
   s.queue.tick();
   await until(() => wipes() === 3 && !s.queue.busy.size, 'tried again');
-  const log = (action) => s.store.data.audit.filter((a) => a.action === action && a.params?.command === 'wipe').length;
+  const log = (action) => s.store.log().filter((a) => a.action === action && a.params?.command === 'wipe').length;
   assert.equal(log('Queued command failed: {command}'), 1);
 
   delete t.on.wipe;
@@ -703,7 +703,7 @@ test('queue: a factory reset waits without an end date and goes first', async ()
   assert.equal(wipes(), 4, 'time to erase, also with a short interruption');
 
   // Still there afterwards, so it was not erased. One warning, and it is tried again.
-  const warnings = () => s.store.data.audit.filter((a) => /^the factory reset did not succeed/.test(a.action)).length;
+  const warnings = () => s.store.log().filter((a) => /^the factory reset did not succeed/.test(a.action)).length;
   for (const n of [5, 6]) {
     s.devices.get(t.id).queue[0].confirmedAt -= HOUR;
     s.queue.tick();
@@ -734,7 +734,9 @@ test('queue: factory resets from an older version or a backup', () => {
   const dir = fs.mkdtempSync(path.join(root, 'q'));
   const db = { devices: { a: { name: 'A', profileIds: ['default'], queue: [wipe('1', Date.now() + HOUR)] }, b: { name: 'B', profileIds: ['default'], queue: [wipe('2', 1)] } } };
   fs.writeFileSync(path.join(dir, 'db.json'), JSON.stringify(db));
-  const { devices } = new Store(dir).data;
+  const store = new Store(dir);
+  const { devices } = store.data;
+  store.close();
   assert.equal(devices.a.queue[0].expiresAt, null, 'still waiting, so it stays');
   assert.deepEqual(devices.b.queue, [], 'an expired one does not come back');
 

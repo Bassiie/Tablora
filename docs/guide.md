@@ -33,15 +33,29 @@ Back to the [README](../README.md).
   profiles, new tablets, rollouts and uploads, and only they can erase a tablet.
 - A **role** is a named set of permissions for several users, made under Users > Roles. A user has a role or own permissions, not both. Changing a
   role applies right away to everyone who has it. Which tablets a user may see is still chosen per user.
+- **Assigning a profile:** on the page of the profile, under **Assigned to**, choose tablets, groups, or both. With **Except these tablets** you leave out
+  tablets of those groups; the exception counts for every group of the profile, but not for a tablet that you chose itself. A tablet that is added to a
+  group later gets the profile by itself, and loses it when it leaves the group. If the result would contradict the other profiles of a tablet, the
+  change is refused.
+- **Which one wins:** first the profiles of the tablet itself, then those of its groups in the order of the list under Profiles, and the default profile
+  last. If you move the default profile up in the list of a tablet, the groups come after it.
 - **Groups** bring tablets together, for example per floor. A tablet can be in several. Under Tablets you can filter by group and then select
   everything that is shown. A user can get access to a group instead of separate tablets: access then follows the tablets that are put
-  into the group or taken out of it, right away. That is why only administrators change groups. Settings do not come from a group, but
-  from profiles.
-- The **log** shows who did what. **Two-factor authentication** is turned on under your user name at the top of the page, **Account**, and can be made mandatory under Settings.
+  into the group or taken out of it, right away. That is why only administrators change groups. Settings come
+  from profiles, which can be assigned to a group.
+- The **log** shows who did what. It is kept for a year, unless you choose another number of days under **Settings > General**. **Two-factor authentication** is turned on under your user name at the top of the page, **Account**, and can be made mandatory under Settings.
 - **Languages:** English, Dutch, German, French and Spanish, chosen per user at the top of the page. The language of alerts and of
   names in Home Assistant is set under Settings. Texts on the tablet itself follow the language of Android.
   The texts are in `server/public/i18n/`; the English text is the key. A new file there needs an entry in `LANGUAGES` in
   `web/src/i18n.js`.
+
+## The table of tablets
+
+The **Tablets** page is a table. Click a tablet to open it, or the head of a column to sort. The buttons at the top right choose the columns, filter, search and
+export what you see to CSV. The columns and the order are remembered per user.
+
+There are columns for among others the last time a tablet was seen, the battery, the wifi signal, the IP address, the free storage, the version of the app and
+everything that you save under [Measurements](#measurements). **Attention** shows problems first; point at it to see everything.
 
 ## Several tablets at once
 
@@ -282,6 +296,8 @@ tablet enters or leaves the area.
 
 Open the **Screen** tab of a tablet to see and operate its screen. This needs the permission for the remote screen, both for the user and on the tablet.
 
+Click, drag, hold and type as you would on the tablet. The scroll wheel swipes over the place where the pointer is; with Shift it goes sideways.
+
 The buttons above the screen are those of Android: back, home and recent apps. The rest is under **Actions**, or under the right mouse button on the screen:
 
 - **Kiosk on** and **Kiosk off** lock or unlock the kiosk. It never stays off by accident: you choose for how long, see [Unlocking the kiosk](#unlocking-the-kiosk).
@@ -397,8 +413,9 @@ Under **Reports** you choose a report and, where it applies, a period of up to 9
   average battery, the highest temperature and the lowest free storage. While the server is off there are no measurements, so that time does not count.
 - **Apps** needs the permission for apps. Apps that came with the tablet are only included if they were updated or are in a profile. A tablet
   reports the version code; the name of the version is known if that APK was uploaded.
-- **Log** is for administrators. The server keeps the last 1000 lines, so a long period can be incomplete.
+- **Log** is for administrators. How long it is kept is set under **Settings > General**.
 - **All measurements** gives every measurement of the tablets that you tick, only as CSV.
+- **Saved values** does the same for what you save yourself, see [Measurements](#measurements).
 - **The CSV file** is UTF-8 with commas, a point in decimal numbers and times in UTC. If Excel puts everything in one column, open the file through
   **Data > From Text/CSV**. An apostrophe is put before text that a spreadsheet would run as a formula, such as `=1+1`.
 
@@ -413,8 +430,25 @@ Under **Reports** you choose a report and, where it applies, a period of up to 9
 - **Backup:** every day in `BACKUP_PATH` (see `.env.example`). Put that folder on another disk. Set a passphrase to encrypt backups and keep it somewhere
   else. They contain all data, measurements, locations, APKs, files and the certificate; after restoring on a new server with the same address the tablets
   connect by themselves. The signing key of the app is not in it. A backup cannot be restored on a server with an older version.
-- **Measurements:** battery, temperature, wifi, storage and memory are saved every quarter of an hour and kept for 90 days, in
-  `metrics.db` in the data folder.
+- **Database:** everything is in one SQLite database, `tablora.db` in the data folder: tablets, profiles, users, settings, the log, measurements and
+  locations. Only APKs, files and certificates are separate files. Use a backup to copy it, or stop the server first. When the server starts after an
+  update from 0.9 or older, it takes over the old `db.json` and `metrics.db`. The old file stays as `db.json.old`; it contains the same secrets, so delete
+  it once everything works.
+
+## Measurements
+
+Battery, temperature, wifi, storage and memory are always saved every quarter of an hour and kept for 90 days. Under **Monitoring > Measurements** administrators
+choose what else is saved, how often (1 to 1440 minutes), for how many days, and for all tablets or for groups.
+
+- **What you can save:** values that the tablet reports by itself, such as the wifi signal (RSSI), the speed and frequency of the wifi, the voltage of the battery, the
+  open page or whether there is a connection, or the output of a [script](#shell-scripts). Some need the latest version of the app; until then nothing is saved for that tablet.
+- **Output of a script:** the first line that the script prints, as a number or a text. A script that fails or prints nothing saves nothing, and the page shows
+  the reason. Everybody who may see the tablet can see the value.
+- **Where you find it:** on the page of the tablet under **Diagnostics**, as a column in the table of tablets, and as CSV under **Reports > Saved values**. With many
+  values the chart shows averages; the CSV has them all.
+- **How recent:** a tablet reports its values every minute, or at another interval under Tablet in the profile, so a shorter interval here saves the same value again. A script always runs anew.
+- **Without a connection** nothing is saved, except whether there is a connection.
+- Deleting a measurement also deletes its values. To save another value, make a new measurement.
 
 ## Alerts to a webhook
 

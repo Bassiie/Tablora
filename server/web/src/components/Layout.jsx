@@ -64,7 +64,7 @@ const menu = (db) => {
     ['tablets', t('Tablets'), TabletIcon, [['', t('All tablets'), true], ['groups', t('Groups'), admin], ['areas', t('Areas'), admin], ['add', t('Add tablet'), admin]]],
     ['configuration', t('Configuration'), Layers, [['profiles', t('Profiles'), admin], ['scripts', t('Scripts'), admin], ['workflows', t('Workflows'), admin]]],
     ['apps', t('Updates & apps'), Apps, [['apps', t('Apps'), may(db, 'apps')], ['rollouts', t('Staged rollouts'), admin], ['files', t('Files for profiles'), admin]]],
-    ['monitoring', t('Monitoring'), Assessment, [['compliance', t('Compliance'), true], ['reports', t('Reports'), true], ['log', t('Log'), admin]]],
+    ['monitoring', t('Monitoring'), Assessment, [['compliance', t('Compliance'), true], ['reports', t('Reports'), true], ['metrics', t('Measurements'), admin], ['log', t('Log'), admin]]],
     ['users', t('Users'), People, [['users', t('Users'), admin], ['roles', t('Roles'), admin]]],
     ['settings', t('Settings'), SettingsIcon, [['settings', t('General'), admin], ['settings/server', t('Address and certificate'), admin], ['settings/home-assistant', t('Home Assistant'), admin], ['settings/alerts', t('Alerts'), admin], ['settings/backup', t('Backup'), admin]]],
   ].map(([id, label, icon, items]) => ({ id, label, icon, items: items.filter(([, , show]) => show) })).filter((g) => g.items.length);
@@ -139,6 +139,7 @@ function AccountMenu({ bare }) {
 /** `bare` leaves out the menu, for when only the own account is available. */
 export function Layout({ children, bare }) {
   const [open, setOpen] = useState(false);
+  const [page] = useRoute();
   const paper = { sx: { width: WIDTH, boxSizing: 'border-box' } };
   return (
     <Box sx={{ display: 'flex' }}>
@@ -151,7 +152,7 @@ export function Layout({ children, bare }) {
           <Drawer variant="permanent" slotProps={{ paper }} sx={{ width: WIDTH, flexShrink: 0, display: { xs: 'none', md: 'block' } }}><Navigation /></Drawer>
         </>
       )}
-      <Main>{children}</Main>
+      <Main width={page ? undefined : 1800}>{children}</Main>
     </Box>
   );
 }

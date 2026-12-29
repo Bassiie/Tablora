@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { RESET_FILE, hash } from './auth.js';
+import { DB_FILE, readBackup } from './database.js';
 import { randomToken } from './store.js';
 
 /**
@@ -10,7 +11,7 @@ import { randomToken } from './store.js';
  * The running server keeps its data in memory, so it applies the new password when it starts.
  */
 const dir = process.env.DATA_DIR || './data';
-const { users = [] } = JSON.parse(fs.readFileSync(path.join(dir, 'db.json'), 'utf8'));
+const { users = [] } = readBackup(path.join(dir, DB_FILE));
 const admins = users.filter((u) => u.admin).map((u) => u.username);
 const username = process.argv[2]?.toLowerCase() || admins[0];
 if (!users.some((u) => u.username === username)) {
