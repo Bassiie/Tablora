@@ -32,6 +32,7 @@ export class Store {
       releases: [],
       files: [],
       rollouts: [],
+      groups: [],
       users: [],
       profiles: [{ id: 'default', name: 'Default', config: {} }],
       enrollments: [],
@@ -56,6 +57,7 @@ export class Store {
     d.enrollments.forEach(ids);
     for (const dev of Object.values(d.devices)) {
       ids(dev);
+      dev.groups ??= [];
       if (!dev.config) continue;
       dev.overrides = Object.fromEntries(Object.entries(dev.config).filter(([k, v]) => !isDeepStrictEqual(v, DEFAULTS[k])));
       delete dev.config;

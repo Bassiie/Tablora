@@ -8,7 +8,7 @@ import express from 'express';
 import QRCode from 'qrcode';
 import { WebSocketServer } from 'ws';
 import { Store, randomToken } from './store.js';
-import { Auth, PERMISSIONS, can } from './auth.js';
+import { Auth, PERMISSIONS } from './auth.js';
 import { AGENT_PACKAGE, Devices } from './devices.js';
 import { Enrollments } from './enrollment.js';
 import { HttpError } from './errors.js';
@@ -24,6 +24,7 @@ import { Rollouts } from './rollouts.js';
 import { Software } from './software.js';
 import { Resources } from './resources.js';
 import { History } from './history.js';
+import { Groups } from './groups.js';
 import { LANGUAGES, translate } from './i18n.js';
 import { HomeAssistant, testMqtt } from './mqtt.js';
 import { forwardedHttps, fromLocalNetwork } from './network.js';
@@ -54,6 +55,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
   const rollouts = new Rollouts(store, devices, (msg, params) => alerts.event(msg, params));
   const software = new Software(store, devices, rollouts);
   const { resources } = devices;
+  const groups = new Groups(store, devices);
   const homeAssistant = new HomeAssistant(devices, store, settings);
   const history = new History(dataDir, devices);
   const backups = new Backups(store, settings, tls, backupDir || path.join(dataDir, 'backups'));
@@ -187,6 +189,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
   });
 
   const adminOnly = (req, res, next) => next(req.user.admin ? undefined : new HttpError(403, 'Administrators only'));
+  const can = (...args) => auth.can(...args);
   /** A tablet that is not assigned gives the same answer as an unknown one. */
   const allow = (req, permission) => {
     const { id } = req.params;
@@ -204,6 +207,8 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
   /** The configuration contains the PIN, so it only goes to people who may change it. */
   const deviceView = (user, id) => {
     const v = devices.view(id);
+    const known = groups.visible(user);
+    v.groups = v.groups.filter((g) => known.some((x) => x.id === g));
     if (!can(user, id, 'config')) {
       delete v.config;
       delete v.overrides;
@@ -250,6 +255,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
       me: auth.view(user),
       devices: Object.keys(store.data.devices).filter((id) => can(user, id)).map((id) => deviceView(user, id)),
       profiles: store.data.profiles.map((p) => (admin || user.permissions.includes('config') ? Resources.view(p) : { id: p.id, name: p.name })),
+      groups: groups.visible(user),
       releases: admin || user.permissions.includes('apps') ? store.data.releases : [],
       schema: SCHEMA,
       permissions: PERMISSIONS,
@@ -400,7 +406,42 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     res.json({ ok: true });
   });
 
+  /** Changing groups can take away access: those screens connect again, so the tablets disappear and watching stops. */
+  const regroup = (change) => {
+    const access = () => new Map([...uiClients].map(([ws, { sid }]) => {
+      const user = auth.user(sid);
+      return [ws, Object.keys(store.data.devices).filter((id) => user && can(user, id))];
+    }));
+    const before = access();
+    const result = change();
+    const after = access();
+    for (const [ws, ids] of before) if (ids.some((id) => !after.get(ws).includes(id))) ws.close(4003, 'permissions changed');
+    broadcast((u) => ({ type: 'groups', groups: groups.visible(u) }));
+    return result;
+  };
+  app.post('/api/groups', adminOnly, json, (req, res) => {
+    const g = regroup(() => groups.save(null, req.body || {}));
+    log(req, 'Created group', g.name);
+    res.json(g);
+  });
+  app.patch('/api/groups/:id', adminOnly, json, (req, res) => {
+    const g = regroup(() => groups.save(req.params.id, req.body || {}));
+    log(req, 'Changed group', g.name);
+    res.json(g);
+  });
+  app.delete('/api/groups/:id', adminOnly, (req, res) => {
+    log(req, 'Deleted group', regroup(() => groups.remove(req.params.id)).name);
+    res.json({ ok: true });
+  });
+
   // ---------- tablets ----------
+  /** Only administrators, because a group can give users access to the tablet. */
+  app.put('/api/devices/:id/groups', adminOnly, json, (req, res) => {
+    const d = devices.get(req.params.id);
+    regroup(() => groups.assign(d.id, req.body?.groups));
+    log(req, 'Changed groups of tablet', [d.name, ...d.groups.map((g) => groups.get(g).name)].join(', '));
+    res.json(deviceView(req.user, d.id));
+  });
   app.patch('/api/devices/:id', json, (req, res) => {
     const d = allow(req, 'config');
     const { name, config, profileIds } = req.body || {};
@@ -684,7 +725,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
           watching = m.device;
           await devices.watch(m.device, ws);
         } else if (m.type === 'unwatch') stop();
-        else if (watching && INPUTS.has(m.type)) devices.cast(watching, m.type, m.args);
+        else if (watching && INPUTS.has(m.type) && can(user, watching, 'remote')) devices.cast(watching, m.type, m.args);
       } catch (e) {
         if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ type: 'error', message: e.template || e.message, params: e.params }));
       }
