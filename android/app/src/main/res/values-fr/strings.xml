@@ -6,6 +6,7 @@
     <string name="motion_active">La détection de mouvement est active</string>
     <string name="location_active">Votre organisation peut voir où se trouve cette tablette</string>
     <string name="being_watched">Un administrateur regarde cet écran</string>
+    <string name="black_screen">Un administrateur travaille sur cette tablette</string>
     <string name="step_remote">Écran à distance : activez « Tablora écran à distance »</string>
     <string name="step_files">Autoriser la gestion des fichiers</string>
     <string name="step_orientation">Autoriser une orientation fixe</string>

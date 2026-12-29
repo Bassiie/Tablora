@@ -257,6 +257,7 @@ class MdmService : Service() {
         val gen = ++generation
         socket?.cancel()
         open = false
+        stopWatching() // the server asks for it again
         if (Prefs.server.isEmpty()) return
         if (!Prefs.enrolled) {
             pool.execute { enroll(gen) }
@@ -443,6 +444,16 @@ class MdmService : Service() {
                 if (Prefs.remoteNotice) Toast.makeText(this, R.string.being_watched, Toast.LENGTH_LONG).show()
             }
             "screen.stop" -> stopWatching()
+            "screen.black" -> {
+                val on = a.getBoolean("on")
+                if (on) {
+                    notLost()
+                    check(watching) { "Nobody is watching this tablet" }
+                }
+                val remote = RemoteService.instance
+                check(remote != null || !on) { "The accessibility service is off on the tablet" }
+                remote?.setBlack(on)
+            }
             "input.tap", "input.path", "input.text", "input.key" -> if (watching) RemoteService.instance?.input(cmd, a)
             else -> error("Unknown command; update the app")
         }
@@ -456,6 +467,8 @@ class MdmService : Service() {
     private fun lost(a: JSONObject) {
         val changed = Prefs.lost?.at != if (a.getBoolean("on")) a.getLong("at") else null
         if (changed) Prefs.setLost(a.takeIf { it.getBoolean("on") })
+        // Whoever finds the tablet has to be able to read the message.
+        if (Prefs.lost != null) RemoteService.instance?.setBlack(false)
         try {
             Policy.apply(this)
         } finally {
@@ -586,7 +599,7 @@ class MdmService : Service() {
         .put("files", Environment.isExternalStorageManager()).put("proximity", presence.hasSensor)
         .put("sdk", Build.VERSION.SDK_INT).put("patch", Build.VERSION.SECURITY_PATCH)
         .put("adb", Settings.Global.getInt(contentResolver, Settings.Global.ADB_ENABLED, 0) == 1)
-        .put("features", JSONArray(listOf("sync", "lost", "messages", "location", "appPolicy", "attestation", "network", "look"))).put("packages", packages())
+        .put("features", JSONArray(listOf("sync", "lost", "messages", "location", "appPolicy", "attestation", "network", "look") + if (Build.VERSION.SDK_INT >= 34) listOf("blackScreen") else emptyList())).put("packages", packages())
 
     /** Version per app, without the apps that came with the tablet unless they are updated or required. */
     private fun packages() = JSONObject().also { o ->
@@ -618,7 +631,7 @@ class MdmService : Service() {
             .put("motion", MotionService.motion).put("motionError", MotionService.error)
             .put("near", presence.near).put("proximityError", presence.error)
             .put("currentUrl", KioskActivity.instance?.currentUrl.orEmpty())
-            .put("ip", ip)
+            .put("ip", ip).put("black", RemoteService.instance?.isBlack == true)
             .put("networkProblems", NetworkPolicy.problems()).put("networkTrial", NetworkPolicy.onTrial)
             .put("wifiRssi", getSystemService(WifiManager::class.java).connectionInfo.rssi)
             .put("storageFree", disk.availableBytes).put("storageTotal", disk.totalBytes)

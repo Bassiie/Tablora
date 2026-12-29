@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { Box, Button } from '@mui/material';
 import { act } from '../../api.js';
-import { Dim, Page, Row, RunButton } from '../../components/ui.jsx';
+import { Dim, Note, Page, Row, RunButton } from '../../components/ui.jsx';
 import { t } from '../../i18n.js';
 import { send, watchScreen } from '../../session.js';
 
@@ -53,6 +53,8 @@ export function Screen({ d }) {
     else return;
     e.preventDefault();
   };
+  const { black } = d.state;
+  const canBlack = d.info.features?.includes('blackScreen');
   return (
     <Page>
       <Row>
@@ -60,8 +62,11 @@ export function Screen({ d }) {
         <Button onClick={() => pressKey('home')}>{t('Home key')}</Button>
         <Button onClick={() => pressKey('recents')}>{t('Recent apps')}</Button>
         <RunButton onRun={() => act(d.id, 'screen', { on: true })}>{t('Screen on')}</RunButton>
+        <RunButton disabled={!canBlack || !d.online} onRun={() => act(d.id, 'screen.black', { on: !black })}>{black ? t('End black screen') : t('Black screen')}</RunButton>
         <Dim small>{t('Click, drag or hold. You can type once a text field on the tablet is active.')}</Dim>
       </Row>
+      {black ? <Note>{t('The tablet shows a black screen and does not react to touch. You still see and operate what is behind it. It ends by itself when you leave this page or do nothing for 15 minutes.')}</Note>
+        : !canBlack && <Dim small>{t('A black screen on the tablet while you work needs Android 14 and the latest MDM app.')}</Dim>}
       <Box component="canvas" ref={canvas} tabIndex={0} width={1280} height={800} aria-label={t('Screen of {name}', { name: d.name })}
         onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={() => { touch.current = null; }} onKeyDown={key} onPaste={(e) => typeText(e.clipboardData.getData('text'))}
         sx={{ display: 'block', maxWidth: '100%', maxHeight: '72vh', alignSelf: 'center', bgcolor: '#000', borderRadius: 1, touchAction: 'none', cursor: 'crosshair', '&:focus-visible': { outline: '2px solid', outlineColor: 'primary.main', outlineOffset: 2 } }} />
