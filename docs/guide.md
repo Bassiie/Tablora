@@ -41,6 +41,17 @@ Back to the [README](../README.md).
   The texts are in `server/public/i18n/`; the English text is the key. A new file there needs an entry in `LANGUAGES` in
   `web/src/i18n.js`.
 
+## Several tablets at once
+
+Tick tablets on the **Tablets** page and choose an action. You only see actions that you have permission for.
+
+- **Rename:** `{n}` becomes a number, in the order shown. You see the new names before you save them.
+- **Install app** offers the newest version of every uploaded app that is not held back. Installing and uninstalling wait for a tablet that
+  is offline. An app that is in a profile under Apps comes back after uninstalling.
+- **Send file** only works for tablets that are online, and overwrites a file with the same name. To keep a file on tablets, put it in a
+  profile.
+- Afterwards you see for each tablet what was done, or why it failed.
+
 ## Apps, files, wifi and certificates per profile
 
 - **Apps:** upload APKs under **Updates & apps** and list the package names in the profile, under Apps. Tablets install and update
