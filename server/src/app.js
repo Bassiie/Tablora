@@ -26,6 +26,7 @@ import { Software } from './software.js';
 import { Resources } from './resources.js';
 import { History } from './history.js';
 import { Groups } from './groups.js';
+import { Reports } from './reports.js';
 import { LANGUAGES, translate } from './i18n.js';
 import { HomeAssistant, testMqtt } from './mqtt.js';
 import { forwardedHttps, fromLocalNetwork } from './network.js';
@@ -221,6 +222,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     if (!can(user, id, 'control')) delete v.messages;
     return v;
   };
+  const reports = new Reports(store, auth, groups, database, deviceView);
 
   app.post('/api/logout', (req, res) => {
     const sid = auth.sid(req);
@@ -676,6 +678,17 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
   });
 
   app.get('/api/devices/:id/history', allowed(), (req, res) => res.json(history.get(req.params.id)));
+  app.get('/api/reports/:report', async (req, res) => res.json(await reports.table(req.user, req.params.report, req.query)));
+  app.get('/api/reports/:report/csv', async (req, res) => {
+    const { report } = req.params;
+    const language = LANGUAGES.includes(req.query.language) ? req.query.language : req.user.language;
+    const opened = reports.open(req.user, report, req.query);
+    log(req, 'Downloaded report', report);
+    res.set('Cache-Control', 'no-store').attachment(`tablora-${report}-${new Date().toISOString().slice(0, 10)}.csv`);
+    await pipeline(reports.csv(opened, language), res).catch((e) => {
+      if (e.code !== 'ERR_STREAM_PREMATURE_CLOSE') throw e; // the browser cancelled the download
+    });
+  });
   app.delete('/api/devices/:id/queue/:item', (req, res) => {
     const d = allow(req);
     const q = queue.list(d.id).find((x) => x.id === req.params.item);
