@@ -28,6 +28,8 @@
     <string name="cancel">Cancel</string>
     <string name="close">Close</string>
     <string name="reload">Reload page</string>
+    <string name="back">Back</string>
+    <string name="forward">Forward</string>
     <string name="to_start">To start screen</string>
     <string name="unlock">Unlock kiosk</string>
     <string name="relock">Lock kiosk again</string>
