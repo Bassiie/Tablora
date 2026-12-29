@@ -43,6 +43,7 @@ export const ACTIONS = {
   wipe: ['admin', none],
   diagnostics: ['config', none],
   'apps.list': ['apps', none],
+  'apps.describe': ['config', (a) => (a.package === undefined ? {} : { package: pkg(a.package) })],
   'apps.open': ['apps', (a) => ({ package: pkg(a.package) })],
   'apps.uninstall': ['apps', (a) => ({ package: pkg(a.package) })],
   'fs.list': ['files', (a) => ({ path: String(a.path || '') })],
@@ -50,9 +51,9 @@ export const ACTIONS = {
   'fs.delete': ['files', (a) => ({ path: text(a.path) })],
   'fs.rename': ['files', (a) => ({ path: text(a.path), to: text(a.to) })],
 };
-export const QUIET = new Set(['apps.list', 'fs.list', 'diagnostics']); // read only, not in the log
+export const QUIET = new Set(['apps.list', 'apps.describe', 'fs.list', 'diagnostics']); // read only, not in the log
 
-const TIMEOUTS = { diagnostics: 45000, locate: 50000 };
+const TIMEOUTS = { diagnostics: 45000, locate: 50000, 'apps.describe': 30000 };
 
 export function actionPermission(action) {
   if (!Object.hasOwn(ACTIONS, action)) throw new HttpError(400, 'Unknown command');

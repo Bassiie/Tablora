@@ -83,9 +83,10 @@ function Certificates({ certs }) {
 }
 
 function ProfileForm({ p }) {
-  const { schema } = useDb();
+  const { schema, devices } = useDb();
   const config = useConfig(schema, { ...defaults(schema), ...p?.config }, p?.config || {});
   const files = useRows(p?.files), wifi = useRows(p?.wifi), certs = useRows(p?.certs);
+  const [users] = useState(() => devices.filter((d) => p && d.profileIds.includes(p.id)).map((d) => d.id));
   const save = async (f) => {
     await api(p ? 'PATCH' : 'POST', p ? `profiles/${p.id}` : 'profiles', {
       name: f.get('profile-name'), config: config.read(),
@@ -105,7 +106,7 @@ function ProfileForm({ p }) {
             <Field label={t('Name')} name="profile-name" required defaultValue={p?.name} htmlInput={{ maxLength: 60 }} />
             <Dim small>{t('Only what is ticked as "Set in this profile" is part of this profile. The rest is left to the other profiles of a tablet, or to the default.')}</Dim>
           </Section>
-          <Box><ConfigFields form={config} /><Files files={files} /><Wifi wifi={wifi} /><Certificates certs={certs} /></Box>
+          <Box><ConfigFields form={config} tablets={users} /><Files files={files} /><Wifi wifi={wifi} /><Certificates certs={certs} /></Box>
           <StickyBar><Submit busy={busy}>{t('Save')}</Submit><Button href="#/profiles">{t('Cancel')}</Button></StickyBar>
         </Page>
       )}

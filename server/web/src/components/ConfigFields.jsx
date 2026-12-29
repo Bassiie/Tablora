@@ -2,13 +2,17 @@ import { memo, useCallback, useState } from 'react';
 import { Box } from '@mui/material';
 import { t } from '../i18n.js';
 import { getState, profileNames, useStore } from '../store.js';
+import { AppPermissions, AppSettings } from './AppRules.jsx';
 import { Collapsible } from './Collapsible.jsx';
 import { Check, Field, Fields } from './ui.jsx';
 
 /** Forms for tablet settings, built from the schema of the server. */
 const COMMA = ['hosts', 'packages'];
-const toText = (f, v) => (f.type === 'bool' ? v : f.type === 'links' ? v.join('\n') : COMMA.includes(f.type) ? v.join(', ') : String(v));
-const fromText = (f, v) => (f.type === 'bool' ? v : f.type === 'int' ? Number(v)
+/** Fields with a form of their own; their value is a list of rules. */
+const RULES = { appPermissions: AppPermissions, appSettings: AppSettings };
+const asIs = (f) => f.type === 'bool' || !!RULES[f.type];
+const toText = (f, v) => (asIs(f) ? v : f.type === 'links' ? v.join('\n') : COMMA.includes(f.type) ? v.join(', ') : String(v));
+const fromText = (f, v) => (asIs(f) ? v : f.type === 'int' ? Number(v)
   : f.type === 'links' ? v.split('\n').map((x) => x.trim()).filter(Boolean)
     : COMMA.includes(f.type) ? v.split(/[\s,]+/).filter(Boolean) : v.trim());
 export const defaults = (schema) => Object.fromEntries(schema.map((f) => [f.key, f.def]));
@@ -33,17 +37,19 @@ export function useConfig(schema, values, set) {
 }
 
 /** Drawn again only if something of this field changes; `language` is there for that reason. */
-const ConfigField = memo(function ConfigField({ f, text, own, origin, differs, change, choose, language }) {
+const ConfigField = memo(function ConfigField({ f, text, own, origin, differs, change, choose, language, tablets }) {
   const { db } = getState();
   const uploaded = f.key === 'requiredApps' ? [...new Set(db.releases.map((r) => r.package))].filter((p) => p !== db.agentPackage) : [];
   const help = [f.help && t(f.help).replace(/\.$/, ''), uploaded.length && t('Uploaded: {names}', { names: uploaded.join(', ') }), origin && t('Set by: {names}', { names: origin }), differs && t('Differs from the profiles')].filter(Boolean).join('. ');
   const common = { label: t(f.label), help, name: f.key };
   const htmlInput = { int: { min: f.min, max: f.max }, monthday: { pattern: '[0-9]{2}-[0-9]{2}' }, pin: { inputMode: 'numeric', pattern: '[0-9]{4,12}' } }[f.type];
   const onChange = (e) => change(f, e.target.value);
+  const Rules = RULES[f.type];
   return (
-    <Box>
+    <Box sx={Rules && { gridColumn: '1 / -1' }}>
       <Box sx={own === false ? { opacity: 0.55, '&:focus-within': { opacity: 1 } } : undefined}>
-        {f.type === 'bool' ? <Check {...common} checked={text} onChange={(e) => change(f, e.target.checked)} />
+        {Rules ? <Rules label={common.label} help={help} value={text} onChange={(v) => change(f, v)} tablets={tablets} />
+          : f.type === 'bool' ? <Check {...common} checked={text} onChange={(e) => change(f, e.target.checked)} />
           : f.type === 'choice' ? <Field {...common} value={text} onChange={onChange} options={Object.entries(f.options).map(([k, l]) => [k, t(l)])} />
             : (
               <Field {...common} value={text} onChange={onChange} htmlInput={htmlInput} type={{ int: 'number', url: 'url', time: 'time' }[f.type] || 'text'}
@@ -55,8 +61,9 @@ const ConfigField = memo(function ConfigField({ f, text, own, origin, differs, c
   );
 });
 
-/** For a tablet, `base` and `from` show which values differ from the profiles and where they come from. */
-export function ConfigFields({ form, base, from }) {
+const NONE = [];
+/** `tablets` are the ids of the tablets that these settings are for. For a tablet, `base` and `from` show which values differ from the profiles and where they come from. */
+export function ConfigFields({ form, base, from, tablets = NONE }) {
   const { db, language } = useStore();
   const { schema, texts, own, change, choose } = form;
   const groups = Object.entries(Object.groupBy(schema, (f) => f.group));
@@ -67,10 +74,10 @@ export function ConfigFields({ form, base, from }) {
   return groups.map(([g, fs]) => {
     const n = own ? fs.filter((f) => own[f.key]).length : 0;
     return (
-      <Collapsible key={g} title={t(g)} open={own ? n > 0 : g === 'Browser' || g === 'Kiosk'} note={n ? t('{count} set', { count: n }) : ''}>
+      <Collapsible key={g} lazy={fs.some((f) => RULES[f.type])} title={t(g)} open={own ? n > 0 : g === 'Browser' || g === 'Kiosk'} note={n ? t('{count} set', { count: n }) : ''}>
         <Fields>
           {fs.map((f) => (
-            <ConfigField key={f.key} f={f} text={texts[f.key]} own={own ? !!own[f.key] : undefined} origin={origin(f)} change={change} choose={choose} language={language}
+            <ConfigField key={f.key} f={f} text={texts[f.key]} own={own ? !!own[f.key] : undefined} origin={origin(f)} change={change} choose={choose} language={language} tablets={tablets}
               differs={!!base && JSON.stringify(fromText(f, texts[f.key])) !== JSON.stringify(base[f.key])} />
           ))}
         </Fields>
