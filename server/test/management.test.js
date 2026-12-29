@@ -120,6 +120,75 @@ test('two-factor authentication', async () => {
   await s.stop();
 });
 
+test('roles: a change applies right away, and own permissions never linger', async () => {
+  const dataDir = tmp('r');
+  const s = await start({ dataDir });
+  await s.login();
+  const admin = s.c.cookie;
+  const { id, ws } = await s.tablet({ battery: 50 });
+  const call = async (...a) => { const r = await s.api(...a); return { status: r.status, body: await r.json() }; };
+  for (const name of ['', '  ', 'x'.repeat(61), 5]) assert.equal((await call('POST', 'roles', { name, permissions: [] })).status, 400);
+  assert.equal((await call('POST', 'roles', { name: 'X', permissions: ['admin'] })).status, 400);
+  const role = (await call('POST', 'roles', { name: ' Helpdesk ', permissions: ['control'] })).body;
+  assert.equal(role.name, 'Helpdesk');
+  assert.equal((await call('POST', 'roles', { name: 'helpdesk', permissions: [] })).status, 409);
+  assert.equal((await call('POST', 'users', { username: 'ann', password: 'password1', devices: 'all', role: 'nope' })).status, 404);
+  const ann = (await call('POST', 'users', { username: 'ann', password: 'password1', devices: 'all', permissions: ['config', 'apps'] })).body;
+
+  await s.login({}, 'ann', 'password1');
+  const user = s.c.cookie;
+  const as = async (cookie, f) => { s.c.cookie = cookie; try { return await f(); } finally { s.c.cookie = admin; } };
+  const may = (action, body) => as(user, async () => (await s.api('POST', `devices/${id}/actions/${action}`, body)).status);
+  const seen = () => as(user, async () => (await call('GET', 'overview')).body);
+  s.c.cookie = admin;
+  assert.equal(await may('relock'), 200);
+  assert.equal(await may('reload'), 403);
+
+  // The role replaces the own permissions, also in what the server stores and shows.
+  assert.deepEqual((await call('PATCH', `users/${ann.id}`, { role: role.id, permissions: ['config'] })).body.permissions, ['control']);
+  assert.deepEqual(s.auth.get(ann.id).permissions, []);
+  assert.deepEqual([await may('relock'), await may('reload')], [403, 200]);
+  let o = await seen();
+  assert.deepEqual([o.me.permissions, o.devices[0].config, o.releases, o.roles], [['control'], undefined, [], undefined]);
+
+  // Changing the role: at once, and open screens are closed.
+  const ui = new WebSocket(`${s.base.replace('http', 'ws')}/api/ws`, { headers: { cookie: user, origin: s.base } });
+  await once(ui, 'open');
+  const closed = once(ui, 'close');
+  assert.equal((await call('PATCH', `roles/${role.id}`, { permissions: ['config'] })).status, 200);
+  assert.equal((await closed)[0], 4003);
+  assert.deepEqual([await may('relock'), await may('reload')], [200, 403]);
+  o = await seen();
+  assert.ok(o.devices[0].config);
+  assert.ok(o.profiles[0].config);
+
+  const used = await call('DELETE', `roles/${role.id}`);
+  assert.deepEqual([used.status, used.body.params], [409, { names: 'ann' }]);
+  assert.equal(await as(user, async () => (await s.api('POST', 'roles', { name: 'Mine', permissions: ['config'] })).status), 403);
+
+  // Away from the role without choosing anything: nothing is left.
+  await call('PATCH', `users/${ann.id}`, { role: null });
+  assert.deepEqual([await may('relock'), await may('reload')], [403, 403]);
+  await call('PATCH', `users/${ann.id}`, { role: role.id });
+  await call('PATCH', `users/${ann.id}`, { permissions: ['control'] });
+  assert.deepEqual([await may('relock'), await may('reload'), s.auth.get(ann.id).role], [403, 200, undefined]);
+  assert.equal((await call('DELETE', `roles/${role.id}`)).status, 200);
+
+  // A role that is missing, for example in a damaged file, grants nothing.
+  Object.assign(s.auth.get(ann.id), { role: role.id, permissions: ['control', 'config'] });
+  assert.deepEqual([await may('relock'), await may('reload')], [403, 403]);
+  const log = s.store.data.audit.map((a) => a.action);
+  for (const a of ['Created role', 'Changed role', 'Deleted role']) assert.ok(log.includes(a), a);
+  ws.terminate();
+  await s.stop();
+
+  // Data from before there were roles.
+  const old = JSON.parse(fs.readFileSync(path.join(dataDir, 'db.json'), 'utf8'));
+  delete old.roles;
+  s.store.replace(old);
+  assert.deepEqual(s.store.data.roles, []);
+});
+
 test('https with our own certificate', async () => {
   const dataDir = tmp('tls');
   const s = await start({ dataDir, tls: {}, httpsPort: 8443 });

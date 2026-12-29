@@ -8,7 +8,7 @@ import express from 'express';
 import QRCode from 'qrcode';
 import { WebSocketServer } from 'ws';
 import { Store, randomToken } from './store.js';
-import { Auth, PERMISSIONS, can } from './auth.js';
+import { Auth, PERMISSIONS } from './auth.js';
 import { AGENT_PACKAGE, Devices } from './devices.js';
 import { Enrollments } from './enrollment.js';
 import { HttpError } from './errors.js';
@@ -40,6 +40,7 @@ const INPUTS = new Set(['input.tap', 'input.path', 'input.key', 'input.text']);
 export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls, httpsPort = 8443, allowHttp = !useTls, mailDelay }) {
   const store = new Store(dataDir);
   const auth = new Auth(store);
+  const can = auth.can.bind(auth);
   await auth.init(adminPassword);
   const settings = new Settings(store);
   const tls = useTls ? new Tls(dataDir) : null;
@@ -249,14 +250,14 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     res.json({
       me: auth.view(user),
       devices: Object.keys(store.data.devices).filter((id) => can(user, id)).map((id) => deviceView(user, id)),
-      profiles: store.data.profiles.map((p) => (admin || user.permissions.includes('config') ? Resources.view(p) : { id: p.id, name: p.name })),
-      releases: admin || user.permissions.includes('apps') ? store.data.releases : [],
+      profiles: store.data.profiles.map((p) => (auth.has(user, 'config') ? Resources.view(p) : { id: p.id, name: p.name })),
+      releases: auth.has(user, 'apps') ? store.data.releases : [],
       schema: SCHEMA,
       permissions: PERMISSIONS,
       agentPackage: AGENT_PACKAGE,
       httpsUrl: settings.all.httpsUrl,
       ...(admin && store.data.setup && { setup: true }),
-      ...(admin && { users: auth.users.map(auth.view), enrollments: enrollments.views(), rollouts: store.data.rollouts, files: store.data.files }),
+      ...(admin && { users: auth.users.map((u) => auth.view(u)), roles: auth.roles, enrollments: enrollments.views(), rollouts: store.data.rollouts, files: store.data.files }),
     });
   });
 
@@ -372,6 +373,21 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     const u = auth.remove(req.params.id);
     log(req, 'Deleted user', u.username);
     kick((c) => c.userId === u.id);
+    res.json({ ok: true });
+  });
+  app.post('/api/roles', adminOnly, json, (req, res) => {
+    const r = auth.saveRole(null, req.body || {});
+    log(req, 'Created role', r.name);
+    res.json(r);
+  });
+  app.patch('/api/roles/:id', adminOnly, json, (req, res) => {
+    const r = auth.saveRole(req.params.id, req.body || {});
+    log(req, 'Changed role', r.name);
+    kick((c) => auth.users.find((u) => u.id === c.userId)?.role === r.id);
+    res.json(r);
+  });
+  app.delete('/api/roles/:id', adminOnly, (req, res) => {
+    log(req, 'Deleted role', auth.removeRole(req.params.id).name);
     res.json({ ok: true });
   });
   app.post('/api/enrollments', adminOnly, json, async (req, res) => {
