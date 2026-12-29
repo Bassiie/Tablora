@@ -52,7 +52,10 @@ function Head({ d }) {
       {up && !d.info.remote && <Note severity="warning">{t('The accessibility service is off, so the remote screen does not work. Turn it on in the Android settings under Accessibility, or from the admin menu after unlocking.')}</Note>}
       {up && d.state.setupDone === false && <Note severity="warning">{t('Permissions still have to be granted on the tablet. Kiosk mode starts after that.')}</Note>}
       {up && d.state.unlocked && (
-        <Note severity="warning" action={config && <NoteButton ok={t('Locked')} onRun={() => act(d.id, 'relock')}>{t('Lock again')}</NoteButton>}>{t('The kiosk was unlocked on the tablet with the PIN.')}</Note>
+        <Note severity="warning" action={config && <NoteButton ok={t('Locked')} onRun={() => act(d.id, 'relock')}>{t('Lock again')}</NoteButton>}>
+          {d.state.unlockedRemotely ? t('The kiosk was unlocked remotely.') : t('The kiosk was unlocked on the tablet with the PIN.')}
+          {d.state.relockAt > 0 && ` ${t('It locks again at {time}.', { time: when(d.state.relockAt) })}`}
+        </Note>
       )}
     </Stack>
   );

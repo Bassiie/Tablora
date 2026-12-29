@@ -114,6 +114,8 @@ class MdmService : Service() {
                 updateLocks()
                 main.postDelayed(motionTask, 1000)
             }
+            // The timer for locking again stands still while the tablet sleeps.
+            if (intent.action == Intent.ACTION_SCREEN_ON && Prefs.relockDue) relock()
             // Restarts the timers for the screen and for returning to the start screen.
             if (intent.action == Intent.ACTION_SCREEN_ON) KioskActivity.instance?.onUserInteraction() ?: presence.activity()
             stateSoon()
@@ -358,6 +360,14 @@ class MdmService : Service() {
             "loadUrl" -> { notLost(); KioskActivity.show(this); activity().load(a.getString("url")) }
             "screen" -> setScreen(a.getBoolean("on"))
             "relock" -> relock()
+            "unlock" -> {
+                notLost()
+                check(Prefs.kioskWanted) { "Kiosk mode is not on" }
+                val minutes = a.getLong("minutes")
+                require(minutes in 1..1440) { "Choose a time from 1 to 1440 minutes" }
+                Prefs.unlockFor(minutes)
+                KioskActivity.unlockChanged(this)
+            }
             "wipe" -> {
                 Policy.requireOwner(this)
                 // Answer first, then erase.
@@ -426,7 +436,7 @@ class MdmService : Service() {
         Policy.dpm(this).lockNow()
     }
 
-    /** Ends an unlock with the PIN. */
+    /** Ends an unlock with the PIN or from the server. */
     private fun relock() {
         Prefs.unlocked = false
         Policy.apply(this)
@@ -562,8 +572,9 @@ class MdmService : Service() {
             .put("brightness", (Settings.System.getInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS, 0) / 2.55).roundToInt())
             .put("volume", am.getStreamVolume(AudioManager.STREAM_MUSIC) * 100 / am.getStreamMaxVolume(AudioManager.STREAM_MUSIC))
             .put("locked", getSystemService(ActivityManager::class.java).lockTaskModeState == ActivityManager.LOCK_TASK_MODE_LOCKED)
-            .put("unlocked", Prefs.kioskWanted && Prefs.unlocked).put("setupDone", Prefs.setupDone)
             .put("lostAt", Prefs.lost?.at ?: 0).put("lostAlarm", LostAlarm.playing)
+            .put("unlocked", Prefs.kioskWanted && Prefs.unlocked)
+            .put("unlockedRemotely", Prefs.unlockedRemotely).put("relockAt", Prefs.relockAt).put("setupDone", Prefs.setupDone)
             .put("motion", MotionService.motion).put("motionError", MotionService.error)
             .put("near", presence.near).put("proximityError", presence.error)
             .put("currentUrl", KioskActivity.instance?.currentUrl.orEmpty())

@@ -482,11 +482,7 @@ class KioskActivity : Activity() {
 
     private fun setUnlocked(value: Boolean) {
         Prefs.unlocked = value
-        if (value) stopLockTask()
-        Policy.apply(this)
-        applyConfig()
-        MdmService.instance?.scheduleRelock()
-        MdmService.instance?.stateSoon()
+        unlockChanged(this)
     }
 
     private fun showMessage(text: String) {
@@ -505,6 +501,15 @@ class KioskActivity : Activity() {
         )
 
         fun refresh() { instance?.applyConfig() }
+
+        /** After changing [Prefs.unlocked]; also works when this screen is not open. */
+        fun unlockChanged(ctx: Context) {
+            if (Prefs.unlocked && !Prefs.kiosk) instance?.stopLockTask()
+            Policy.apply(ctx)
+            refresh()
+            MdmService.instance?.scheduleRelock()
+            MdmService.instance?.stateSoon()
+        }
 
         fun message(text: String) = instance?.showMessage(text) ?: MdmService.instance?.let { show(it, text) }
     }

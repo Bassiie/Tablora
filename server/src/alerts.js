@@ -160,7 +160,7 @@ export class Alerts {
     if (s.charging) this.unplugged.delete(id);
     else if (!this.unplugged.has(id)) this.unplugged.set(id, now);
     rule('unplugged', c.alertUnpluggedMin, !s.charging && now - this.unplugged.get(id) >= c.alertUnpluggedMin * MIN, s.charging, 'not charging for {minutes} minutes', 'charging again', { minutes: c.alertUnpluggedMin });
-    rule('unlocked', c.alertUnlocked, s.unlocked === true, !s.unlocked, 'kiosk unlocked with the PIN', 'kiosk locked again');
+    rule('unlocked', c.alertUnlocked, s.unlocked === true && !s.unlockedRemotely, !s.unlocked, 'kiosk unlocked with the PIN', 'kiosk locked again');
     if (a.update) {
       const agent = a.update.params?.package === AGENT_PACKAGE;
       if (!c.alertUpdateFailed || (agent ? !this.devices.view(id).update : now - a.update.at > KEEP)) delete a.update;
