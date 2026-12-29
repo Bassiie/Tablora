@@ -29,6 +29,8 @@ function Tile({ d, db, selected, onSelect }) {
                 <Chip size="small" variant="outlined" label={d.state.screen ? t('screen on') : t('screen off')} />
               </Row>
             ) : <Typography variant="body2">{t('Offline, last seen {time}', { time: when(d.lastSeen) })}</Typography>}
+            {d.lost && problem(d.lost.confirmed ? t('Lost mode is on') : t('Lost mode requested'), 'lost')}
+            {d.lostEnding && problem(t('Lost mode is ending'), 'lost')}
             <Dim small>{t('Profiles: {names}', { names: profileNames(db, d.profileIds) })}</Dim>
             {d.alerts.map((a, i) => problem(t(a.msg ?? a.text, a.params), i))}
             {d.compliance?.length > 0 && problem(t('Not compliant: {count} problem(s)', { count: d.compliance.length }))}

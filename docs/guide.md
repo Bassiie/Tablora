@@ -60,9 +60,39 @@ Set **Kiosk shows** to **Menu with several apps**, in the profile under Kiosk, a
 Returning from an app after inactivity needs the permission for the remote screen, because that is how Tablora sees whether someone is
 still using the app.
 
+## Restrictions
+
+Under **Restrictions** in a profile you block parts of the tablet, such as USB, Bluetooth, the hotspot, the microphone or uninstalling apps.
+An older version of the app on the tablet ignores restrictions that it does not know, so update the app first.
+
+- **Do not cut the tablet off:** blocking VPN connections also stops a VPN that is in use, and blocking roaming stops mobile data abroad.
+  If the tablet reaches the server that way, you can only undo it after giving it another connection, such as wifi.
+- **Apps from the profile** are still installed and removed when doing that by hand is blocked.
+- **Turning a restriction off** gives the choice back to the user of the tablet. What Android turned off because of it, such as Bluetooth,
+  roaming or a VPN, may have to be turned on again by hand.
+
+## Lost or stolen tablet
+
+Administrators can turn on **Lost mode** on the page of a tablet, with a message, a phone number and an alarm if you like. The tablet
+then shows only that, also after a restart. The PIN and earlier unlocks do not work, and it also locks if kiosk mode is off. Ending
+lost mode brings back the previous situation. Remote screen, restart and factory reset keep working.
+
+- **A tablet only locks, changes or unlocks once it has a connection to the server.** The request does not expire. The page shows whether
+  the tablet has confirmed it. Keep the tablet reachable: outside your network it needs a way to your server, such as a VPN.
+- It needs Device Owner, and a version of the app that knows lost mode; the page tells you if the app is too old.
+- It does not protect against a reset through the recovery menu of Android, or against someone who already has access over USB debugging.
+  To erase the data, use **Factory reset**.
+- Restoring a backup also restores which tablets are lost. Check this afterwards.
+- End lost mode, and wait for the tablet to follow, before you delete a tablet from Tablora. Otherwise it stays locked and has to be reset.
+
 ## Offline tablets, diagnostics and compliance
 
 - **Queue:** commands for an offline tablet wait at most 7 days and run once it connects. They can be cancelled on its page.
+- **Factory reset of an offline tablet:** this one never expires. It runs before all other commands as soon as the tablet connects, and is
+  repeated until the tablet confirms it. An administrator can cancel it. If the connection was lost while erasing, it can stay in the list
+  although the tablet is already empty; a tablet that is set up again is a new one and is not erased. Do not remove the tablet from Tablora
+  while the reset is waiting, because it can then no longer connect. After restoring a backup only a reset that was waiting on the server at
+  that moment remains; one that is only in the backup may have been cancelled, so it is left out, and the log mentions that.
 - **Diagnostics:** a report with checks, network details and the log of the app, and charts of the past week.
 - **Compliance:** turn it on in the profile. Problems show up on the Compliance page, in Home Assistant and, if you like, by e-mail.
 

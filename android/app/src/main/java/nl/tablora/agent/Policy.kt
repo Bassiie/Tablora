@@ -36,6 +36,7 @@ object Policy {
     fun requireOwner(ctx: Context) = check(isOwner(ctx)) { "The app is not Device Owner" }
 
     fun apply(ctx: Context) {
+        LostAlarm.sync(ctx)
         Setup.check(ctx)
         enableRemote(ctx)
         rotate(ctx)
@@ -43,17 +44,18 @@ object Policy {
         val dpm = dpm(ctx)
         val admin = admin(ctx)
         val kiosk = Prefs.kiosk
+        val lost = Prefs.lost != null
         val home = ComponentName(ctx, "${ctx.packageName}.HomeAlias")
 
         for (p in listOf(Manifest.permission.POST_NOTIFICATIONS, Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)) {
             dpm.setPermissionGrantState(admin, ctx.packageName, p, DevicePolicyManager.PERMISSION_GRANT_STATE_GRANTED)
         }
-        dpm.setLockTaskPackages(admin, if (kiosk) (listOf(ctx.packageName) + Prefs.allowedApps).toTypedArray() else emptyArray())
+        dpm.setLockTaskPackages(admin, if (kiosk) (listOf(ctx.packageName) + if (lost) emptyList() else Prefs.allowedApps).toTypedArray() else emptyArray())
         var features = DevicePolicyManager.LOCK_TASK_FEATURE_NONE
         // Without a home button you cannot get back from another app.
-        if (Prefs.launcher || Prefs.allowedApps.isNotEmpty()) features = features or DevicePolicyManager.LOCK_TASK_FEATURE_HOME
-        if (Prefs.showStatusBar) features = features or DevicePolicyManager.LOCK_TASK_FEATURE_SYSTEM_INFO
-        if (Prefs.powerMenu) features = features or DevicePolicyManager.LOCK_TASK_FEATURE_GLOBAL_ACTIONS
+        if (!lost && (Prefs.launcher || Prefs.allowedApps.isNotEmpty())) features = features or DevicePolicyManager.LOCK_TASK_FEATURE_HOME
+        if (!lost && Prefs.showStatusBar) features = features or DevicePolicyManager.LOCK_TASK_FEATURE_SYSTEM_INFO
+        if (!lost && Prefs.powerMenu) features = features or DevicePolicyManager.LOCK_TASK_FEATURE_GLOBAL_ACTIONS
         dpm.setLockTaskFeatures(admin, features)
         ctx.packageManager.setComponentEnabledSetting(
             home,
@@ -69,7 +71,7 @@ object Policy {
             dpm.addPersistentPreferredActivity(admin, filter, home)
         }
         dpm.setKeyguardDisabled(admin, kiosk)
-        dpm.setStatusBarDisabled(admin, kiosk && !Prefs.showStatusBar)
+        dpm.setStatusBarDisabled(admin, kiosk && (lost || !Prefs.showStatusBar))
         device(ctx, dpm, admin)
     }
 
@@ -80,15 +82,53 @@ object Policy {
         "blockInstall" to UserManager.DISALLOW_INSTALL_APPS,
         "blockWifiConfig" to UserManager.DISALLOW_CONFIG_WIFI,
         "blockDebugging" to UserManager.DISALLOW_DEBUGGING_FEATURES,
+        "blockUninstall" to UserManager.DISALLOW_UNINSTALL_APPS,
+        "blockUnknownSources" to UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES_GLOBALLY,
+        "blockMicrophone" to UserManager.DISALLOW_UNMUTE_MICROPHONE,
+        "blockBluetooth" to UserManager.DISALLOW_BLUETOOTH,
+        "blockBluetoothConfig" to UserManager.DISALLOW_CONFIG_BLUETOOTH,
+        "blockTethering" to UserManager.DISALLOW_CONFIG_TETHERING,
+        "blockMobileConfig" to UserManager.DISALLOW_CONFIG_MOBILE_NETWORKS,
+        "blockRoaming" to UserManager.DISALLOW_DATA_ROAMING,
+        "blockAirplaneMode" to UserManager.DISALLOW_AIRPLANE_MODE,
+        "blockVpnConfig" to UserManager.DISALLOW_CONFIG_VPN,
+        "blockExternalMedia" to UserManager.DISALLOW_MOUNT_PHYSICAL_MEDIA,
     )
 
-    private fun device(ctx: Context, dpm: DevicePolicyManager, admin: ComponentName) {
+    /** One restriction that a tablet refuses must not hold up the others. */
+    @Synchronized
+    private fun restrict(dpm: DevicePolicyManager, admin: ComponentName) {
         val active = dpm.getUserRestrictions(admin)
         for ((key, restriction) in restrictions) {
             val want = Prefs.blocked(key)
-            if (want && !active.getBoolean(restriction)) dpm.addUserRestriction(admin, restriction)
-            if (!want && active.getBoolean(restriction)) dpm.clearUserRestriction(admin, restriction)
+            try {
+                if (want && !active.getBoolean(restriction)) dpm.addUserRestriction(admin, restriction)
+                if (!want && active.getBoolean(restriction)) dpm.clearUserRestriction(admin, restriction)
+            } catch (e: Exception) {
+                Log.w(TAG, "Android refused the restriction $key: ${e.message}")
+            }
         }
+    }
+
+    /**
+     * Android applies "no installing" and "no uninstalling" to the Device Owner as well. It checks them
+     * during the call that starts the work, so lifting them for that moment is enough.
+     */
+    @Synchronized
+    fun <T> withoutRestriction(ctx: Context, restriction: String, block: () -> T): T {
+        val dpm = dpm(ctx)
+        val admin = admin(ctx)
+        if (!isOwner(ctx) || !dpm.getUserRestrictions(admin).getBoolean(restriction)) return block()
+        dpm.clearUserRestriction(admin, restriction)
+        try {
+            return block()
+        } finally {
+            dpm.addUserRestriction(admin, restriction)
+        }
+    }
+
+    private fun device(ctx: Context, dpm: DevicePolicyManager, admin: ComponentName) {
+        restrict(dpm, admin)
         if (dpm.getCameraDisabled(admin) != Prefs.blocked("blockCamera")) dpm.setCameraDisabled(admin, Prefs.blocked("blockCamera"))
         // Prevents force stopping and app standby.
         dpm.setUserControlDisabledPackages(admin, listOf(ctx.packageName))
@@ -172,6 +212,7 @@ object Policy {
     fun release(ctx: Context) {
         requireOwner(ctx)
         // Undo all restrictions first, otherwise they stay behind without an administrator.
+        Prefs.setLost(null)
         Prefs.config = JSONObject().put("url", Prefs.url).put("pin", Prefs.pin)
         apply(ctx)
         dpm(ctx).setUserControlDisabledPackages(admin(ctx), emptyList())

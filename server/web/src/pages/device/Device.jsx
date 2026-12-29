@@ -7,6 +7,7 @@ import { Apps } from './Apps.jsx';
 import { Config } from './Config.jsx';
 import { Diagnostics } from './Diagnostics.jsx';
 import { Files } from './Files.jsx';
+import { LostNotes } from './Lost.jsx';
 import { Overview } from './Overview.jsx';
 import { Screen } from './Screen.jsx';
 
@@ -28,6 +29,7 @@ function Head({ d }) {
         <Typography variant="h5" component="h1" sx={{ display: 'flex', alignItems: 'center', overflowWrap: 'anywhere' }}><Dot on={up} />{d.name}</Typography>
         <Dim>{up ? t('Online') : t('Offline, last seen {time}', { time: when(d.lastSeen) })}</Dim>
       </Row>
+      <LostNotes d={d} />
       {d.install && <Note>{t(d.install.msg, d.install.params)}</Note>}
       {d.alerts.map((a, i) => <Note key={i} severity="error">{t(a.msg ?? a.text, a.params)} ({t('since {time}', { time: when(a.at) })})</Note>)}
       {d.compliance?.length > 0 && (
@@ -36,8 +38,9 @@ function Head({ d }) {
         </Note>
       )}
       {d.queue.map((q) => (
-        <Note key={q.id} action={<NoteButton ok={t('Cancelled')} onRun={() => api('DELETE', `devices/${d.id}/queue/${q.id}`)}>{t('Cancel')}</NoteButton>}>
+        <Note key={q.id} severity={q.action === 'wipe' ? 'warning' : undefined} action={(q.action !== 'wipe' || db.me.admin) && <NoteButton ok={t('Cancelled')} confirm={q.action === 'wipe' && t('Cancel the factory reset of {name}? The tablet will then not be erased.', { name: d.name })} onRun={() => api('DELETE', `devices/${d.id}/queue/${q.id}`)}>{t('Cancel')}</NoteButton>}>
           {t('In the queue:')} {t(COMMANDS[q.action] || q.action)}{q.package ? ` ${q.package}` : ''}, {q.by}, {when(q.at)}
+          {q.action === 'wipe' && `. ${t('Waits without an end date until the tablet is erased.')}`}{q.error && ` ${t('Last attempt failed: {reason}', { reason: q.error })}`}
         </Note>
       ))}
       {up && d.state.motionError && <Note severity="warning">{t('Motion detection does not work:')} {t(d.state.motionError)}</Note>}
