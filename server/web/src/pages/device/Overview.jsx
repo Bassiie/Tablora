@@ -5,6 +5,7 @@ import { Facts, Field, Row, RunButton, Section } from '../../components/ui.jsx';
 import { size, t, when } from '../../i18n.js';
 import { may, useDb } from '../../store.js';
 import { Lost } from './Lost.jsx';
+import { Messages } from './Messages.jsx';
 
 function Status({ d }) {
   const s = d.state, i = d.info;
@@ -57,7 +58,6 @@ function Unlock({ d }) {
 
 export function Overview({ d }) {
   const db = useDb();
-  const [text, setText] = useState('');
   const button = (label, action, args) => <RunButton onRun={() => act(d.id, action, args)}>{label}</RunButton>;
   return (
     <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(320px, 100%), 1fr))', gap: 2, alignItems: 'start' }}>
@@ -74,15 +74,7 @@ export function Overview({ d }) {
         </Section>
       )}
       {may(db, 'config') && d.config?.kiosk && <Unlock d={d} />}
-      {may(db, 'control') && (
-        <Section title={t('Message')}>
-          <Field label={t('Text')} value={text} onChange={(e) => setText(e.target.value)} htmlInput={{ maxLength: 1000 }} />
-          <Row>
-            <RunButton ok={t('Sent')} onRun={() => act(d.id, 'message', { text })}>{t('Show')}</RunButton>
-            <RunButton ok={t('Sent')} onRun={() => act(d.id, 'speak', { text })}>{t('Speak')}</RunButton>
-          </Row>
-        </Section>
-      )}
+      {may(db, 'control') && <Messages d={d} />}
       {db.me.admin && <Lost key={d.lost?.at} d={d} />}
     </Box>
   );
