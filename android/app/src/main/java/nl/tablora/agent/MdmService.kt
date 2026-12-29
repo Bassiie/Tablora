@@ -92,6 +92,7 @@ class MdmService : Service() {
     }
 
     val isWatched get() = watching
+    val connected get() = open
     private lateinit var presence: Presence
 
     /** Someone is there: seen by the camera, or a touch. May be called from any thread. */
@@ -491,10 +492,7 @@ class MdmService : Service() {
 
     /** Only switch when the server answers on the new address and knows this tablet. */
     private fun moveServer(url: String, pin: String) {
-        val req = Request.Builder().url("$url/device/ping").header("Authorization", Prefs.credentials).build()
-        Net.client(pin).newBuilder().readTimeout(10, TimeUnit.SECONDS).build().newCall(req).execute().use { r ->
-            check(r.isSuccessful && JSONObject(r.body!!.string()).optBoolean("ok")) { "The server answers ${r.code} at $url" }
-        }
+        Net.ping(url, pin)
         Prefs.move(url, pin)
         main.postDelayed({ newClients(); backoffMs = 1000; reconnect(0) }, 1000)
     }
@@ -580,7 +578,7 @@ class MdmService : Service() {
         .put("files", Environment.isExternalStorageManager()).put("proximity", presence.hasSensor)
         .put("sdk", Build.VERSION.SDK_INT).put("patch", Build.VERSION.SECURITY_PATCH)
         .put("adb", Settings.Global.getInt(contentResolver, Settings.Global.ADB_ENABLED, 0) == 1)
-        .put("features", JSONArray(listOf("sync", "lost", "messages", "location"))).put("packages", packages())
+        .put("features", JSONArray(listOf("sync", "lost", "messages", "location", "network"))).put("packages", packages())
 
     /** Version per app, without the apps that came with the tablet unless they are updated or required. */
     private fun packages() = JSONObject().also { o ->
@@ -613,6 +611,7 @@ class MdmService : Service() {
             .put("near", presence.near).put("proximityError", presence.error)
             .put("currentUrl", KioskActivity.instance?.currentUrl.orEmpty())
             .put("ip", ip)
+            .put("networkProblems", NetworkPolicy.problems()).put("networkTrial", NetworkPolicy.onTrial)
             .put("wifiRssi", getSystemService(WifiManager::class.java).connectionInfo.rssi)
             .put("storageFree", disk.availableBytes).put("storageTotal", disk.totalBytes)
             .put("ramFree", ram.availMem).put("ramTotal", ram.totalMem)

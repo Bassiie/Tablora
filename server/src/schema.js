@@ -70,6 +70,21 @@ export const SCHEMA = [
     { key: 'locationEnabled', type: 'bool', def: false, label: 'Report the location of the tablet', help: 'Turns on location in Android as well. Only users with permission for it see where the tablet is. A lost tablet always reports its location.' },
     { key: 'locationIntervalMin', type: 'int', def: 15, min: 1, max: 1440, label: 'Report the location every (minutes)', help: 'More often uses more battery' },
   ]),
+  ...G('Network', [
+    { key: 'vpnPackage', type: 'package', def: '', label: 'VPN app that is always on', help: 'Package name. The VPN has to be set up in that app, which you can install under Apps. Empty is off.' },
+    { key: 'vpnLockdown', type: 'bool', def: false, label: 'No network without the VPN', help: 'Except for Tablora itself, with the web pages in the kiosk. Otherwise you could not manage the tablet when the VPN does not work.' },
+    { key: 'proxyMode', type: 'choice', def: 'none', options: { none: 'No proxy', host: 'Address and port', pac: 'Automatic, with a PAC file' }, label: 'Proxy', help: 'Applies to the start page and most apps, but an app may ignore it. Tablora itself connects to this server directly, and only tries the proxy if that fails.' },
+    { key: 'proxyHost', type: 'host', def: '', label: 'Address of the proxy', help: 'Host name or IP address' },
+    { key: 'proxyPort', type: 'int', def: 8080, min: 1, max: 65535, label: 'Port of the proxy' },
+    { key: 'proxyExclude', type: 'wildcards', def: [], label: 'Not through the proxy', help: 'Host names, separated by commas, for example *.example.com. Only for a proxy with an address and port.' },
+    { key: 'proxyPac', type: 'url', def: '', label: 'Address of the PAC file' },
+    { key: 'wifiMinSecurity', type: 'choice', def: 'any', options: { any: 'Any network', personal: 'Networks with a password', enterprise: 'Networks with a business login (enterprise)' }, label: 'Lowest security of wifi', help: 'The tablet does not connect to a network that is less secure' },
+    { key: 'wifiPolicy', type: 'choice', def: 'any', options: { any: 'All networks', allow: 'Only the networks below', deny: 'All except the networks below' }, label: 'Wifi networks the tablet may use' },
+    { key: 'wifiSsids', type: 'ssids', def: [], label: 'Names of these wifi networks', help: 'One per line, with the same capitals. Do not forget the network that the tablet uses now.' },
+    { key: 'wifiKeepOn', type: 'bool', def: false, label: 'Keep wifi on', help: 'Nobody can turn off wifi on the tablet' },
+    { key: 'dnsMode', type: 'choice', def: 'default', options: { default: 'Tablet decides', automatic: 'Automatic', host: 'Use the server below' }, label: 'Private DNS', help: 'Encrypts looking up addresses' },
+    { key: 'dnsHost', type: 'host', def: '', label: 'Private DNS server', help: 'Host name, for example dns.example.com. The server has to support DNS over TLS and also know the names in your own network.' },
+  ]),
   ...G('Tablet', [
     { key: 'timeZone', type: 'zone', def: '', label: 'Time zone', help: 'For example Europe/Amsterdam. Empty lets the tablet choose.' },
     { key: 'speechLanguage', type: 'lang', def: 'en-US', label: 'Language for spoken text', help: 'For example en-US or nl-NL' },
@@ -86,7 +101,7 @@ export const SCHEMA = [
   ...G('Compliance', [
     { key: 'complyEnabled', type: 'bool', def: true, label: 'Check compliance' },
     { key: 'complyAgent', type: 'bool', def: true, label: 'MDM app must be up to date' },
-    { key: 'complyApps', type: 'bool', def: true, label: 'Apps, files, wifi and certificates must match the profile' },
+    { key: 'complyApps', type: 'bool', def: true, label: 'Apps, files, wifi, certificates and network settings must match the profile' },
     { key: 'complyPermissions', type: 'bool', def: true, label: 'Device Owner and permissions must be in order' },
     { key: 'complyKiosk', type: 'bool', def: true, label: 'Kiosk must be locked when it is on' },
     { key: 'complySecure', type: 'bool', def: false, label: 'Connection must be encrypted (https)' },
@@ -122,7 +137,7 @@ export const SCHEMA = [
     { key: 'blockMobileConfig', type: 'bool', def: false, label: 'Block changing mobile network settings', help: 'Check first that mobile data is on if the tablet depends on it' },
     { key: 'blockRoaming', type: 'bool', def: false, label: 'Block mobile data while roaming', help: 'A tablet without wifi then loses the connection to this server while roaming' },
     { key: 'blockAirplaneMode', type: 'bool', def: false, label: 'Block airplane mode' },
-    { key: 'blockVpnConfig', type: 'bool', def: false, label: 'Block VPN connections and settings', help: 'Also stops a VPN that is in use. Do not turn this on if the tablet reaches this server through a VPN.' },
+    { key: 'blockVpnConfig', type: 'bool', def: false, label: 'Block VPN connections and settings', help: 'Also stops a VPN that is in use. Do not turn this on if the tablet reaches this server through a VPN. The VPN app under Network keeps working.' },
     { key: 'blockExternalMedia', type: 'bool', def: false, label: 'Block SD cards and USB storage' },
   ]),
 ];
@@ -147,6 +162,8 @@ const dayOfYear = (v) => {
   const t = new Date(Date.UTC(2001, m - 1, d));
   return t.getUTCMonth() === m - 1 && t.getUTCDate() === d ? (t - Date.UTC(2001, 0, 1)) / 86400_000 : NaN;
 };
+/** Name of a wifi network. */
+export const ssidOk = (v) => typeof v === 'string' && !!v && Buffer.byteLength(v) <= 32 && !/["\0-\x1f]/.test(v);
 const TYPES = {
   bool: (v) => typeof v === 'boolean',
   int: (v, f) => Number.isInteger(v) && v >= f.min && v <= f.max,
@@ -158,7 +175,11 @@ const TYPES = {
   monthday: (v) => typeof v === 'string' && (v === '' || (/^\d\d-\d\d$/.test(v) && !Number.isNaN(dayOfYear(v)))),
   lang: str(/^[a-z]{2,3}(-[A-Z]{2})?$/),
   zone: zoneOk,
+  package: str(/^\w+(\.\w+)+$/),
   packages: list(/^\w+(\.\w+)+$/),
+  host: str(/^(?=.{1,253}$)[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/i),
+  wildcards: list(/^(\*\.)?[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/i),
+  ssids: (v) => Array.isArray(v) && v.length <= 50 && v.every(ssidOk),
   hosts: list(/^[a-z0-9.-]{1,253}$/i),
   links: list(/^[^|\r\n]{1,40}\|\s*https?:\/\/[^\s|]{1,1000}$/i),
 };
@@ -173,12 +194,23 @@ export function validateConfig(patch) {
   return patch;
 }
 
-/** Rules that involve more than one setting; `c` is the complete configuration. */
-export function validateCombination(c) {
+/** Rules that involve more than one setting; `c` is the complete configuration, `wifi` holds the networks that the tablet gets. */
+export function validateCombination(c, wifi = []) {
   if (!c.freezeFrom !== !c.freezeUntil) throw new HttpError(400, 'Fill in both dates for the period without updates');
   // Android refuses longer periods.
   if (c.freezeFrom && (dayOfYear(c.freezeUntil) - dayOfYear(c.freezeFrom) + 365) % 365 >= 90) throw new HttpError(400, 'The period without updates can be at most 90 days');
   if (c.systemUpdates === 'windowed' && c.updateFrom === c.updateUntil) throw new HttpError(400, 'Start and end of the update window must differ');
   const both = c.requiredApps.find((p) => c.removedApps.includes(p) || c.hiddenApps.includes(p));
   if (both) throw new HttpError(400, '{package} cannot be both installed and removed or hidden', { params: { package: both } });
+  if (c.vpnLockdown && !c.vpnPackage) throw new HttpError(400, 'Choose a VPN app, or allow the network without the VPN');
+  if (c.vpnPackage && [...c.removedApps, ...c.hiddenApps].includes(c.vpnPackage)) throw new HttpError(400, 'VPN app {app} cannot be removed or hidden', { params: { app: c.vpnPackage } });
+  if (c.proxyMode === 'host' && !c.proxyHost) throw new HttpError(400, 'Fill in the address of the proxy');
+  if (c.proxyMode === 'pac' && !c.proxyPac) throw new HttpError(400, 'Fill in the address of the PAC file');
+  if (c.dnsMode === 'host' && !c.dnsHost) throw new HttpError(400, 'Fill in the private DNS server');
+  if (c.wifiPolicy !== 'any' && !c.wifiSsids.length) throw new HttpError(400, 'Fill in the names of the wifi networks');
+  // Android also applies these rules to the networks that we add.
+  for (const { ssid, security } of wifi) {
+    if (c.wifiPolicy !== 'any' && c.wifiSsids.includes(ssid) !== (c.wifiPolicy === 'allow')) throw new HttpError(400, 'Wifi network {ssid} is not allowed by the settings under Network', { params: { ssid } });
+    if (c.wifiMinSecurity === 'enterprise' || (c.wifiMinSecurity === 'personal' && security === 'open')) throw new HttpError(400, 'Wifi network {ssid} is less secure than the settings under Network allow', { params: { ssid } });
+  }
 }

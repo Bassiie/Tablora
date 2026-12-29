@@ -13,8 +13,8 @@ export async function setLanguage(code) {
 }
 
 const look = (s) => (Object.hasOwn(words, s) ? words[s] : s);
-/** Translates and fills in {name}; {$name} is itself translated first. */
-export const t = (text, params = {}) => look(String(text ?? '')).replace(/\{(\$?\w+)\}/g, (all, k) => (params[k] === undefined ? all : k[0] === '$' ? look(String(params[k])) : String(params[k])));
+/** Translates and fills in {name}; {$name} is itself translated first, and can use the other parameters. */
+export const t = (text, params = {}) => look(String(text ?? '')).replace(/\{(\$?\w+)\}/g, (all, k) => (params[k] === undefined ? all : k[0] === '$' ? t(params[k], { ...params, [k]: undefined }) : String(params[k])));
 /** Marks a text that is translated later with t(), so that the tests find it. */
 export const msg = (text) => text;
 
