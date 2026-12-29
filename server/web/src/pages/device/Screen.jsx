@@ -1,7 +1,7 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Box, Button } from '@mui/material';
 import { act } from '../../api.js';
-import { Dim, Note, Page, Row, RunButton } from '../../components/ui.jsx';
+import { Dim, Field, Note, Page, Row, RunButton, Section } from '../../components/ui.jsx';
 import { t } from '../../i18n.js';
 import { send, watchScreen } from '../../session.js';
 
@@ -15,6 +15,25 @@ const position = (e) => {
   const clamp = (v) => Math.min(1, Math.max(0, v));
   return [clamp((e.clientX - r.left) / r.width), clamp((e.clientY - r.top) / r.height)];
 };
+
+/** The text only exists in this form; it is not stored anywhere. */
+function Clipboard({ d }) {
+  const [text, setText] = useState('');
+  if (!d.info.features?.includes('clipboard')) return null;
+  return (
+    <Section title={t('Clipboard')}>
+      {d.config && !d.config.remoteClipboard ? <Dim small>{t('Turned off. You can allow the clipboard under Settings, Remote management.')}</Dim> : (
+        <>
+          <Field label={t('Text')} multiline minRows={2} maxRows={10} fullWidth value={text} onChange={(e) => setText(e.target.value)} htmlInput={{ maxLength: 50000 }} help={t('The tablet hides the preview of a text that you send. Texts that an app marked as secret cannot be fetched.')} />
+          <Row>
+            <RunButton disabled={!d.online || !text} ok={t('The text is on the clipboard of the tablet')} onRun={() => act(d.id, 'clipboard.set', { text })}>{t('Send to tablet')}</RunButton>
+            <RunButton disabled={!d.online} onRun={async () => setText((await act(d.id, 'clipboard.get')).data)}>{t('Get from tablet')}</RunButton>
+          </Row>
+        </>
+      )}
+    </Section>
+  );
+}
 
 export function Screen({ d }) {
   const canvas = useRef(null);
@@ -70,6 +89,7 @@ export function Screen({ d }) {
       <Box component="canvas" ref={canvas} tabIndex={0} width={1280} height={800} aria-label={t('Screen of {name}', { name: d.name })}
         onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={() => { touch.current = null; }} onKeyDown={key} onPaste={(e) => typeText(e.clipboardData.getData('text'))}
         sx={{ display: 'block', maxWidth: '100%', maxHeight: '72vh', alignSelf: 'center', bgcolor: '#000', borderRadius: 1, touchAction: 'none', cursor: 'crosshair', '&:focus-visible': { outline: '2px solid', outlineColor: 'primary.main', outlineOffset: 2 } }} />
+      <Clipboard d={d} />
     </Page>
   );
 }

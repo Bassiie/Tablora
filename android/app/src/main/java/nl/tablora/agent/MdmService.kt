@@ -67,7 +67,7 @@ class MdmService : Service() {
     private var generation = 0
     private var backoffMs = 1000L
     private var ip = ""
-    private var watching = false
+    @Volatile private var watching = false
     private var tts: TextToSpeech? = null
     private lateinit var cpuLock: PowerManager.WakeLock
     private lateinit var wifiLock: WifiManager.WifiLock
@@ -444,6 +444,7 @@ class MdmService : Service() {
                 if (Prefs.remoteNotice) Toast.makeText(this, R.string.being_watched, Toast.LENGTH_LONG).show()
             }
             "screen.stop" -> stopWatching()
+            "clipboard.set" -> { clipboard(); Clipboard.set(this, a.getString("text")) }
             "screen.black" -> {
                 val on = a.getBoolean("on")
                 if (on) {
@@ -520,6 +521,7 @@ class MdmService : Service() {
         "apps.list" -> apps()
         "apps.describe" -> if (a.has("package")) AppPolicy.describe(this, a.getString("package")) else AppPolicy.apps(this)
         "locate" -> Locations.now(this)
+        "clipboard.get" -> Clipboard.get(clipboard())
         "attest" -> Attestation.run(this, a.getString("challenge"))
         "diagnostics" -> Diagnostics.run(this, http)
         "sync" -> Sync.run(this, a) { id, file -> call(request("files/$id").build()) { r -> file.outputStream().use { r.body!!.byteStream().copyTo(it) } } }
@@ -578,6 +580,13 @@ class MdmService : Service() {
         }
     }
 
+    /** The clipboard belongs to the remote screen, so it is only available while someone is watching. */
+    private fun clipboard(): RemoteService {
+        check(Prefs.remoteClipboard) { "The clipboard is turned off in the settings" }
+        check(watching) { "Nobody is watching this tablet" }
+        return RemoteService.instance ?: error("The accessibility service is off on the tablet")
+    }
+
     private fun stopWatching() {
         watching = false
         RemoteService.instance?.stopCapture()
@@ -599,7 +608,7 @@ class MdmService : Service() {
         .put("files", Environment.isExternalStorageManager()).put("proximity", presence.hasSensor)
         .put("sdk", Build.VERSION.SDK_INT).put("patch", Build.VERSION.SECURITY_PATCH)
         .put("adb", Settings.Global.getInt(contentResolver, Settings.Global.ADB_ENABLED, 0) == 1)
-        .put("features", JSONArray(listOf("sync", "lost", "messages", "location", "appPolicy", "attestation", "network", "look") + if (Build.VERSION.SDK_INT >= 34) listOf("blackScreen") else emptyList())).put("packages", packages())
+        .put("features", JSONArray(listOf("sync", "lost", "messages", "location", "appPolicy", "attestation", "network", "look", "clipboard") + if (Build.VERSION.SDK_INT >= 34) listOf("blackScreen") else emptyList())).put("packages", packages())
 
     /** Version per app, without the apps that came with the tablet unless they are updated or required. */
     private fun packages() = JSONObject().also { o ->
@@ -658,7 +667,7 @@ class MdmService : Service() {
 
     companion object {
         private const val TAG = "Tablora"
-        private val BACKGROUND = setOf("sync", "diagnostics", "locate", "server", "apps.list", "apps.describe", "fs.list", "fs.mkdir", "fs.delete", "fs.rename", "fs.send", "fs.receive", "install", "attest")
+        private val BACKGROUND = setOf("sync", "diagnostics", "locate", "server", "apps.list", "apps.describe", "fs.list", "fs.mkdir", "fs.delete", "fs.rename", "fs.send", "fs.receive", "install", "attest", "clipboard.get")
         @Volatile var instance: MdmService? = null
 
         fun start(ctx: Context, restart: Boolean = false) {
