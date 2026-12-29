@@ -6,18 +6,19 @@ import { api, reload, useRun } from '../api.js';
 import { Check, DataTable, Dim, Field, Fields, Form, IconAction, Note, Page, PageTitle, Row, Section, Submit } from '../components/ui.jsx';
 import { msg, t, weekday, when } from '../i18n.js';
 import { byName, go, groupNames, newId, useDb, useRoute } from '../store.js';
-import { PROBLEMS, STEPS } from '../workflows.js';
+import { CROSSINGS, PROBLEMS, STEPS } from '../workflows.js';
 
 const DAYS = [1, 2, 3, 4, 5, 6, 7];
 const MAX = 10;
 const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 const number = (v) => (String(v ?? '').trim() ? Number(v) : null);
 
-/** The list of moments has one entry for a fixed time, and two for every kind of problem. */
-const moments = () => [['time', t('At a fixed time')], ...Object.entries(PROBLEMS).flatMap(([k, [start, end]]) => [[`${k} start`, t(start)], [`${k} end`, t(end)]])];
-const moment = (w) => (w.trigger.type === 'time'
-  ? t('{days} at {time}', { days: w.trigger.days.length === 7 ? t('Every day') : w.trigger.days.map((d) => weekday(d, 'short')).join(', '), time: w.trigger.at })
-  : t(PROBLEMS[w.trigger.kind][w.trigger.phase === 'start' ? 0 : 1]));
+/** The list of moments has one entry for a fixed time, and two for areas and every kind of problem. */
+const moments = () => [['time', t('At a fixed time')], ...Object.entries(PROBLEMS).flatMap(([k, [start, end]]) => [[`${k} start`, t(start)], [`${k} end`, t(end)]]), ...Object.entries(CROSSINGS).map(([k, text]) => [`area ${k}`, t(text)])];
+const areaName = (db, id) => db.areas.find((a) => a.id === id)?.name || '';
+const moment = (db, { trigger: r }) => (r.type === 'time'
+  ? t('{days} at {time}', { days: r.days.length === 7 ? t('Every day') : r.days.map((d) => weekday(d, 'short')).join(', '), time: r.at })
+  : r.type === 'area' ? `${t(CROSSINGS[r.phase])}: ${areaName(db, r.area)}` : t(PROBLEMS[r.kind][r.phase === 'start' ? 0 : 1]));
 
 /** Actions with a key, so that moving them keeps the fields right. `value` is a text while typing. */
 const step = (a) => ({ key: newId(), type: 'message', text: '', top: false, value: '', profile: '', message: '', phone: '', alarm: false, ...a });
@@ -57,23 +58,28 @@ function Step({ a, i, last, onChange, onMove, onRemove }) {
 
 function WorkflowForm({ w }) {
   const db = useDb();
-  const [at, setAt] = useState(!w ? 'offline start' : w.trigger.type === 'time' ? 'time' : `${w.trigger.kind} ${w.trigger.phase}`);
+  const [at, setAt] = useState(!w ? 'offline start' : w.trigger.type === 'time' ? 'time' : `${w.trigger.kind || 'area'} ${w.trigger.phase}`);
+  const [area, setArea] = useState(w?.trigger.area || '');
   const [all, setAll] = useState(!w || w.groups === 'all');
   const [groups, setGroups] = useState(w && w.groups !== 'all' ? w.groups : []);
   const [steps, setSteps] = useState(() => (w?.actions || [{}]).map(step));
   const time = at === 'time';
   const [kind, phase] = at.split(' ');
+  const crossing = kind === 'area';
   const change = (key, patch) => setSteps((list) => list.map((a) => (a.key === key ? { ...a, ...patch } : a)));
   const up = (i) => setSteps((list) => list.with(i - 1, list[i]).with(i, list[i - 1]));
 
   const targets = db.devices.filter((d) => all || d.groups.some((g) => groups.includes(g)));
-  const blind = time ? [] : targets.filter((d) => !d.config?.[PROBLEMS[kind][2]]);
+  const blind = time ? [] : targets.filter((d) => (crossing ? !d.lost && !d.config?.locationEnabled : !d.config?.[PROBLEMS[kind][2]]));
+  const where = crossing && db.areas.find((a) => a.id === area);
+  const elsewhere = where && where.groups !== 'all' ? targets.filter((d) => !d.groups.some((g) => where.groups.includes(g))) : [];
+  const names = (list) => byName(list).map((d) => d.name).join(', ');
   const useless = at === 'offline start' ? [...new Set(steps.filter((a) => STEPS[a.type].online).map((a) => t(STEPS[a.type].label)))] : [];
 
   const save = async (f) => {
     const body = {
       name: f.get('workflow-name'), groups: all ? 'all' : groups,
-      trigger: time ? { type: 'time', at: f.get('at'), days: f.getAll('day').map(Number), zone } : { type: 'problem', kind, phase },
+      trigger: time ? { type: 'time', at: f.get('at'), days: f.getAll('day').map(Number), zone } : crossing ? { type: 'area', area, phase } : { type: 'problem', kind, phase },
       ...(!time && { minutes: number(f.get('minutes')), cooldown: number(f.get('cooldown')) }),
       actions: steps.map(({ key, ...a }) => ({ ...a, value: number(a.value) })),
     };
@@ -102,9 +108,15 @@ function WorkflowForm({ w }) {
                 </>
               ) : (
                 <>
-                  {blind.length > 0 && <Note severity="warning">{t('Tablora does not watch for this on: {names}. Turn it on in the profile or the tablet, under Alerts.', { names: byName(blind).map((d) => d.name).join(', ') })}</Note>}
+                  {crossing && (db.areas.length
+                    ? <Field label={t('Area')} value={area} onChange={(e) => setArea(e.target.value)} options={[['', t('Choose an area')], ...byName(db.areas).map((a) => [a.id, a.name])]} />
+                    : <Note severity="warning" action={<Button color="inherit" href="#/areas/new">{t('New area')}</Button>}>{t('There are no areas yet. Make one first.')}</Note>)}
+                  {elsewhere.length > 0 && <Note severity="warning">{t('This area is not used for: {names}. Change the groups of the area or of this workflow.', { names: names(elsewhere) })}</Note>}
+                  {blind.length > 0 && <Note severity="warning">{crossing
+                    ? t('These tablets do not report their location: {names}. Turn it on in the profile or the tablet, under Location.', { names: names(blind) })
+                    : t('Tablora does not watch for this on: {names}. Turn it on in the profile or the tablet, under Alerts.', { names: names(blind) })}</Note>}
                   <Fields>
-                    <Field label={t('Only if it stays that way for (minutes)')} name="minutes" type="number" required defaultValue={w?.minutes ?? 0} htmlInput={{ min: 0, max: 1440 }} help={t('0 runs right away. The limits under Alerts in the profile decide when a problem begins.')} />
+                    <Field label={t('Only if it stays that way for (minutes)')} name="minutes" type="number" required defaultValue={w?.minutes ?? 0} htmlInput={{ min: 0, max: 1440 }} help={crossing ? t('0 runs right away. With a longer time, nothing happens for a tablet that only passes by.') : t('0 runs right away. The limits under Alerts in the profile decide when a problem begins.')} />
                     <Field label={t('Rest period per tablet (minutes)')} name="cooldown" type="number" required defaultValue={w?.cooldown ?? 60} htmlInput={{ min: 5, max: 10080 }} help={t('After running, the workflow leaves the tablet alone for this long.')} />
                   </Fields>
                 </>
@@ -174,7 +186,7 @@ export function Workflows() {
             cells: [
               <OnOff w={x} />,
               <><Link href={`#/workflows/${x.id}`}>{x.name}</Link><Dim small>{x.groups === 'all' ? t('All tablets') : groupNames(db, x.groups)}</Dim></>,
-              <>{moment(x)}{x.minutes > 0 && <Dim small>{t('After {count} minutes', { count: x.minutes })}</Dim>}</>,
+              <>{moment(db, x)}{x.minutes > 0 && <Dim small>{t('After {count} minutes', { count: x.minutes })}</Dim>}</>,
               x.actions.map((a) => t(STEPS[a.type].label)).join(', '),
               <LastRun last={x.last} />,
               <IconAction icon={Delete} danger label={t('Delete')} confirm={t('Delete the workflow {name}?', { name: x.name })} onRun={async () => { await api('DELETE', `workflows/${x.id}`); await reload(); }} />,

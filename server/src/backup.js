@@ -10,6 +10,7 @@ import { intact } from './database.js';
 import { keepWipes } from './queue.js';
 import { keepScheduled } from './rollouts.js';
 import { keepWorkflows } from './workflows.js';
+import { keepAreas } from './areas.js';
 import { HttpError } from './errors.js';
 
 const scrypt = promisify(crypto.scrypt);
@@ -224,6 +225,7 @@ export class Backups {
         const dropped = keepWipes(db, this.store.data);
         const unscheduled = keepScheduled(db, this.store.data);
         const off = keepWorkflows(db, this.store.data);
+        keepAreas(db, this.store.data);
         this.store.replace(db);
         // Backups from before 0.9 have no measurements; then the current ones stay.
         this.database.restore(names.has('metrics.db') ? path.join(this.tmp, 'metrics.db') : null, Object.keys(this.store.data.devices));

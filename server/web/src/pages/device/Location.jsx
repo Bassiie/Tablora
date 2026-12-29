@@ -11,7 +11,7 @@ const today = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.g
 /** Start of a day in the time zone of the browser; `plus` counts days further. */
 const start = (date, plus = 0) => { const [y, m, d] = date.split('-').map(Number); return +new Date(y, m - 1, d + plus); };
 
-const position = (p) => `${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}`;
+export const position = (p) => `${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}`;
 const meters = (p) => `${Math.round(p.accuracy)} m`;
 const osm = (p) => `https://www.openstreetmap.org/?mlat=${p.lat}&mlon=${p.lon}#map=17/${p.lat}/${p.lon}`;
 const Outside = ({ p, children }) => <Link href={osm(p)} target="_blank" rel="noopener noreferrer">{children}</Link>;
@@ -46,6 +46,12 @@ export function Location({ d }) {
           </>
         ) : <Dim>{t('No position is known yet.')}</Dim>}
       </Section>
+      {data.areas.length > 0 && (
+        <Section title={t('Areas')}>
+          <Facts rows={data.areas.map((a) => [a.name, a.inside === null ? t('Not known yet') : a.inside ? t('Inside') : t('Outside')])} />
+          <Dim small>{t('Follows the reported positions. A position close to the edge, or one that is not accurate enough, changes nothing.')}</Dim>
+        </Section>
+      )}
       <Section title={t('Location history')} action={db.me.admin && latest && (
         <RunButton danger confirm={t('Delete all stored locations of {name}?', { name: d.name })} ok={t('Location history deleted')} onRun={() => api('DELETE', `devices/${d.id}/location`)}>{t('Delete history')}</RunButton>
       )}>
@@ -56,7 +62,7 @@ export function Location({ d }) {
         {data.more && <Note>{t('Only the newest {count} positions are shown. Choose a shorter period.', { count: points.length })}</Note>}
         {points.length ? (
           <>
-            {db.map && <TileMap key={`${day}/${until}`} points={points} />}
+            {db.map && <TileMap key={`${day}/${until}`} points={points} areas={data.areas} />}
             <DataTable sx={{ maxHeight: 360 }} head={[t('Time'), t('Position'), t('Accuracy')]} rows={points.map((p, i) => ({ key: `${p.at}-${i}`, cells: [when(p.at), <Outside p={p}>{position(p)}</Outside>, meters(p)] }))} />
           </>
         ) : <Dim>{t('No positions in this period.')}</Dim>}
