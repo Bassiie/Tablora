@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { isDeepStrictEqual } from 'node:util';
+import { AGENT_PACKAGE } from './appPolicy.js';
 import { randomToken, safeEqual, sha256 } from './store.js';
 import { HttpError } from './errors.js';
 import { DEFAULTS, validateCombination, validateConfig } from './schema.js';
@@ -10,7 +11,7 @@ import { Resources } from './resources.js';
 import { waiting } from './queue.js';
 import { checkIds, checkTogether, merge } from './profiles.js';
 
-export const AGENT_PACKAGE = 'nl.tablora.agent';
+export { AGENT_PACKAGE };
 const INSTALL_TIMEOUT = 15 * 60_000; // includes the download by the tablet
 const INSTALLED_SHOWN = 10 * 60_000;
 
@@ -300,8 +301,8 @@ export class Devices extends EventEmitter {
     this.resources.checkImages(config);
     const p = id ? this.profile(id) : { id: randomToken(6), config: {} };
     const next = Object.fromEntries(Object.entries({ ...p.config, ...config }).filter(([k, v]) => Object.hasOwn(DEFAULTS, k) && v !== null));
-    validateCombination({ ...DEFAULTS, ...next });
     const draft = { ...p, name: clean, config: next, ...this.resources.read(resources, p) };
+    validateCombination({ ...DEFAULTS, ...next }, draft.wifi);
     const users = id ? Object.values(this.store.data.devices).filter((d) => d.profileIds.includes(id)) : [];
     for (const x of [...users, ...this.enrollments.views().filter((e) => e.profileIds.includes(id))]) {
       const profiles = x.profileIds.flatMap((i) => (i === id ? draft : this.store.data.profiles.find((q) => q.id === i) || []));

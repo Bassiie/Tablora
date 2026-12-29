@@ -25,7 +25,7 @@ Back to the [README](../README.md).
 - All settings of the app are in the web UI. A **profile** applies to several tablets; settings can differ per tablet.
 - A tablet can have **several profiles**, for example one for wifi, one for the kiosk and one for extra apps. A profile only contains
   what is ticked as "Set in this profile". If two profiles set the same thing, the highest one in the list of the tablet wins. Lists
-  (apps, websites, files, wifi networks, certificates) are added together. Profiles that contradict each other, such as installing
+  (apps, websites, permissions and settings of apps, files, wifi networks, certificates) are added together. Profiles that contradict each other, such as installing
   and removing the same app, are refused.
 - **Users** get permissions per part (control, screen, files, apps, settings, location) and per tablet. Only administrators manage users,
   profiles, new tablets, rollouts and uploads, and only they can erase a tablet.
@@ -59,6 +59,27 @@ Tick tablets on the **Tablets** page and choose an action. You only see actions 
 - **Files, wifi and certificates** are at the bottom of a profile. Tablets check them when they connect, after a change and every few
   hours. What you take off the list is removed again, except a wifi network that is in use. The server stores wifi passwords
   readable and sends them to the tablets, so use https and encrypt your backups.
+
+## App permissions and app settings
+
+In a profile, or for one tablet, under **App permissions and app settings**. If a tablet with the current version of the app is online, you can
+choose from its apps and from what an app asks for. Otherwise type the names, such as `com.example.app` and `android.permission.CAMERA`.
+
+- **Permissions per app:** allow, refuse, or let the user decide. With the first two, nobody can change it on the tablet. This also works for an
+  app that is installed or updated later.
+- **When an app asks for a permission:** ask the user, or always allow or refuse. This only counts for apps without a rule, and answers that were
+  given earlier stay, also when you change this back.
+- **What Android refuses** is shown with the tablet, and counts for compliance. Since Android 12 it can refuse to allow the location, camera,
+  microphone, physical activity and body sensors, depending on how the tablet was set up. Refusing them is possible, except for some apps that came with the tablet. For the location in
+  the background, also allow the location itself. The permissions of Tablora itself cannot be changed.
+- **Settings of apps** only work for apps that were made for it ("managed configurations"), such as many browsers and business apps. Settings that
+  consist of several parts are not possible.
+- **Secrets:** the values are readable for everyone who may change settings, and they are in backups, so encrypt those. They are not in the
+  log, reports or diagnostics.
+- **Several profiles** are added together. If two have a rule for the same permission or the same setting of an app, the highest profile wins. If you
+  change the list for one tablet, that tablet has its own list from then on.
+- **Taking a rule away** gives the choice back to the user; the app keeps the permission until somebody changes it. A setting of an app is
+  cleared.
 
 ## Updates
 
@@ -113,10 +134,46 @@ Under **Restrictions** in a profile you block parts of the tablet, such as USB, 
 An older version of the app on the tablet ignores restrictions that it does not know, so update the app first.
 
 - **Do not cut the tablet off:** blocking VPN connections also stops a VPN that is in use, and blocking roaming stops mobile data abroad.
-  If the tablet reaches the server that way, you can only undo it after giving it another connection, such as wifi.
+  If the tablet reaches the server that way, you can only undo it after giving it another connection, such as wifi. The VPN app that you
+  choose under [Network](#network) keeps working when VPN connections are blocked.
 - **Apps from the profile** are still installed and removed when doing that by hand is blocked.
 - **Turning a restriction off** gives the choice back to the user of the tablet. What Android turned off because of it, such as Bluetooth,
   roaming or a VPN, may have to be turned on again by hand.
+
+## Network
+
+Under **Network** in a profile, or for one tablet, you choose a VPN, a proxy, rules for wifi and private DNS. The tablet needs Device Owner and a
+version of the app that knows these settings; compliance tells you if the app is too old.
+
+- **VPN that is always on:** Android starts the VPN app by itself, also after a restart. Install the app through the profile and set up the VPN in
+  it. If the app is not on the tablet yet, the setting waits for it. Not every VPN app supports this; compliance shows it if Android refuses the app.
+- **No network without the VPN:** nothing gets through as long as the VPN is not connected, except the system and Tablora itself, so you can still
+  manage the tablet. The web pages in the kiosk are part of Tablora, so they also work without the VPN. When the VPN is connected, Tablora uses it
+  like all other apps, so the server has to be reachable through the VPN.
+- **Proxy:** a recommendation of Android. The start page and most apps follow it, but an app may ignore it, so it is not a way to block anything.
+  Tablora connects to its own server directly, and only tries the proxy if that fails. A wrong proxy therefore does not make the tablet
+  unmanageable, but it does stop web pages. A proxy that asks for a password is not supported.
+- **Wifi rules** also apply to the networks in the profiles. Networks that do not fit are refused when you save, also the one in a QR code. The
+  lists of several profiles are added together. The server does not know which network a tablet uses now, so check that it is allowed.
+- **Private DNS:** a server of your own must answer before Android accepts it. If it does not know the names in your network, local names such as
+  `homeassistant.local` may stop working. Without this setting again, private DNS becomes automatic, as on a new tablet.
+
+### If a network setting cuts off the tablet
+
+The tablet tries out every change in these settings, also turning something off:
+
+1. It only applies a change while it is connected to the server.
+2. If it reaches the server for a minute with everything in effect, the change is final. From then on, being offline changes nothing.
+3. If it cannot reach the server for about 3 minutes, it goes back to the previous network settings.
+4. That could also be because the server was down. So once the server answers again, the tablet tries the change a second time. If that also
+   fails, it keeps the previous settings and compliance shows the problem. In total this takes about 7 minutes.
+
+- A restart does not end the trial; the 3 minutes then start again.
+- As long as the VPN app is missing, or the VPN is not connected, the trial stays open. The page of the tablet then shows **Being tried out**.
+- **Trying refused settings again:** change them, save, wait until the tablet has them, and change them back.
+- All network settings are tried and put back together. The [restrictions](#restrictions) are not part of this.
+- What breaks after the trial, for example because the VPN server changes, is not undone.
+- Giving up Device Owner clears all these settings.
 
 ## Lost or stolen tablet
 
@@ -221,6 +278,40 @@ time on the days that you choose. Administrators make them under **Workflows**, 
   and the log mentions that.
 - **Diagnostics:** a report with checks, network details and the log of the app, and charts of the past week.
 - **Compliance:** turn it on in the profile. Problems show up on the Compliance page, in Home Assistant and, if you like, as an alert.
+
+## Authenticity
+
+What the app reports about a tablet can be wrong if somebody modified Android. That is why the server also asks the security hardware of the
+tablet (Android key attestation). The result is on the page of the tablet, under **Authenticity**, and in the compliance report. The check runs after setting up,
+after an update of Android or the app, and every week. Users who may change settings can also click **Check now**.
+
+| Result | Meaning |
+|---|---|
+| Proven unmodified | The bootloader is locked and Android is the one of the manufacturer. |
+| Locked, with its own system | The bootloader is locked, but the system has another key, such as GrapheneOS. Compare the fingerprint with the one that its maker publishes. |
+| Modified or unlocked | The hardware says that the bootloader is unlocked or that Android was changed. |
+| Cannot be proven | The tablet has no hardware that Google vouches for, or only proves it with software. Common with older or cheaper tablets, and always so on an emulator. |
+| Check failed | The answer was wrong, or there was none yet. It is tried again after 1, 6 and then every 24 hours. |
+
+- **Compliance:** the rule "Tablet must be proven unmodified" is off by default. Only "Proven unmodified" passes, and the proof may be at most
+  30 days old. A system with its own key does not pass, because anybody can make such a key; leave the rule off for those tablets.
+- **Difference:** you get a warning if the app reports another version of Android or another security patch than the hardware.
+- **Internet:** newer tablets do not get their certificate in the factory. Android itself fetches it from Google, also without Google Play Services.
+  Without internet access the check can then fail. Neither the app nor, by default, the server sends anything to Google for this.
+- **Revoked keys:** sometimes a key leaks, and then others can forge the proof with it. Google keeps a public list of those keys. Under **Settings** an
+  administrator can let the server fetch it once a day; this is off by default. Google then sees the IP address of the server, but nothing about your
+  tablets. Without the list the result says that revoked keys were not checked.
+- **What is stored:** the result, the versions and the time, but no serial numbers or keys of the tablet. Only for a system with its own key the
+  fingerprint is kept, which is the same on every tablet with that system.
+
+**What this does not prove:**
+
+- That there is no malicious app on the tablet, or that Android has no leaks. It is about the system as it was started.
+- That the key of the tablet never leaked. New leaks are only on the list after a while, and only if you use the list.
+- **That the answer came from this very tablet.** The question is random, works once, for a minute, and only counts on the connection of the
+  tablet that it was sent to. The answer also has to come from this app, signed with the same key as the APK on the server. But the hardware does not say
+  which tablet it is in. Somebody who controls a modified tablet and also has a genuine one with the same app could pass the question on.
+- Anything bad about a tablet that "cannot be proven". A modified tablet can pretend that as well, so use the compliance rule if you want certainty.
 
 ## Reports
 
