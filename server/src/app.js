@@ -27,6 +27,8 @@ import { Resources } from './resources.js';
 import { History } from './history.js';
 import { Locations } from './locations.js';
 import { Groups } from './groups.js';
+import { Reports } from './reports.js';
+import { Workflows } from './workflows.js';
 import { LANGUAGES, translate } from './i18n.js';
 import { HomeAssistant, testMqtt } from './mqtt.js';
 import { forwardedHttps, fromLocalNetwork } from './network.js';
@@ -60,6 +62,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
   const software = new Software(store, devices, rollouts);
   const { resources } = devices;
   const groups = new Groups(store, devices);
+  const workflows = new Workflows(store, devices, queue, alerts);
   const homeAssistant = new HomeAssistant(devices, store, settings);
   const database = new Database(dataDir);
   const history = new History(database, devices, dataDir);
@@ -224,6 +227,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     if (!can(user, id, 'control')) delete v.messages;
     return v;
   };
+  const reports = new Reports(store, auth, groups, database, deviceView);
 
   app.post('/api/logout', (req, res) => {
     const sid = auth.sid(req);
@@ -270,7 +274,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
       httpsUrl: settings.all.httpsUrl,
       map: settings.all.location.map,
       ...(admin && store.data.setup && { setup: true }),
-      ...(admin && { users: auth.users.map((u) => auth.view(u)), roles: auth.roles, enrollments: enrollments.views(), rollouts: store.data.rollouts, files: store.data.files }),
+      ...(admin && { users: auth.users.map((u) => auth.view(u)), roles: auth.roles, enrollments: enrollments.views(), rollouts: store.data.rollouts, workflows: workflows.view(), files: store.data.files }),
     });
   });
 
@@ -354,6 +358,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
   const restore = async (req, res, file, passphrase, source) => {
     const { username } = req.user;
     const safety = await backups.restore(file, passphrase);
+    workflows.load();
     await applySettings();
     auth.sessions.clear();
     auth.pending.clear();
@@ -436,6 +441,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     res.json(Resources.view(p));
   });
   app.delete('/api/profiles/:id', adminOnly, (req, res) => {
+    workflows.checkUnused({ profile: req.params.id });
     log(req, 'Deleted profile', devices.removeProfile(req.params.id).name);
     res.json({ ok: true });
   });
@@ -464,7 +470,26 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     res.json(g);
   });
   app.delete('/api/groups/:id', adminOnly, (req, res) => {
+    workflows.checkUnused({ group: req.params.id });
     log(req, 'Deleted group', regroup(() => groups.remove(req.params.id)).name);
+    res.json({ ok: true });
+  });
+
+  app.post('/api/workflows', adminOnly, json, (req, res) => {
+    const w = workflows.save(null, req.body || {}, req.user.username);
+    log(req, 'Created workflow', w.name);
+    res.json({ id: w.id });
+  });
+  app.patch('/api/workflows/:id', adminOnly, json, (req, res) => {
+    const before = workflows.get(req.params.id).enabled;
+    const w = workflows.save(req.params.id, req.body || {}, req.user.username);
+    if (before === w.enabled) log(req, 'Changed workflow', w.name);
+    else if (w.enabled) log(req, 'Switched on workflow', w.name);
+    else log(req, 'Switched off workflow', w.name);
+    res.json({ id: w.id });
+  });
+  app.delete('/api/workflows/:id', adminOnly, (req, res) => {
+    log(req, 'Deleted workflow', workflows.remove(req.params.id).name);
     res.json({ ok: true });
   });
 
@@ -681,6 +706,17 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
   });
 
   app.get('/api/devices/:id/history', allowed(), (req, res) => res.json(history.get(req.params.id)));
+  app.get('/api/reports/:report', async (req, res) => res.json(await reports.table(req.user, req.params.report, req.query)));
+  app.get('/api/reports/:report/csv', async (req, res) => {
+    const { report } = req.params;
+    const language = LANGUAGES.includes(req.query.language) ? req.query.language : req.user.language;
+    const opened = reports.open(req.user, report, req.query);
+    log(req, 'Downloaded report', report);
+    res.set('Cache-Control', 'no-store').attachment(`tablora-${report}-${new Date().toISOString().slice(0, 10)}.csv`);
+    await pipeline(reports.csv(opened, language), res).catch((e) => {
+      if (e.code !== 'ERR_STREAM_PREMATURE_CLOSE') throw e; // the browser cancelled the download
+    });
+  });
   app.get('/api/devices/:id/location', allowed('location'), (req, res) => {
     const [from, to] = [req.query.from, req.query.to].map(Number);
     if (!Number.isFinite(from) || !Number.isFinite(to)) throw new HttpError(400, 'Choose a period');
@@ -802,6 +838,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
   devices.on('located', (id) => broadcast((u) => can(u, id, 'location') && { type: 'located', tablet: id }));
   devices.on('removed', (id) => broadcast(() => ({ type: 'removed', id })));
   devices.on('rollouts', () => broadcast((u) => u.admin && { type: 'rollouts', rollouts: store.data.rollouts }));
+  devices.on('workflows', () => broadcast((u) => u.admin && { type: 'workflows', workflows: workflows.view() }));
   devices.on('frame', (id, frame) => {
     for (const v of devices.viewers.get(id) || []) {
       // Slow viewers skip images instead of falling behind.
@@ -820,6 +857,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     } catch (e) {
       console.error('Saving measurements failed', e); // a full disk, for example; the rest has to go on
     }
+    workflows.tick();
     rollouts.tick();
     queue.tick();
     software.syncAll();
@@ -835,6 +873,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
   server.on('close', () => {
     [beat, minute, daily].forEach(clearInterval);
     alerts.close();
+    workflows.close();
     homeAssistant.close();
     httpsServer?.close();
     httpsServer?.closeAllConnections();
@@ -842,5 +881,5 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     store.close();
     database.close();
   });
-  return { server, httpsServer, store, database, devices, auth, enrollments, settings, mailer, webhook, alerts, backups, tls, queue, rollouts, software, resources, history, locations, homeAssistant, applySettings };
+  return { server, httpsServer, store, database, devices, auth, enrollments, settings, mailer, webhook, alerts, backups, tls, queue, rollouts, software, resources, history, locations, workflows, homeAssistant, applySettings };
 }

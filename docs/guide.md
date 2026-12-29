@@ -142,6 +142,29 @@ Assistant always appear on top.
 - Unread messages come back after a restart. A tablet in lost mode refuses messages.
 - An older version of the app shows every message on top, and does not report whether it was read.
 
+## Workflows
+
+A workflow does something by itself: when a problem begins or is over on a tablet, or at a fixed time on the days that you choose. Administrators
+make them under **Workflows**, for all tablets or for groups.
+
+- **Problems** are the same as those under Alerts in the profile, with the same limits. What is turned off there does not start a workflow either;
+  the form tells you for which tablets. E-mail and the webhook do not have to be on.
+- **Only once:** a workflow runs once per problem, and not for a problem that was already there when you made, changed or switched on the
+  workflow. After running it leaves that tablet alone during the **rest period**. If the problem comes back in the meantime, the workflow waits,
+  and runs afterwards if the problem is still there.
+- **Fixed time:** in the time zone of the browser that you set it with. If the server is off at that time, it is caught up for 10 minutes at most.
+  A time that is skipped when daylight saving time begins is skipped by the workflow too.
+- **Offline tablets:** a message, the volume and the brightness wait in the queue, for 7 days at most. Profiles and lost mode apply once the tablet
+  connects. Speaking, the screen, reloading and restarting do not wait, and are shown as failed.
+- **Not possible:** a factory reset, removing tablets or apps, changing groups, unlocking the kiosk and ending lost mode. Those stay the decision of
+  a person.
+- **Undoing something:** a workflow does not turn anything back. Make a second one for that, for example one that removes the profile when the tablet
+  charges again.
+- **Result:** the page shows when each workflow last ran and what went wrong. Every action is in the log, with the name of the workflow.
+- **Groups and profiles** that a workflow uses cannot be deleted until you change or delete the workflow.
+- **Backup:** after restoring one, a workflow is only on if exactly the same workflow is on in the server at that moment. The others are switched off
+  and mentioned in the log.
+
 ## Offline tablets, diagnostics and compliance
 
 - **Queue:** commands for an offline tablet wait at most 7 days and run once it connects. They can be cancelled on its page.
@@ -156,6 +179,20 @@ Assistant always appear on top.
   and the log mentions that.
 - **Diagnostics:** a report with checks, network details and the log of the app, and charts of the past week.
 - **Compliance:** turn it on in the profile. Problems show up on the Compliance page, in Home Assistant and, if you like, as an alert.
+
+## Reports
+
+Under **Reports** you choose a report and, where it applies, a period of up to 90 days and a group. You only see tablets that you have access to.
+**Download CSV** gives the same rows as the page.
+
+- **Availability and battery:** the percentage of the measurements, one per 15 minutes, in which the tablet was connected, with the lowest and
+  average battery, the highest temperature and the lowest free storage. While the server is off there are no measurements, so that time does not count.
+- **Apps** needs the permission for apps. Apps that came with the tablet are only included if they were updated or are in a profile. A tablet
+  reports the version code; the name of the version is known if that APK was uploaded.
+- **Log** is for administrators. The server keeps the last 1000 lines, so a long period can be incomplete.
+- **All measurements** gives every measurement of the tablets that you tick, only as CSV.
+- **The CSV file** is UTF-8 with commas, a point in decimal numbers and times in UTC. If Excel puts everything in one column, open the file through
+  **Data > From Text/CSV**. An apostrophe is put before text that a spreadsheet would run as a formula, such as `=1+1`.
 
 ## Motion, alerts and backup
 
@@ -197,7 +234,7 @@ The fields in JSON:
 | Field | Contents |
 |---|---|
 | `time` | When it happened, in UTC, such as `2026-01-31T12:00:00.000Z` |
-| `event` | `offline`, `compliance`, `battery`, `temp`, `storage`, `unplugged`, `unlocked`, `update`, `rollout`, `wipe`, `backup`, `certificate`, `test` or `other` |
+| `event` | `offline`, `compliance`, `battery`, `temp`, `storage`, `unplugged`, `unlocked`, `update`, `rollout`, `wipe`, `backup`, `certificate`, `workflow`, `test` or `other` |
 | `recovery` | `true` if the problem is over |
 | `tablet` | Name of the tablet, or `null` if it is about the server |
 | `message` | What happened, in the language of the server |
