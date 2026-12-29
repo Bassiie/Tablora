@@ -6,6 +6,7 @@ import { HttpError } from './errors.js';
 import { DEFAULTS, validateCombination, validateConfig } from './schema.js';
 import { compliance } from './compliance.js';
 import { Resources } from './resources.js';
+import { waiting } from './queue.js';
 import { checkIds, checkTogether, merge } from './profiles.js';
 
 export const AGENT_PACKAGE = 'nl.tablora.agent';
@@ -69,7 +70,7 @@ export class Devices extends EventEmitter {
       online: this.conns.has(id),
       secure: this.conns.has(id) ? d.secure : null,
       alerts: Object.values(this.store.data.alerts?.[id] || {}),
-      queue: queue.filter((q) => q.expiresAt > Date.now()).map(({ args, ...q }) => ({ ...q, package: args.package })),
+      queue: queue.filter(waiting).map(({ args, ...q }) => ({ ...q, package: args.package })),
       compliance: this.compliance(id),
       install: install && !(install.ok && Date.now() - install.at > INSTALLED_SHOWN) ? { msg: install.msg, params: install.params } : null,
       update: latest && latest.versionCode > (d.info?.versionCode || 0) ? latest : null,
