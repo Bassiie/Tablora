@@ -10,10 +10,12 @@ import 'reflect-metadata';
 import * as x509 from '@peculiar/x509';
 import { createApp } from '../src/app.js';
 import { LANGUAGES, translate } from '../src/i18n.js';
+import { handleCommand } from '../src/mqtt.js';
 import { SCHEMA } from '../src/schema.js';
 import { PERMISSIONS } from '../src/auth.js';
 import { Store } from '../src/store.js';
 import { keepWipes } from '../src/queue.js';
+import { keepScheduled, windowOpen } from '../src/rollouts.js';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tablora-'));
 test.after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -110,6 +112,76 @@ test('queue: commands for an offline tablet run later, once and in a safe order'
   await t.connect();
   await until(() => t.got('volume').at(-1).args.value === 5 && !s.devices.view(t.id).queue.length, 'repeated');
   assert.equal((await act('reboot')).status, 504, 'never twice');
+  await s.stop();
+});
+
+test('messages: delivered late with the same id, read, and private', async () => {
+  const s = await start();
+  const t = await s.tablet('Kitchen', { features: ['sync', 'messages'] });
+  const act = (args) => s.api('POST', `devices/${t.id}/actions/message?queue=1`, args);
+  const list = () => s.devices.view(t.id).messages;
+  const report = (m) => t.ws.send(JSON.stringify({ type: 'message', ...m }));
+  const acks = () => t.got('message.ack').length;
+  assert.equal((await act({ text: ' ' })).status, 400);
+  assert.equal(list().length, 0);
+  assert.deepEqual((await act({ text: 'One' })).body, { data: null });
+  const { id, ...rest } = t.got('message')[0].args;
+  assert.deepEqual(rest, { text: 'One', top: false });
+  assert.deepEqual([list()[0].id, list()[0].by, list()[0].state, list()[0].receipt], [id, 'admin', 'delivered', true]);
+
+  // The clock and the ids of the tablet are not trusted.
+  report({ id, status: 'broken', at: 1 });
+  report({ id: 'unknown', status: 'read', at: 1 });
+  report({ id: 5, status: 'read' });
+  await until(() => acks() === 2, 'also confirms what it does not know');
+  assert.equal(list()[0].state, 'delivered');
+  report({ id, status: 'read', at: Date.now() + HOUR });
+  await until(() => list()[0].state === 'read', 'read');
+  assert.ok(list()[0].readAt <= Date.now());
+  report({ id, status: 'dismissed', at: Date.now() });
+  await until(() => acks() === 4);
+  assert.equal(list()[0].state, 'read');
+
+  // Waits in the queue; the first answer gets lost.
+  await t.close();
+  assert.equal((await act({ text: 'Two', top: true })).body.queued, true);
+  assert.equal(list()[0].state, 'waiting');
+  const two = list()[0].id;
+  t.on.message = () => new Promise(() => t.ws.terminate());
+  await t.connect();
+  await until(() => !s.devices.conns.has(t.id) && !s.queue.busy.size && t.got('message').length === 2, 'lost');
+  assert.equal(list()[0].state, 'waiting');
+  delete t.on.message;
+  await t.connect();
+  await until(() => list()[0].state === 'delivered', 'delivered');
+  assert.deepEqual(t.got('message').slice(1).map((m) => m.args), Array(2).fill({ id: two, text: 'Two', top: true }));
+  report({ id: two, status: 'dismissed', at: 0 });
+  await until(() => list()[0].state === 'dismissed');
+  assert.equal(list()[0].dismissedAt, list()[0].deliveredAt);
+
+  t.on.message = () => { throw new Error('The tablet is in lost mode'); };
+  assert.equal((await act({ text: 'Three' })).status, 502);
+  assert.deepEqual([list()[0].state, list()[0].error], ['failed', 'The tablet is in lost mode']);
+  delete t.on.message;
+
+  // Home Assistant always gets them on top; an old app cannot report back.
+  await handleCommand(s.devices, s.store, t.id, 'message', 'Dinner');
+  assert.deepEqual([t.got('message').at(-1).args.top, list()[0].by], [true, 'Home Assistant']);
+  const old = await s.tablet('Hall');
+  await s.api('POST', `devices/${old.id}/actions/message`, { text: 'x' });
+  assert.equal(s.devices.view(old.id).messages[0].receipt, false);
+
+  for (let i = 0; i < 22; i++) await act({ text: `${i}` });
+  assert.equal(list().length, 20);
+  assert.equal(list()[0].text, '21');
+
+  // Only for people who may send messages themselves.
+  for (const [username, permissions] of [['viewer', ['config']], ['helper', ['control']]]) {
+    await s.auth.create({ username, password: 'secret123', permissions, devices: 'all' });
+    const { sid } = s.auth.session(s.auth.users.find((u) => u.username === username));
+    const r = await (await fetch(`${s.base}/api/overview`, { headers: { 'X-MDM': '1', cookie: `mdm_sid=${sid}` } })).json();
+    assert.equal(r.devices.find((d) => d.id === t.id).messages?.length, username === 'helper' ? 20 : undefined);
+  }
   await s.stop();
 });
 
@@ -235,6 +307,104 @@ test('apps per profile: install, update and remove by itself, without endless re
   for (let i = 0; i < 3; i++) { t.hello(); await sleep(40); }
   assert.equal(t.got('install').filter((m) => m.args.releaseId === 'nl.radio-3').length, 1, 'waits after a failure');
   await s.stop();
+});
+
+test('scheduled rollout: nothing before the start, then the tablets of that moment', async () => {
+  const s = await start();
+  const release = s.release('com.example.app', 2);
+  const old = s.release('com.example.app', 1);
+  s.devices.saveProfile('default', { name: 'Default', config: { requiredApps: ['com.example.app'] } });
+  const a = await s.tablet('A', { packages: { 'com.example.app': 2 } });
+  const b = await s.tablet('B', { packages: { 'com.example.app': 1 } });
+  await until(() => b.info.packages['com.example.app'] === 2, 'automatic as long as nothing is scheduled');
+  b.info.packages['com.example.app'] = 1;
+  const at = Date.now() + 48 * HOUR;
+  const make = (body) => s.api('POST', 'rollouts', { releaseId: release.id, percents: [100], startAt: at, ...body });
+  s.devices.get(b.id).info.packages['com.example.app'] = 1;
+  for (const body of [{ startAt: Date.now() - HOUR }, { startAt: 'x' }, { startAt: at * 10 }, { window: { from: '22:00', until: '', zone: 'UTC' } }, { window: { from: '22:00', until: '22:00', zone: 'UTC' } }, { window: { from: '22:00', until: '23:00', zone: 'Nowhere/City' } }]) assert.equal((await make(body)).status, 400, JSON.stringify(body));
+  assert.ok(!release.held);
+  assert.equal((await make()).body.status, 'scheduled');
+  const [r] = s.store.data.rollouts;
+  const control = (action, body) => s.api('POST', `rollouts/${r.id}/${action}`, body);
+  assert.equal((await make()).status, 409, 'one rollout per app');
+  assert.equal((await s.api('DELETE', `releases/${release.id}`)).status, 409);
+  assert.equal((await s.api('PATCH', `releases/${release.id}`, { held: false })).status, 409);
+  for (const action of ['pause', 'resume', 'next']) assert.equal((await control(action)).status, 409);
+
+  // A tablet that is added in the meantime gets the previous version, and takes part later.
+  b.seen.length = 0;
+  const c = await s.tablet('C');
+  await until(() => c.info.packages['com.example.app'] === 1, 'previous version');
+  s.software.syncAll();
+  s.rollouts.tick(at - 1000);
+  await sleep(50);
+  assert.deepEqual([b.got('install').length, c.got('install').length, r.status], [0, 1, 'scheduled']);
+  assert.equal(c.got('install')[0].args.releaseId, old.id);
+  assert.equal((await control('schedule', { startAt: Date.now() - HOUR })).status, 400);
+  assert.equal((await control('schedule', { startAt: at + HOUR })).body.startAt, at + HOUR);
+  s.rollouts.tick(at + 1000);
+  assert.equal(r.status, 'scheduled', 'moved');
+  s.rollouts.tick(at + 100 * HOUR);
+  assert.deepEqual(r.order, [b.id, c.id], 'also when the server was off at the start');
+  await until(() => r.status === 'done', 'done');
+  assert.equal(a.got('install').length, 0);
+  assert.equal((await control('start')).status, 409);
+
+  const next = s.release('com.example.app', 3);
+  await make({ releaseId: next.id });
+  const [q] = s.store.data.rollouts;
+  await s.api('POST', `rollouts/${q.id}/stop`);
+  s.software.syncAll();
+  await sleep(50);
+  assert.deepEqual([q.status, next.held, a.got('install').length], ['stopped', true, 0]);
+  await make({ releaseId: next.id });
+  assert.equal((await s.api('POST', `rollouts/${s.store.data.rollouts[0].id}/start`)).body.status, 'running');
+  await until(() => s.store.data.rollouts[0].status === 'done');
+
+  // Nobody left at the start: the version is not released untested.
+  const last = s.release('com.example.app', 4);
+  await make({ releaseId: last.id });
+  for (const t of [a, b, c]) s.devices.get(t.id).info.packages['com.example.app'] = 4;
+  s.rollouts.tick(at);
+  assert.deepEqual([s.store.data.rollouts[0].status, last.held], ['stopped', true]);
+  await s.stop();
+});
+
+test('rollout with daily times: installs and moves on only within the window', async () => {
+  const w = { from: '22:00', until: '06:00', zone: 'Europe/Amsterdam' };
+  const open = (iso, x = w) => windowOpen(x, Date.parse(iso));
+  assert.deepEqual(['2027-01-10T20:59Z', '2027-01-10T21:00Z', '2027-01-11T04:59Z', '2027-01-11T05:00Z'].map((x) => open(x)), [false, true, true, false], 'winter');
+  assert.deepEqual(['2027-07-10T19:59Z', '2027-07-10T20:00Z', '2027-07-11T03:59Z', '2027-07-11T04:00Z'].map((x) => open(x)), [false, true, true, false], 'summer');
+  assert.deepEqual(['2027-01-10T00:30Z', '2027-01-10T02:00Z'].map((x) => open(x, { from: '00:00', until: '02:00', zone: 'UTC' })), [true, false]);
+  assert.ok(windowOpen(null, 0));
+
+  const s = await start();
+  const release = s.release('nl.tablora.agent', 2, { held: true });
+  const [a, b, c] = [await s.tablet('A'), await s.tablet('B'), await s.tablet('C')];
+  // Closed now, and for the next hour.
+  const hour = (h) => `${String((new Date().getUTCHours() + h) % 24).padStart(2, '0')}:00`;
+  await s.api('POST', 'rollouts', { releaseId: release.id, percents: [34, 67, 100], waitHours: 1, first: [a.id], window: { from: hour(3), until: hour(6), zone: 'UTC' } });
+  const [r] = s.store.data.rollouts;
+  const base = Math.floor(Date.now() / HOUR) * HOUR;
+  s.rollouts.tick(base + 2 * HOUR);
+  assert.deepEqual([r.status, r.tablets[a.id].state], ['running', 'waiting']);
+  s.rollouts.tick(base + 3 * HOUR);
+  await until(() => a.info.versionCode === 2 && s.devices.get(a.id).info.versionCode === 2, 'first tablet');
+  await b.close();
+  await c.close();
+  s.rollouts.tick(base + 8 * HOUR);
+  assert.deepEqual([r.stage, r.status], [0, 'running'], 'the closed window does not skip stages or count as a failure');
+  s.rollouts.tick(base + 27 * HOUR);
+  assert.ok(r.stage > 0);
+  await s.stop();
+});
+
+test('scheduled rollout: a backup does not bring back a cancelled one', () => {
+  const r = (id, status, startAt) => ({ id, status, startAt, package: 'p', versionName: id });
+  const db = { rollouts: [r('gone', 'scheduled', 1), r('moved', 'scheduled', 1), r('busy', 'running')] };
+  assert.deepEqual(keepScheduled(db, { rollouts: [r('gone', 'stopped', 1), r('moved', 'scheduled', 2)] }), ['p gone']);
+  assert.deepEqual(db.rollouts.map((x) => [x.status, x.startAt]), [['stopped', 1], ['scheduled', 2], ['running', undefined]]);
+  assert.deepEqual(keepScheduled({}, { rollouts: [] }), []);
 });
 
 test('staged rollout: test tablet first, pause on failures, then the rest', async () => {
@@ -523,10 +693,32 @@ test('queue: a factory reset waits without an end date and goes first', async ()
 
   delete t.on.wipe;
   s.queue.tick();
-  await until(() => !queue().length, 'erased');
-  assert.equal(log('Queued command executed: {command}'), 1);
+  await until(() => queue()[0].confirmedAt, 'confirmed');
+  assert.equal(queue()[0].error, undefined);
   s.queue.tick();
-  assert.equal(wipes(), 4, 'not again after the confirmation');
+  await t.close();
+  await t.connect();
+  assert.equal(wipes(), 4, 'time to erase, also with a short interruption');
+
+  // Still there afterwards, so it was not erased. One warning, and it is tried again.
+  const warnings = () => s.store.data.audit.filter((a) => /^the factory reset did not succeed/.test(a.action)).length;
+  for (const n of [5, 6]) {
+    s.devices.get(t.id).queue[0].confirmedAt -= HOUR;
+    s.queue.tick();
+    await until(() => wipes() === n && queue()[0].confirmedAt && !s.queue.busy.size, 'tried again');
+    assert.equal(warnings(), 1);
+  }
+  // Gone for good: it stays confirmed.
+  await t.close();
+  s.devices.get(t.id).queue[0].confirmedAt -= HOUR;
+  s.queue.tick();
+  assert.ok(queue()[0].confirmedAt);
+
+  // Erasing a tablet that is online is followed in the same way.
+  assert.equal((await s.api('DELETE', `devices/${t.id}/queue/${queue()[0].id}`)).status, 200);
+  await t.connect();
+  assert.deepEqual((await act('wipe')).body, { data: null });
+  assert.ok(queue()[0].confirmedAt);
 
   // The tablet seems connected but does not confirm.
   t.on.wipe = () => new Promise(() => t.ws.terminate());

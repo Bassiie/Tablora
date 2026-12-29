@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -306,6 +307,103 @@ test('e-mail alerts', async () => {
   back.terminate();
   await s.stop();
   mail.close();
+});
+
+test('webhook: JSON and ntfy, tries again, and keeps the token secret', async () => {
+  const seen = [];
+  let answer = 200;
+  const hook = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (b) => (body += b)).on('end', () => {
+      seen.push({ path: req.url, headers: req.headers, body, answer });
+      res.writeHead(answer, { location: '/elsewhere' }).end('x'.repeat(100_000));
+    });
+  });
+  hook.listen(0, '127.0.0.1');
+  await once(hook, 'listening');
+  const url = `http://127.0.0.1:${hook.address().port}/hook/pathsecret`;
+  const warned = [];
+  const { warn } = console;
+  console.warn = (...x) => warned.push(x.join(' '));
+  const dataDir = tmp('hook');
+  let s = await start({ dataDir });
+  await s.login();
+  const set = (webhook) => s.api('PATCH', 'settings', { webhook });
+  for (const bad of [{ enabled: true }, { url: 'ftp://x/y' }, { url: 'http://me:pw@x/y' }, { token: 'a\r\nX: y' }, { format: 'xml' }]) assert.equal((await set(bad)).status, 400, JSON.stringify(bad));
+  const saved = await set({ enabled: true, url, token: 'tk_secret' });
+  assert.equal(saved.status, 200);
+  const view = await saved.text();
+  assert.ok(!view.includes('tk_secret') && JSON.parse(view).webhook.tokenSet);
+  assert.equal((await s.api('POST', 'settings/testwebhook', { url: 'http://evil.test/' })).status, 400, 'a stored token does not go to another server');
+  assert.equal((await s.api('POST', 'settings/testwebhook', {})).status, 200);
+  assert.equal(seen[0].headers.authorization, 'Bearer tk_secret');
+  assert.equal(JSON.parse(seen[0].body).event, 'test');
+
+  const ok = { battery: 80, charging: true, batteryTemp: 30, storageFree: 50, storageTotal: 100 };
+  const t = await s.tablet(ok);
+  s.devices.rename(t.id, 'Küche 😀');
+  seen.length = 0;
+  t.ws.state({ ...ok, battery: 10, charging: false });
+  await until(() => seen.length === 1);
+  const { time, ...rest } = JSON.parse(seen[0].body);
+  assert.ok(Math.abs(Date.parse(time) - Date.now()) < 5000);
+  assert.deepEqual(rest, { event: 'battery', recovery: false, tablet: 'Küche 😀', message: 'battery almost empty (10%)', text: 'Küche 😀: battery almost empty (10%)' });
+
+  // The second of two messages fails: only that one is repeated, also after a restart. A redirect counts as a failure.
+  answer = 302;
+  t.ws.state({ ...ok, batteryTemp: 50 });
+  await until(() => s.webhook.lastError);
+  assert.equal(s.webhook.lastError, 'HTTP 302');
+  assert.ok(!seen.some((x) => x.path === '/elsewhere'));
+  assert.equal(s.webhook.queue.length, 2);
+  answer = 200;
+  const { deliver } = s.webhook;
+  s.webhook.deliver = (c, m) => (m.event === 'temp' ? Promise.reject(new Error('HTTP 500')) : deliver.call(s.webhook, c, m));
+  await s.webhook.flush();
+  assert.deepEqual(s.webhook.queue.map((m) => m.event), ['temp']);
+  assert.equal(s.mailer.queue.length, 0, 'e-mail is off');
+  t.ws.terminate();
+  await s.stop();
+  seen.length = 0;
+  s = await start({ dataDir });
+  await s.login();
+  await until(() => seen.length === 1);
+  assert.equal(JSON.parse(seen[0].body).event, 'temp');
+  await until(() => !s.webhook.queue.length);
+
+  seen.length = 0;
+  assert.equal((await set({ format: 'ntfy', recovery: false, token: '' })).status, 200);
+  s.alerts.event('online again', {}, 'Küche 😀', { event: 'offline', recovery: true });
+  s.alerts.event('kiosk unlocked with the PIN', {}, 'Küche 😀', { event: 'unlocked' });
+  await until(() => seen.length === 1);
+  await sleep(60);
+  assert.equal(seen.length, 1, 'no message about the recovery');
+  const { headers, body } = seen[0];
+  assert.equal(body, 'kiosk unlocked with the PIN');
+  assert.equal(Buffer.from(/^=\?UTF-8\?B\?(.+)\?=$/.exec(headers.title)[1], 'base64').toString(), 'Tablora: Küche 😀');
+  assert.deepEqual([headers.tags, headers.authorization], ['warning', undefined]);
+
+  // Too old, or nobody there. Neither the address nor the token shows up anywhere.
+  await set({ token: 'tk_secret' });
+  hook.closeAllConnections();
+  hook.close();
+  const r = await s.api('POST', 'settings/testwebhook', {});
+  assert.equal(r.status, 502);
+  const error = await r.text();
+  assert.match(error, /ECONNREFUSED/);
+  s.webhook.queue.push({ at: Date.now() - 25 * 3600_000, event: 'other', message: 'old' });
+  s.alerts.event('online again', {}, 'X');
+  await until(() => s.webhook.lastError);
+  assert.equal(s.webhook.queue.length, 1);
+  console.warn = warn;
+  assert.ok(warned.length);
+  for (const x of [error, warned.join(), JSON.stringify(s.store.data.audit)]) assert.ok(!/tk_secret|pathsecret/.test(x));
+
+  await s.api('POST', 'users', { username: 'child', password: 'password1', devices: 'all', permissions: ['config'] });
+  await s.login({}, 'child', 'password1');
+  assert.equal((await s.api('POST', 'settings/testwebhook', { url })).status, 403);
+  assert.equal((await set({ enabled: false })).status, 403);
+  await s.stop();
 });
 
 test('making a backup and restoring it on another server', async () => {
