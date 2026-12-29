@@ -20,11 +20,12 @@ One server in Docker, one app on the tablets, no cloud and no accounts elsewhere
 **Managing tablets**
 
 - **Set up with a QR code** after a factory reset; no Google account needed.
-- **Profiles:** combine several per tablet, for example one for wifi, one for the kiosk and one for apps.
+- **Profiles:** built from modules, such as the browser or wifi networks. Combine several per tablet, for example one for wifi, one for the kiosk and one for apps.
 - **Groups and several tablets at once:** rename, install apps or send files for a whole selection.
 - **Apps and updates:** install, update, hide and remove apps silently. Update the app itself over the air (see [limitations](#limitations)), in stages or at a planned time, and plan the
   updates of Android.
 - **App permissions and settings:** allow or refuse the permissions of apps, such as the camera, and fill in their settings from a distance.
+- **Shell scripts and Android settings:** run scripts by hand or from a profile, with the rights of the app (no root), and set the global and system settings of Android.
 - **Restrictions and network:** turn off parts of Android, and set a VPN that is always on, a proxy, allowed wifi networks and private DNS. A tablet that
   loses the server because of a network setting goes back by itself.
 - **Remote control:** watch and operate the screen, share the clipboard, restart, and manage files. Cover the tablet with a black screen while you work.
@@ -45,9 +46,9 @@ One server in Docker, one app on the tablets, no cloud and no accounts elsewhere
 - **Users:** roles and permissions per tablet or group, two-factor authentication and encrypted backups.
 - **Languages:** English, Dutch, German, French and Spanish.
 
-| Control a tablet | Combine profiles |
+| Control a tablet | Build profiles from modules |
 |---|---|
-| ![Page of a tablet](docs/images/tablet.png) | ![Profiles of a tablet](docs/images/profiles.png) |
+| ![Page of a tablet](docs/images/tablet.png) | ![Profile with modules](docs/images/profiles.png) |
 | **Automate with workflows** | **Reports** |
 | ![Workflows](docs/images/workflows.png) | ![Report about the tablets](docs/images/reports.png) |
 
@@ -82,7 +83,7 @@ The setup page helps you create the administrator, choose the address and certif
 On Linux or a NAS, first give the container its backup folder: `mkdir backups && sudo chown 1000 backups`.
 To change the ports, the backup folder or the version, copy `.env.example` to `.env`.
 
-To update later, create a backup under **Settings** and run:
+To update later, create a backup under **Settings > Backup** and run:
 
 ```
 git pull
@@ -106,7 +107,7 @@ Android only accepts updates that are signed with the same key, so you create yo
 **Keep a copy of `android/release.jks` and `android/keystore.properties` somewhere safe, and never publish them.** Without this key you
 can only update your tablets by resetting them.
 
-Upload `dist/tablora.apk` in the web UI under **Updates & apps**. For every new version, build with a higher `-VersionCode`.
+Upload `dist/tablora.apk` in the web UI under **Updates & apps > Apps**. For every new version, build with a higher `-VersionCode`.
 
 <details><summary>Linux or macOS</summary>
 
@@ -132,7 +133,7 @@ checkbox for quotes around the network name.
 
 ## Home Assistant
 
-Turn on the connection in the setup or under **Settings**, and test it there. You get battery, charging, wifi signal, screen on/off,
+Turn on the connection in the setup or under **Settings > Home Assistant**, and test it there. You get battery, charging, wifi signal, screen on/off,
 brightness, volume, start page, kiosk mode, reload, restart, speak, message, motion, proximity, compliance and app updates.
 
 ## Documentation

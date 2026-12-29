@@ -12,22 +12,23 @@ import { Device } from './pages/device/Device.jsx';
 import { Groups } from './pages/Groups.jsx';
 import { Login } from './pages/Login.jsx';
 import { Profiles } from './pages/Profiles.jsx';
-import { Releases } from './pages/Releases.jsx';
+import { ProfileFiles, Releases, Rollouts } from './pages/Releases.jsx';
 import { Reports } from './pages/Reports.jsx';
+import { Scripts } from './pages/Scripts.jsx';
 import { Settings } from './pages/Settings.jsx';
 import { SetupAccount, SetupSteps } from './pages/Setup.jsx';
 import { Tablets } from './pages/Tablets.jsx';
 import { TwoFactor } from './pages/TwoFactor.jsx';
-import { Users } from './pages/Users.jsx';
+import { Roles, Users } from './pages/Users.jsx';
 import { Workflows } from './pages/Workflows.jsx';
 
 const PAGES = { device: Device, account: Account, compliance: Compliance, reports: Reports };
-const ADMIN_PAGES = { add: AddTablet, profiles: Profiles, groups: Groups, areas: Areas, workflows: Workflows, users: Users, log: AuditLog, settings: Settings };
+const ADMIN_PAGES = { add: AddTablet, profiles: Profiles, groups: Groups, areas: Areas, workflows: Workflows, scripts: Scripts, rollouts: Rollouts, files: ProfileFiles, users: Users, roles: Roles, log: AuditLog, settings: Settings };
 
 function Page() {
   const { db } = useStore();
-  const [page = ''] = useRoute();
-  useEffect(() => { window.scrollTo(0, 0); }, [page]);
+  const [page = '', part] = useRoute();
+  useEffect(() => { window.scrollTo(0, 0); }, [page, page === 'device' || part]);
   const Shown = PAGES[page] || (page === 'apps' && may(db, 'apps') && Releases) || (db.me.admin && ADMIN_PAGES[page]) || Tablets;
   return <Shown />;
 }

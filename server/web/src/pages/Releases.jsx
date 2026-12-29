@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import { Box, Chip, FormControl, FormGroup, FormLabel, Typography } from '@mui/material';
 import Delete from '@mui/icons-material/Delete';
 import { api, reload, useRun } from '../api.js';
+import { byPackage } from '../bulk.js';
 import { Collapsible } from '../components/Collapsible.jsx';
 import { Check, DataTable, Dim, Field, Fields, FileButton, Form, IconAction, Page, PageTitle, Row, RunButton, Section, Submit, useVersion } from '../components/ui.jsx';
 import { msg, size, t, when } from '../i18n.js';
@@ -95,45 +96,48 @@ function NewRollout({ releases, onDone }) {
   );
 }
 
+/** One app with all its versions; the buttons are about the version that is chosen. */
+function useVersions(releases) {
+  const [chosen, setChosen] = useState({}); // package -> id; the newest version if nothing was chosen, or if that one is gone
+  return byPackage(releases).map((versions) => {
+    const pkg = versions[0].package;
+    return { pkg, versions, r: versions.find((x) => x.id === chosen[pkg]) || versions[0], choose: (id) => setChosen((x) => ({ ...x, [pkg]: id })) };
+  });
+}
+
 export function Releases() {
   const db = useDb();
   const { admin } = db.me;
   const [hold, setHold] = useState(false);
   const [adding, addRun] = useRun();
-  const [uploading, uploadRun] = useRun();
-  const [version, renew] = useVersion();
-  const rs = [...db.releases].sort((a, b) => a.package.localeCompare(b.package) || b.versionCode - a.versionCode);
+  const apps = useVersions(db.releases);
   const targets = byName(db.devices);
 
   const addApk = ([file]) => addRun(async () => { await api('PUT', `releases${hold ? '?hold=1' : ''}`, file); await reload(); }, t('APK added'));
-  const addFiles = (files) => uploadRun(async () => {
-    for (const f of files) await api('PUT', `files?name=${encodeURIComponent(f.name)}`, f);
-    await reload();
-  }, t('Upload finished'));
   const install = async (id) => {
     const r = await Promise.allSettled(db.devices.map((d) => api('POST', `devices/${d.id}/install/${id}`)));
     const bad = r.filter((x) => x.status === 'rejected');
     if (bad.length) throw new Error(t('{count} failed: {reason}', { count: bad.length, reason: bad[0].reason.message }));
   };
-  const label = (r) => (
+  const name = (r) => `${r.versionName} (${r.versionCode})`;
+  const label = (r, only) => (
     <Row>{r.package}
       {r.package === db.agentPackage && <Chip size="small" color="primary" variant="outlined" label={t('MDM app')} />}
-      {r.held && <Chip size="small" variant="outlined" label={t('Held back')} />}
+      {r.held && only && <Chip size="small" variant="outlined" label={t('Held back')} />}
     </Row>
   );
+  const version = ({ pkg, versions, r, choose }) => (versions.length === 1 ? name(r)
+    : <Field label={t('Version of {package}', { package: pkg })} hideLabel value={r.id} onChange={(e) => choose(e.target.value)} options={versions.map((v) => [v.id, v.held ? `${name(v)}, ${t('Held back')}` : name(v)])} sx={{ minWidth: 170 }} />);
   const buttons = (r) => (
     <Row sx={{ justifyContent: 'flex-end', flexWrap: 'nowrap' }}>
-      <RunButton size="small" disabled={!targets.length} confirm={t('Install on: {names}?', { names: targets.map((d) => d.name).join(', ') })} ok={t('Installation sent; offline tablets follow later')} onRun={() => install(r.id)}>{t('Install on all tablets')}</RunButton>
+      <RunButton size="small" disabled={!targets.length} confirm={t('Install {package} {version} on: {names}?', { package: r.package, version: r.versionName, names: targets.map((d) => d.name).join(', ') })} ok={t('Installation sent; offline tablets follow later')} onRun={() => install(r.id)}>{t('Install on all tablets')}</RunButton>
       {admin && r.held && <RunButton size="small" ok={t('Released')} onRun={async () => { await api('PATCH', `releases/${r.id}`, { held: false }); await reload(); }}>{t('Release')}</RunButton>}
-      {admin && <IconAction icon={Delete} danger label={t('Delete')} confirm={t('Delete this APK from the server?')} onRun={async () => { await api('DELETE', `releases/${r.id}`); await reload(); }} />}
+      {admin && <IconAction icon={Delete} danger label={t('Delete')} confirm={t('Delete version {version} of {package} from the server?', { package: r.package, version: name(r) })} onRun={async () => { await api('DELETE', `releases/${r.id}`); await reload(); }} />}
     </Row>
   );
-  const shows = (config, f) => db.schema.some((s) => s.type === 'image' && config?.[s.key] === f.id);
-  const usedBy = (f) => [...db.profiles.filter((p) => p.files?.some((x) => x.fileId === f.id) || shows(p.config, f)), ...db.devices.filter((d) => shows(d.overrides, f))].map((x) => x.name).join(', ');
-
   return (
     <Page>
-      <PageTitle>{t('Updates & apps')}</PageTitle>
+      <PageTitle>{t('Apps')}</PageTitle>
       <Section title={t('Upload a new version or app')}>
         {admin ? (
           <Row>
@@ -144,28 +148,50 @@ export function Releases() {
         <Dim small>{t('Tablets install new versions by themselves if their profile says so, under Apps. A version that is held back is only installed by a rollout or by hand.')}</Dim>
       </Section>
       <Section title={t('Available APKs')}>
-        {rs.length ? <DataTable head={[t('Package'), t('Version'), t('Size'), t('Uploaded'), '']} rows={rs.map((r) => ({ key: r.id, cells: [label(r), `${r.versionName} (${r.versionCode})`, size(r.size), when(r.uploadedAt), buttons(r)] }))} />
+        {apps.length ? <DataTable head={[t('Package'), t('Version'), t('Size'), t('Uploaded'), '']} rows={apps.map((a) => ({ key: a.pkg, cells: [label(a.r, a.versions.length === 1), version(a), size(a.r.size), when(a.r.uploadedAt), <Fragment key={a.r.id}>{buttons(a.r)}</Fragment>] }))} />
           : <Dim>{t('Nothing uploaded yet.')}</Dim>}
       </Section>
-      {admin && (
-        <Section title={t('Staged rollouts')}>
-          <div>
-            {db.rollouts?.length ? db.rollouts.map((r) => <Rollout key={r.id} r={r} devices={db.devices} />) : <Dim>{t('No rollouts yet.')}</Dim>}
-          </div>
-          {rs.length > 0 && <div><NewRollout key={version} releases={rs} onDone={renew} /></div>}
-        </Section>
-      )}
-      {admin && (
-        <Section title={t('Files for profiles')} action={<FileButton multiple loading={uploading} onFiles={addFiles}>{t('Upload file')}</FileButton>}>
-          {db.files.length ? (
-            <DataTable head={[t('Name'), t('Size'), t('Uploaded'), t('Used by'), '']} rows={byName(db.files).map((f) => ({
-              key: f.id,
-              cells: [f.name, size(f.size), when(f.uploadedAt), usedBy(f),
-                <IconAction icon={Delete} danger label={t('Delete')} confirm={t('Delete this file from the server?')} onRun={async () => { await api('DELETE', `files/${f.id}`); await reload(); }} />],
-            }))} />
-          ) : <Dim>{t('Upload files here and add them to a profile to put them on tablets.')}</Dim>}
-        </Section>
-      )}
+    </Page>
+  );
+}
+
+export function Rollouts() {
+  const db = useDb();
+  const [version, renew] = useVersion();
+  const releases = byPackage(db.releases).flat();
+  return (
+    <Page>
+      <PageTitle>{t('Staged rollouts')}</PageTitle>
+      <Typography color="textSecondary">{t('Install a new version on a few tablets first, and on the rest once that goes well.')}</Typography>
+      {releases.length > 0 ? <div><NewRollout key={version} releases={releases} onDone={renew} /></div> : <Dim>{t('Upload an APK under Apps first.')}</Dim>}
+      <div>
+        {db.rollouts?.length ? db.rollouts.map((r) => <Rollout key={r.id} r={r} devices={db.devices} />) : <Dim>{t('No rollouts yet.')}</Dim>}
+      </div>
+    </Page>
+  );
+}
+
+export function ProfileFiles() {
+  const db = useDb();
+  const [uploading, uploadRun] = useRun();
+  const addFiles = (files) => uploadRun(async () => {
+    for (const f of files) await api('PUT', `files?name=${encodeURIComponent(f.name)}`, f);
+    await reload();
+  }, t('Upload finished'));
+  const shows = (config, f) => db.schema.some((s) => s.type === 'image' && config?.[s.key] === f.id);
+  const usedBy = (f) => [...db.profiles.filter((p) => p.files?.some((x) => x.fileId === f.id) || shows(p.config, f)), ...db.devices.filter((d) => shows(d.overrides, f))].map((x) => x.name).join(', ');
+  return (
+    <Page>
+      <PageTitle action={<FileButton variant="contained" multiple loading={uploading} onFiles={addFiles}>{t('Upload file')}</FileButton>}>{t('Files for profiles')}</PageTitle>
+      <Section>
+        {db.files.length ? (
+          <DataTable head={[t('Name'), t('Size'), t('Uploaded'), t('Used by'), '']} rows={byName(db.files).map((f) => ({
+            key: f.id,
+            cells: [f.name, size(f.size), when(f.uploadedAt), usedBy(f),
+              <IconAction icon={Delete} danger label={t('Delete')} confirm={t('Delete this file from the server?')} onRun={async () => { await api('DELETE', `files/${f.id}`); await reload(); }} />],
+          }))} />
+        ) : <Dim>{t('Upload files here and add them to a profile to put them on tablets.')}</Dim>}
+      </Section>
     </Page>
   );
 }

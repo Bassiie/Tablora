@@ -79,7 +79,7 @@ export const Note = ({ severity = 'info', ...props }) => <Alert severity={severi
 /** Fields next to each other as far as they fit. */
 export const Fields = ({ children }) => <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(300px, 100%), 1fr))', gap: 2, alignItems: 'start' }}>{children}</Box>;
 
-const hidden = { position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap' };
+const hidden = { position: 'absolute', width: '1px', height: '1px', overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap' };
 
 /** Text field, or a list to choose from with `options` ([value, text]). The label stands above it, because many labels are long. */
 export function Field({ label, help, options, hideLabel, htmlInput, end, sx, ...props }) {

@@ -7,7 +7,7 @@ import { api, reload, useRun } from '../api.js';
 import { Check, DataTable, Dim, Field, Fields, FileButton, Form, IconAction, Note, Page, PageTitle, Row, RunButton, Section, Submit } from '../components/ui.jsx';
 import { LANGUAGES, size, t, when } from '../i18n.js';
 import { toLogin } from '../session.js';
-import { ask, askText, toast } from '../store.js';
+import { ask, askText, toast, useRoute } from '../store.js';
 import { HomeAssistantPanel, ServerPanel, names } from './Connect.jsx';
 
 const enc = encodeURIComponent;
@@ -201,7 +201,9 @@ function BackupList({ s, refresh }) {
   );
 }
 
+/** Every part has its own item in the menu: #/settings/<tab>. */
 export function Settings() {
+  const [, tab] = useRoute();
   const [s, setS] = useState(null);
   const [error, setError] = useState('');
   const [versions, setVersions] = useState({}); // only the form that was saved starts again; the others keep what was typed
@@ -216,20 +218,32 @@ export function Settings() {
   };
   const save = (part) => async (patch) => { await api('PATCH', 'settings', patch); await done(part)(); };
   const key = (part) => `${part}${versions[part] || 0}`;
-  return (
-    <Page>
-      <PageTitle>{t('Settings')}</PageTitle>
-      <General key={key('general')} s={s} save={save('general')} />
-      <ServerPanel key={key('server')} s={s} done={done('server')} />
-      <HomeAssistantPanel key={key('ha')} s={s} done={done('ha')} />
-      <Mail key={key('mail')} s={s} save={save('mail')} />
-      <Webhook key={key('webhook')} s={s} save={save('webhook')} />
-      <Location key={key('location')} s={s} save={save('location')} />
-      <Authenticity key={key('attestation')} s={s} save={save('attestation')} />
+  const tabs = {
+    server: <ServerPanel key={key('server')} s={s} done={done('server')} />,
+    'home-assistant': <HomeAssistantPanel key={key('ha')} s={s} done={done('ha')} />,
+    alerts: (
+      <>
+        <Mail key={key('mail')} s={s} save={save('mail')} />
+        <Webhook key={key('webhook')} s={s} save={save('webhook')} />
+      </>
+    ),
+    backup: (
       <Section title={t('Backup')}>
         <Backup key={key('backup')} s={s} save={save('backup')} />
         <BackupList s={s} refresh={refresh} />
       </Section>
+    ),
+  };
+  return (
+    <Page>
+      <PageTitle>{t('Settings')}</PageTitle>
+      {Object.hasOwn(tabs, tab ?? '') ? tabs[tab] : (
+        <>
+          <General key={key('general')} s={s} save={save('general')} />
+          <Location key={key('location')} s={s} save={save('location')} />
+          <Authenticity key={key('attestation')} s={s} save={save('attestation')} />
+        </>
+      )}
     </Page>
   );
 }

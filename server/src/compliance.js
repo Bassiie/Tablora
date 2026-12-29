@@ -44,6 +44,7 @@ export function compliance(d, c, store, online, now = Date.now()) {
       }
       for (const p of c.removedApps) if (p in info.packages) fail('Unwanted app is installed: {package}', { package: p });
     }
+    if (!info.features?.includes('scripts') && store.data.profiles.some((p) => p.scripts?.length && d.profileIds.includes(p.id))) fail('The MDM app is too old for scripts');
     if (usesAppPolicy(c) && !info.features?.includes('appPolicy')) fail('The MDM app is too old for app permissions and app settings');
     for (const x of d.sync?.problems || []) fail(x.msg, x.params);
     if (info.features?.includes('network')) for (const x of readProblems(state.networkProblems)) fail(x.msg, x.params);

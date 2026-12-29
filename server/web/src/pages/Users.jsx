@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Box, Button, FormControl, FormGroup, FormLabel, Link } from '@mui/material';
+import { Box, Button, FormControl, FormGroup, FormLabel, Link, Typography } from '@mui/material';
 import Delete from '@mui/icons-material/Delete';
 import { api, reload } from '../api.js';
 import { Check, DataTable, Dim, Field, Form, IconAction, Page, PageTitle, Row, Section, Submit } from '../components/ui.jsx';
@@ -16,7 +16,7 @@ function RoleForm({ r }) {
   const save = async (f) => {
     await api(r ? 'PATCH' : 'POST', r ? `roles/${r.id}` : 'roles', { name: f.get('name'), permissions: f.getAll('perm') });
     await reload();
-    go('#/users');
+    go('#/roles');
   };
   return (
     <Section>
@@ -30,7 +30,7 @@ function RoleForm({ r }) {
               <Permissions all={db.permissions} chosen={r?.permissions || []} />
             </FormControl>
             {r && <Dim small>{t('A change applies right away to all users with this role.')}</Dim>}
-            <Row><Submit busy={busy}>{t('Save')}</Submit><Button href="#/users">{t('Cancel')}</Button></Row>
+            <Row><Submit busy={busy}>{t('Save')}</Submit><Button href="#/roles">{t('Cancel')}</Button></Row>
           </Page>
         )}
       </Form>
@@ -91,10 +91,9 @@ function UserForm({ u }) {
 
 export function Users() {
   const db = useDb();
-  const [, sel, roleId] = useRoute();
+  const [, sel] = useRoute();
   const u = db.users.find((x) => x.id === sel);
   const role = (id) => db.roles.find((r) => r.id === id);
-  if (sel === 'role' && (role(roleId) || roleId === 'new')) return <RoleForm key={roleId} r={role(roleId)} />;
   if (sel && (u || sel === 'new')) return <UserForm key={sel} u={u} />;
   const may = (x) => (x.admin ? t('Everything') : x.role ? `${role(x.role)?.name}: ${rights(x.permissions)}` : rights(x.permissions));
   const tablets = (x) => (x.admin || x.devices === 'all' ? t('All') : [x.groups?.length && t('Groups: {names}', { names: groupNames(db, x.groups) }), ...db.devices.filter((d) => x.devices.includes(d.id)).map((d) => d.name)].filter(Boolean).join(', ') || t('None'));
@@ -108,13 +107,25 @@ export function Users() {
             x.id !== db.me.id && <IconAction icon={Delete} danger label={t('Delete')} confirm={t('Delete this user?')} onRun={async () => { await api('DELETE', `users/${x.id}`); await reload(); }} />],
         }))} />
       </Section>
-      <Section title={t('Roles')} action={<Button href="#/users/role/new">{t('New role')}</Button>}>
-        <Dim small>{t('A role is a set of permissions that you can give to several users.')}</Dim>
-        {db.roles.length > 0 && <DataTable head={[t('Name'), t('Permissions'), t('Users'), '']} rows={byName(db.roles).map((r) => ({
-          key: r.id,
-          cells: [<Link href={`#/users/role/${r.id}`}>{r.name}</Link>, rights(r.permissions), db.users.filter((x) => x.role === r.id).map((x) => x.username).join(', ') || t('None'),
-            <IconAction icon={Delete} danger label={t('Delete')} confirm={t('Delete this role?')} onRun={async () => { await api('DELETE', `roles/${r.id}`); await reload(); }} />],
-        }))} />}
+    </Page>
+  );
+}
+
+export function Roles() {
+  const db = useDb();
+  const [, sel] = useRoute();
+  const r = db.roles.find((x) => x.id === sel);
+  if (sel && (r || sel === 'new')) return <RoleForm key={sel} r={r} />;
+  return (
+    <Page>
+      <PageTitle action={<Button variant="contained" href="#/roles/new">{t('New role')}</Button>}>{t('Roles')}</PageTitle>
+      <Typography color="textSecondary">{t('A role is a set of permissions that you can give to several users.')}</Typography>
+      <Section>
+        {db.roles.length > 0 ? <DataTable head={[t('Name'), t('Permissions'), t('Users'), '']} rows={byName(db.roles).map((x) => ({
+          key: x.id,
+          cells: [<Link href={`#/roles/${x.id}`}>{x.name}</Link>, rights(x.permissions), db.users.filter((u) => u.role === x.id).map((u) => u.username).join(', ') || t('None'),
+            <IconAction icon={Delete} danger label={t('Delete')} confirm={t('Delete this role?')} onRun={async () => { await api('DELETE', `roles/${x.id}`); await reload(); }} />],
+        }))} /> : <Dim>{t('No roles yet.')}</Dim>}
       </Section>
     </Page>
   );

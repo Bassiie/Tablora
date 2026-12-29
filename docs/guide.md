@@ -23,19 +23,21 @@ Back to the [README](../README.md).
 ## Settings, profiles and users
 
 - All settings of the app are in the web UI. A **profile** applies to several tablets; settings can differ per tablet.
-- A tablet can have **several profiles**, for example one for wifi, one for the kiosk and one for extra apps. A profile only contains
-  what is ticked as "Set in this profile". If two profiles set the same thing, the highest one in the list of the tablet wins. Lists
-  (apps, websites, permissions and settings of apps, files, wifi networks, certificates) are added together. Profiles that contradict each other, such as installing
+- A tablet can have **several profiles**, for example one for wifi, one for the kiosk and one for extra apps. If two profiles set the same thing, the highest one in the list of the tablet wins. Lists
+  (apps, websites, permissions and settings of apps, Android settings, files, wifi networks, certificates, scripts) are added together. Profiles that contradict each other, such as installing
   and removing the same app, are refused.
+- A profile consists of **modules**, such as Browser, Kiosk or Wifi networks. A new profile is empty: choose **Add module** for every part that it
+  has to take care of. You can search there for a module or for a single setting. A field that you leave empty is not part of the profile, so the other
+  profiles of the tablet decide, or otherwise the default. A module in which nothing is filled in is not kept when you save.
 - **Users** get permissions per part (control, screen, files, apps, settings, location) and per tablet. Only administrators manage users,
   profiles, new tablets, rollouts and uploads, and only they can erase a tablet.
-- A **role** is a named set of permissions for several users, made under Users. A user has a role or own permissions, not both. Changing a
+- A **role** is a named set of permissions for several users, made under Users > Roles. A user has a role or own permissions, not both. Changing a
   role applies right away to everyone who has it. Which tablets a user may see is still chosen per user.
 - **Groups** bring tablets together, for example per floor. A tablet can be in several. Under Tablets you can filter by group and then select
   everything that is shown. A user can get access to a group instead of separate tablets: access then follows the tablets that are put
   into the group or taken out of it, right away. That is why only administrators change groups. Settings do not come from a group, but
   from profiles.
-- The **log** shows who did what. **Two-factor authentication** is turned on under **Account** and can be made mandatory under Settings.
+- The **log** shows who did what. **Two-factor authentication** is turned on under your user name at the top of the page, **Account**, and can be made mandatory under Settings.
 - **Languages:** English, Dutch, German, French and Spanish, chosen per user at the top of the page. The language of alerts and of
   names in Home Assistant is set under Settings. Texts on the tablet itself follow the language of Android.
   The texts are in `server/public/i18n/`; the English text is the key. A new file there needs an entry in `LANGUAGES` in
@@ -50,13 +52,14 @@ Tick tablets on the **Tablets** page and choose an action. You only see actions 
   is offline. An app that is in a profile under Apps comes back after uninstalling.
 - **Send file** only works for tablets that are online, and overwrites a file with the same name. To keep a file on tablets, put it in a
   profile.
+- **Run script** is for administrators, see [Shell scripts](#shell-scripts).
 - Afterwards you see for each tablet what was done, or why it failed.
 
 ## Apps, files, wifi and certificates per profile
 
-- **Apps:** upload APKs under **Updates & apps** and list the package names in the profile, under Apps. Tablets install and update
+- **Apps:** upload APKs under **Updates & apps > Apps** and list the package names in the profile, under Apps. Tablets install and update
   them silently, and remove or hide unwanted apps.
-- **Files, wifi and certificates** are at the bottom of a profile. Tablets check them when they connect, after a change and every few
+- **Files, wifi and certificates** are modules of a profile. Upload the files first, under **Updates & apps > Files for profiles**. Tablets check them when they connect, after a change and every few
   hours. What you take off the list is removed again, except a wifi network that is in use. The server stores wifi passwords
   readable and sends them to the tablets, so use https and encrypt your backups.
 
@@ -81,13 +84,46 @@ choose from its apps and from what an app asks for. Otherwise type the names, su
 - **Taking a rule away** gives the choice back to the user; the app keeps the permission until somebody changes it. A setting of an app is
   cleared.
 
+## Global and system settings of Android
+
+The module **Android settings** of a profile sets values in the tables `global` and `system` of Android, like `adb shell settings put` does. For example
+`global stay_on_while_plugged_in` = `7`, or `system font_scale` = `1.15`.
+
+- **Android decides what is allowed.** Tablora can set a few of them as the owner of the tablet. Most others need the permission
+  `WRITE_SECURE_SETTINGS`, which Android only gives over USB: `scripts/provision.ps1` does that. After setting up with a QR code you can still give it with
+  `adb shell pm grant nl.tablora.agent android.permission.WRITE_SECURE_SETTINGS`. What Android refuses is shown with the tablet, and counts for compliance.
+- **Settings that Tablora takes care of itself**, such as the screen timeout or private DNS, are refused here; the message says which module has them.
+- **Taking a line away** puts back the value from before.
+- A wrong value can make a tablet hard to use. Try it on one tablet first.
+
+## Shell scripts
+
+Administrators can run shell scripts on tablets. Make them under **Configuration > Scripts**, and run them in one of these ways:
+
+- **By hand:** on the **Script** tab of a tablet, where you can also type one. You see the output and the exit code. The tablet has to be online, and a script
+  gets 45 seconds.
+- **On several tablets:** tick them under Tablets and choose **Run script**.
+- **From a profile:** with the module **Scripts**, once per tablet or after every start. A script that runs once, runs again when its text changes. It gets
+  5 minutes. One that fails is tried again at the next check, at least every few hours, and until then the tablet is not compliant. A script during which the app
+  or the tablet stops three times is given up until you change it.
+
+What to know:
+
+- **A script has the rights of the Tablora app**, not those of root or of `adb shell`. Reading properties, working with files in the shared storage and
+  network commands work. `settings`, `input`, `pm grant`, `reboot` and most of `dumpsys` do not. Use the settings of a profile for those things where they exist.
+- It runs with the `sh` of Android, and starts in the shared storage if the app may manage files. Everything that a script starts is stopped when it ends.
+- **Only administrators** can make or run scripts, whatever permissions others have, because a script can read what the app knows. The log says who ran which
+  script, but not its text or output.
+- Do not put passwords in a script. They are readable for administrators and in backups.
+
 ## Updates
 
-Build with a higher `-VersionCode`, always with the same signing key, and upload the APK under **Updates & apps**. Three ways to install it:
+Build with a higher `-VersionCode`, always with the same signing key, and upload the APK under **Updates & apps > Apps**. Every app has one line there, with the newest version chosen; choose an older one
+in the list to install or delete that. Three ways to install it:
 
 - **Automatically:** turn on automatic updates in the profile.
 - **By hand:** per tablet or on all tablets.
-- **Staged:** upload with **Hold back for a staged rollout** and create a rollout. Test tablets go first; the next stage starts after
+- **Staged:** upload with **Hold back for a staged rollout** and create a rollout under **Staged rollouts**. Test tablets go first; the next stage starts after
   the waiting time. Failures, or a tablet that stays silent for 30 minutes, pause the rollout.
   - **Start later:** fill in a start time to schedule the rollout. Until then the version is held back, and tablets that you add in the
     meantime take part too. If the server is off at that time, the rollout starts once the server is back. If you cancel it, the version
@@ -104,7 +140,7 @@ their own. In a locked kiosk the warning is not visible, so the installation fai
 happen again with every update. To install it anyway, somebody has to be at the tablet:
 
 1. Unlock the kiosk, with the PIN or on the page of the tablet.
-2. Start the installation again, under Updates & apps.
+2. Start the installation again, under Updates & apps > Apps.
 3. Tap **More details** and then **Install anyway** on the tablet. Play Protect ignores taps from the remote screen.
 
 Or connect the tablet over USB with USB debugging on, and run `adb install -r dist/tablora.apk`. So try an update on one tablet first, before you roll it out.
@@ -118,7 +154,7 @@ Returning from an app after inactivity needs the permission for the remote scree
 still using the app.
 
 **Look of the menu**, in the same profile, sets the colours, a background image, a logo, a text, a clock and the size of the icons. Upload images under
-**Updates & apps** first. The tablet downloads them by itself, and needs the permission for file management for that. It scales large photos down. As
+**Updates & apps > Files for profiles** first. The tablet downloads them by itself, and needs the permission for file management for that. It scales large photos down. As
 long as an image is missing, you see the background colour.
 
 ## Browser rules
@@ -245,6 +281,13 @@ tablet enters or leaves the area.
 ## Remote screen
 
 Open the **Screen** tab of a tablet to see and operate its screen. This needs the permission for the remote screen, both for the user and on the tablet.
+
+The buttons above the screen are those of Android: back, home and recent apps. The rest is under **Actions**, or under the right mouse button on the screen:
+
+- **Kiosk on** and **Kiosk off** lock or unlock the kiosk. It never stays off by accident: you choose for how long, see [Unlocking the kiosk](#unlocking-the-kiosk).
+  To turn kiosk mode off for good, change the settings.
+- **Screen on** and **Screen off**.
+- **Black screen**, see below.
 
 **Black screen** covers the tablet while you work, so nobody there sees what you do or gets in the way. The tablet then only shows that an administrator is
 working on it, and does not react to touch. Its power and volume buttons keep working. You still see the apps, but without the wallpaper, and only a
@@ -375,7 +418,7 @@ Under **Reports** you choose a report and, where it applies, a period of up to 9
 
 ## Alerts to a webhook
 
-Tablora can send every alert with `POST` to an address that you fill in under **Settings**, besides or instead of e-mail. If that fails, it
+Tablora can send every alert with `POST` to an address that you fill in under **Settings > Alerts**, besides or instead of e-mail. If that fails, it
 tries again for a day at most.
 
 - **ntfy:** choose the format ntfy and fill in the address of your topic, such as `https://ntfy.example.com/my-tablets`. If the topic is
@@ -411,7 +454,7 @@ The fields in JSON:
 
 ## Unlocking the kiosk
 
-**Remotely:** choose a time on the page of the tablet, under Kiosk. The kiosk locks again when that time is over, also without a network.
+**Remotely:** choose a time on the page of the tablet, under Kiosk, or choose **Kiosk off** on the Screen tab. The kiosk locks again when that time is over, also without a network.
 This needs the permission to change settings. It does not wait in the queue for an offline tablet and is not available through Home
 Assistant. A restart locks the kiosk right away; with **Stay unlocked after a restart** on, the chosen time still counts.
 

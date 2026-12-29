@@ -1,3 +1,4 @@
+import { validAndroidSettings } from './androidSettings.js';
 import { validPermissions, validSettings } from './appPolicy.js';
 import { HttpError } from './errors.js';
 import { RULE, covers } from './webrules.js';
@@ -121,6 +122,9 @@ export const SCHEMA = [
     { key: 'stateIntervalSec', type: 'int', def: 60, min: 10, max: 3600, label: 'Refresh status every (seconds)' },
     { key: 'stayConnected', type: 'bool', def: true, label: 'Stay reachable with the screen off while charging' },
   ]),
+  ...G('Android settings', [
+    { key: 'androidSettings', type: 'androidSettings', def: [], feature: 'androidSettings', label: 'Global and system settings', help: 'Android keeps these settings under a name, such as global stay_on_while_plugged_in. Taking a line away puts back the old value.' },
+  ]),
   ...G('Android updates', [
     { key: 'systemUpdates', type: 'choice', def: 'default', options: { default: 'Tablet decides', automatic: 'Install as soon as possible', windowed: 'Install within the time window', postpone: 'Postpone for 30 days' }, label: 'Android updates', help: 'The tablet restarts by itself when an update needs it' },
     { key: 'updateFrom', type: 'time', def: '02:00', required: true, label: 'Time window from' },
@@ -217,6 +221,7 @@ const TYPES = {
   hosts: list(/^[a-z0-9.-]{1,253}$/i),
   appPermissions: validPermissions,
   appSettings: validSettings,
+  androidSettings: validAndroidSettings,
   links: list(/^[^|\r\n]{1,40}\|\s*https?:\/\/[^\s|]{1,1000}$/i),
 };
 

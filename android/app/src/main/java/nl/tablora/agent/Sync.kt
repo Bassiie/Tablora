@@ -6,6 +6,7 @@ import android.media.MediaScannerConnection
 import android.net.wifi.WifiConfiguration
 import android.net.wifi.WifiManager
 import android.os.Environment
+import android.provider.Settings
 import android.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
@@ -13,8 +14,8 @@ import java.io.File
 import java.security.MessageDigest
 
 /**
- * Brings certificates, wifi networks, permissions and settings of apps, and files in line with the profile. Remembers what it added itself,
- * so it only removes its own work. Runs on a background thread.
+ * Brings certificates, wifi networks, permissions and settings of apps, settings of Android, and files in line with the profile, and runs the
+ * scripts of the profile. Remembers what it added itself, so it only removes its own work. Runs on a background thread.
  */
 object Sync {
     fun sha256(f: File): String {
@@ -48,16 +49,19 @@ object Sync {
         val certs = want.optJSONArray("certs").objects()
         val wifi = want.optJSONArray("wifi").objects()
         val files = want.optJSONArray("files").objects()
+        val scripts = want.optJSONArray("scripts").objects()
         try {
             if (Policy.isOwner(ctx)) {
                 certificates(ctx, certs, managed.group("certs"), problems)
                 networks(ctx, wifi, managed.group("wifi"), problems)
                 AppPolicy.apply(ctx, problems::add)
             } else if (certs.isNotEmpty() || wifi.isNotEmpty() || AppPolicy.wanted) problems.add("The app is not Device Owner")
+            AndroidSettings.apply(ctx, problems::add)
             if (files.isNotEmpty() || managed.group("files").length() > 0) {
                 if (Environment.isExternalStorageManager()) files(ctx, files, managed.group("files"), problems, fetch)
                 else problems.add("Permission for file management is missing")
             }
+            scripts(ctx, scripts, managed.group("scripts"), problems) { Prefs.managed = managed }
         } finally {
             Prefs.managed = managed
         }
@@ -155,6 +159,45 @@ object Sync {
             }
         }
     }
+
+    /**
+     * Last, so that a script can use the files. "once" runs again when its text changes, "boot" also after every start of the tablet. A script
+     * that failed gets another chance next time. One that keeps being cut off, for example because it stops this app, does not: that would go on forever.
+     */
+    private fun scripts(ctx: Context, want: List<JSONObject>, mine: JSONObject, problems: Problems, save: () -> Unit) {
+        val keep = want.map { it.getString("id") }.toSet()
+        for (id in mine.keys().asSequence().toList()) if (id !in keep) mine.remove(id)
+        val boot = Settings.Global.getInt(ctx.contentResolver, Settings.Global.BOOT_COUNT, 0)
+        for (s in want) {
+            val name = s.getString("name")
+            val text = s.getString("text")
+            val hash = MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
+            val turn = if (s.getString("when") == "boot") "$hash $boot" else hash
+            val known = mine.optJSONObject(s.getString("id"))
+            val same = known?.optString("turn") == turn
+            if (same && known.optString("state") == "done") continue
+            val cutOff = if (same && known.optString("state") == "running") known.optInt("cutOff") + 1 else 0
+            if (cutOff >= 3) {
+                problems.add("Script {name} did not come to an end", "name" to name)
+                continue
+            }
+            val entry = JSONObject().put("turn", turn).put("state", "running").put("cutOff", cutOff)
+            mine.put(s.getString("id"), entry)
+            save()
+            try {
+                val code = Shell.run(ctx, text, SCRIPT_SECONDS).code
+                entry.put("state", if (code == 0) "done" else "failed")
+                if (code == null) problems.add("Script {name} took longer than {seconds} seconds", "name" to name, "seconds" to "$SCRIPT_SECONDS")
+                else if (code != 0) problems.add("Script {name} failed with exit code {code}", "name" to name, "code" to "$code")
+            } catch (e: Exception) {
+                entry.put("state", "failed")
+                problems.add("{item}: {reason}", "item" to name, "reason" to (e.message ?: e.javaClass.simpleName))
+            }
+            save()
+        }
+    }
+
+    private const val SCRIPT_SECONDS = 300L
 
     /** Lets galleries and music apps notice the change. */
     private fun scan(ctx: Context, f: File) = MediaScannerConnection.scanFile(ctx, arrayOf(f.path), null, null)

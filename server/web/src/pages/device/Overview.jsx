@@ -47,12 +47,16 @@ function Level({ d, name, label }) {
   );
 }
 
+export function UnlockFields({ minutes, onChange }) {
+  const times = [5, 15, 30, 60, 240].map((n) => [n, t('{count} minutes', { count: n })]);
+  return <Field label={t('Unlock for')} value={minutes} onChange={(e) => onChange(e.target.value)} options={times} help={t('After that the kiosk locks by itself, also without a network.')} />;
+}
+
 function Unlock({ d }) {
   const [minutes, setMinutes] = useState(15);
-  const times = [5, 15, 30, 60, 240].map((n) => [n, t('{count} minutes', { count: n })]);
   return (
     <Section title={t('Kiosk')}>
-      <Field label={t('Unlock for')} value={minutes} onChange={(e) => setMinutes(e.target.value)} options={times} help={t('After that the kiosk locks by itself, also without a network.')} />
+      <UnlockFields minutes={minutes} onChange={setMinutes} />
       <Box><RunButton disabled={!d.online} confirm={t('Unlock the kiosk of {name} for {count} minutes? Everyone at the tablet can then use all of Android.', { name: d.name, count: minutes })} ok={t('Kiosk unlocked')} onRun={() => act(d.id, 'unlock', { minutes })}>{t('Unlock kiosk')}</RunButton></Box>
     </Section>
   );
