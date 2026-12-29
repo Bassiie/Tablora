@@ -147,7 +147,8 @@ export class Queue {
             const r = this.store.data.releases.find((x) => x.id === q.args.releaseId);
             if (!r) throw new HttpError(404, 'APK not found');
             await this.devices.install(id, r);
-          } else await this.devices.send(id, q.action, q.args);
+          } else if (q.action === 'message' && q.args.id) await this.devices.messages.deliver(id, q.args);
+          else await this.devices.send(id, q.action, q.args);
           this.store.audit(q.by, 'Queued command executed: {command}', target, { command: q.action });
         } catch (e) {
           const lost = e.status === 504 || e.status === 409;
@@ -157,6 +158,7 @@ export class Queue {
             this.store.save();
             return;
           }
+          if (q.args.id) this.devices.messages.failed(id, q.args.id, e.message);
           this.store.audit(q.by, 'Queued command failed: {command}', `${target}: ${e.message}`, { command: q.action });
         }
       }

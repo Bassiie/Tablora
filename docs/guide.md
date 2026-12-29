@@ -92,6 +92,17 @@ lost mode brings back the previous situation. Remote screen, restart and factory
 - Restoring a backup also restores which tablets are lost. Check this afterwards.
 - End lost mode, and wait for the tablet to follow, before you delete a tablet from Tablora. Otherwise it stays locked and has to be reset.
 
+## Messages
+
+A message to a tablet is a normal Android notification that opens the full text. In a locked kiosk notifications are not visible, so there
+the message appears on top of the screen. Choose **Show on top of everything** to get that on other tablets too. Messages from Home
+Assistant always appear on top.
+
+- The page of the tablet shows the last 20 messages, to users who may control it: waiting, delivered, read, or closed without confirming.
+- **Read** means that somebody opened the notification or pressed OK. Without a network the tablet reports that later.
+- Unread messages come back after a restart. A tablet in lost mode refuses messages.
+- An older version of the app shows every message on top, and does not report whether it was read.
+
 ## Offline tablets, diagnostics and compliance
 
 - **Queue:** commands for an offline tablet wait at most 7 days and run once it connects. They can be cancelled on its page.
@@ -145,7 +156,7 @@ The fields in JSON:
 | Field | Contents |
 |---|---|
 | `time` | When it happened, in UTC, such as `2026-01-31T12:00:00.000Z` |
-| `event` | `offline`, `compliance`, `battery`, `temp`, `storage`, `unplugged`, `unlocked`, `update`, `rollout`, `backup`, `certificate`, `test` or `other` |
+| `event` | `offline`, `compliance`, `battery`, `temp`, `storage`, `unplugged`, `unlocked`, `update`, `rollout`, `wipe`, `backup`, `certificate`, `test` or `other` |
 | `recovery` | `true` if the problem is over |
 | `tablet` | Name of the tablet, or `null` if it is about the server |
 | `message` | What happened, in the language of the server |

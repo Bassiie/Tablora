@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import mqtt from 'mqtt';
-import { runAction } from './actions.js';
+import { actionArgs, runAction } from './actions.js';
 import { AGENT_PACKAGE } from './devices.js';
 import { HttpError } from './errors.js';
 import { format, translate } from './i18n.js';
@@ -81,8 +81,9 @@ export async function handleCommand(devices, store, id, key, payload) {
     case 'url': return devices.setConfig(id, { url: payload });
     case 'brightness':
     case 'volume': return runAction(devices, id, key, { value: payload });
-    case 'speak':
-    case 'message': return runAction(devices, id, key, { text: payload });
+    // On top of everything, as automations always got it.
+    case 'message': return devices.messages.send(id, { ...actionArgs('message', { text: payload }), top: true }, 'Home Assistant');
+    case 'speak': return runAction(devices, id, key, { text: payload });
     case 'reload':
     case 'reboot': return runAction(devices, id, key);
     case 'update': {
