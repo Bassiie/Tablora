@@ -17,6 +17,7 @@ import { SCHEMA } from './schema.js';
 import { Settings } from './settings.js';
 import { Tls } from './tls.js';
 import { Backups } from './backup.js';
+import { Database } from './database.js';
 import { Alerts, Mailer, Webhook } from './alerts.js';
 import { QUIET, actionArgs, actionPermission, runAction } from './actions.js';
 import { ONCE, QUEUEABLE, Queue } from './queue.js';
@@ -59,8 +60,9 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
   const { resources } = devices;
   const groups = new Groups(store, devices);
   const homeAssistant = new HomeAssistant(devices, store, settings);
-  const history = new History(dataDir, devices);
-  const backups = new Backups(store, settings, tls, backupDir || path.join(dataDir, 'backups'));
+  const database = new Database(dataDir);
+  const history = new History(database, devices, dataDir);
+  const backups = new Backups(store, database, settings, tls, backupDir || path.join(dataDir, 'backups'));
   const transfers = new Map();
   const app = express();
   app.disable('x-powered-by');
@@ -794,7 +796,11 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
   }, 25000);
   const minute = setInterval(async () => {
     enrollments.purge();
-    history.tick();
+    try {
+      history.tick();
+    } catch (e) {
+      console.error('Saving measurements failed', e); // a full disk, for example; the rest has to go on
+    }
     rollouts.tick();
     queue.tick();
     software.syncAll();
@@ -815,6 +821,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     httpsServer?.closeAllConnections();
     wss.clients.forEach((c) => c.terminate());
     store.close();
+    database.close();
   });
-  return { server, httpsServer, store, devices, auth, enrollments, settings, mailer, webhook, alerts, backups, tls, queue, rollouts, software, resources, history, homeAssistant, applySettings };
+  return { server, httpsServer, store, database, devices, auth, enrollments, settings, mailer, webhook, alerts, backups, tls, queue, rollouts, software, resources, history, homeAssistant, applySettings };
 }
