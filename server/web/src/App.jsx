@@ -8,6 +8,7 @@ import { AddTablet } from './pages/AddTablet.jsx';
 import { AuditLog } from './pages/AuditLog.jsx';
 import { Compliance } from './pages/Compliance.jsx';
 import { Device } from './pages/device/Device.jsx';
+import { Groups } from './pages/Groups.jsx';
 import { Login } from './pages/Login.jsx';
 import { Profiles } from './pages/Profiles.jsx';
 import { Releases } from './pages/Releases.jsx';
@@ -18,7 +19,7 @@ import { TwoFactor } from './pages/TwoFactor.jsx';
 import { Users } from './pages/Users.jsx';
 
 const PAGES = { device: Device, account: Account, compliance: Compliance };
-const ADMIN_PAGES = { add: AddTablet, profiles: Profiles, users: Users, log: AuditLog, settings: Settings };
+const ADMIN_PAGES = { add: AddTablet, profiles: Profiles, groups: Groups, users: Users, log: AuditLog, settings: Settings };
 
 function Page() {
   const { db } = useStore();

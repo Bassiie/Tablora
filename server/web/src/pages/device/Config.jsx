@@ -1,12 +1,12 @@
 import { useState } from 'react';
-import { Box, Typography } from '@mui/material';
-import { act, api, reload, run } from '../../api.js';
+import { Box, FormGroup, Link, Typography } from '@mui/material';
+import { act, api, reload, run, useRun } from '../../api.js';
 import { Collapsible } from '../../components/Collapsible.jsx';
 import { ConfigFields, defaults, useConfig } from '../../components/ConfigFields.jsx';
 import { ProfilePicker } from '../../components/ProfilePicker.jsx';
-import { Dim, Field, Fields, Form, Page, Row, RunButton, Section, StickyBar, Submit, useVersion } from '../../components/ui.jsx';
+import { Check, Dim, Field, Fields, Form, Page, Row, RunButton, Section, StickyBar, Submit, useVersion } from '../../components/ui.jsx';
 import { t } from '../../i18n.js';
-import { askText, go, profileNames, toast, useDb } from '../../store.js';
+import { askText, byName, go, profileNames, toast, useDb } from '../../store.js';
 
 function ConfigForm({ d, onSaved }) {
   const db = useDb();
@@ -75,6 +75,19 @@ function ConfigForm({ d, onSaved }) {
   );
 }
 
+/** Saved right away, like the profiles. Only for administrators, because a group can give users access. */
+function Groups({ d }) {
+  const db = useDb();
+  const [busy, start] = useRun();
+  const change = (id, on) => start(() => api('PUT', `devices/${d.id}/groups`, { groups: on ? [...d.groups, id] : d.groups.filter((x) => x !== id) }), t('Groups changed'));
+  return (
+    <Section title={t('Groups')}>
+      <Dim small>{t('Users with access to a group get access to all tablets in it.')} <Link href="#/groups">{t('Manage groups')}</Link></Dim>
+      {db.groups.length > 0 && <FormGroup row>{byName(db.groups).map((g) => <Check key={g.id} label={g.name} checked={d.groups.includes(g.id)} disabled={busy} onChange={(e) => change(g.id, e.target.checked)} />)}</FormGroup>}
+    </Section>
+  );
+}
+
 const Management = ({ d, admin }) => {
   const line = (button, help) => <Row>{button}{help && <Dim small>{help}</Dim>}</Row>;
   const wipe = async () => {
@@ -103,5 +116,5 @@ const Management = ({ d, admin }) => {
 export function Config({ d }) {
   const db = useDb();
   const [version, renew] = useVersion();
-  return <><ConfigForm key={version} d={d} onSaved={renew} /><Management d={d} admin={db.me.admin} /></>;
+  return <><ConfigForm key={version} d={d} onSaved={renew} />{db.me.admin && <Groups d={d} />}<Management d={d} admin={db.me.admin} /></>;
 }
