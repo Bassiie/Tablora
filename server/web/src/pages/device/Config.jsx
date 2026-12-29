@@ -19,7 +19,9 @@ function ConfigForm({ d, onSaved }) {
   // Settings where the order of the profiles matters.
   const value = (id, k) => JSON.stringify(db.profiles.find((p) => p.id === id)?.config[k]);
   const clash = schema.filter((f) => !Array.isArray(f.def) && new Set(d.from[f.key]?.map((id) => value(id, f.key))).size > 1);
-  const own = Object.keys(d.overrides).filter((k) => k !== 'pin').length;
+  const own = Object.keys(d.overrides).length;
+  // A generated PIN is not a deviation.
+  const shown = Object.hasOwn(d.overrides, 'pin') ? base : { ...base, pin: d.config.pin };
 
   const changeProfiles = (profileIds) => {
     setIds(profileIds);
@@ -40,7 +42,7 @@ function ConfigForm({ d, onSaved }) {
     onSaved();
   };
   const follow = async () => {
-    await api('PATCH', `devices/${d.id}`, { config: { ...base, pin: d.config.pin } });
+    await api('PATCH', `devices/${d.id}`, { config: base });
     await reload();
     onSaved();
   };
@@ -62,10 +64,10 @@ function ConfigForm({ d, onSaved }) {
             )}
             <Dim small>{own ? t('{count} setting(s) differ from the profiles.', { count: own }) : t('This tablet follows its profiles.')} {t('Changes below apply to this tablet only.')}</Dim>
           </Section>
-          <Box><ConfigFields form={form} base={base} from={d.from} /></Box>
+          <Box><ConfigFields form={form} base={shown} from={d.from} /></Box>
           <StickyBar>
             <Submit busy={busy}>{t('Save')}</Submit>
-            {own > 0 && <RunButton confirm={t('Drop all deviations of this tablet? The PIN stays the same.')} ok={t('The tablet follows its profiles')} onRun={follow}>{t('Return everything to the profiles')}</RunButton>}
+            {own > 0 && <RunButton confirm={t('Drop all deviations of this tablet? This includes a PIN of its own if a profile sets one.')} ok={t('The tablet follows its profiles')} onRun={follow}>{t('Return everything to the profiles')}</RunButton>}
           </StickyBar>
         </Page>
       )}
