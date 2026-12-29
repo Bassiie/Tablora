@@ -51,6 +51,13 @@ Build with a higher `-VersionCode`, always with the same signing key, and upload
 - **By hand:** per tablet or on all tablets.
 - **Staged:** upload with **Hold back for a staged rollout** and create a rollout. Test tablets go first; the next stage starts after
   the waiting time. Failures, or a tablet that stays silent for 30 minutes, pause the rollout.
+  - **Start later:** fill in a start time to schedule the rollout. Until then the version is held back, and tablets that you add in the
+    meantime take part too. If the server is off at that time, the rollout starts once the server is back. If you cancel it, the version
+    stays held back until you release it.
+  - **Daily times:** new installations and stages only begin between these times, for example at night, in the time zone of the browser
+    that you set them with. An installation that has already begun is finished.
+  - **Backup:** a scheduled rollout from a backup only stays if it is still scheduled on the server at that moment. Otherwise it is
+    stopped and mentioned in the log, so an old plan never starts unexpectedly.
 
 Android's own updates are planned in the profile, under Android updates: a time window, postponing, and a yearly period without updates.
 
