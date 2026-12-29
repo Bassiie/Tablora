@@ -48,12 +48,12 @@ export const reload = async () => {
   return db;
 };
 
-/** Runs a click and shows the result. `ok` is a text that is already translated. */
+/** Runs a click and shows the result. `ok` is a text that is already translated; so is `queued` in the answer, if it is a text. */
 export async function run(fn, ok) {
   setState(({ toast: old }) => (old?.severity === 'error' ? { toast: { ...old, open: false } } : {})); // no longer applies
   try {
     const r = await fn();
-    if (r?.queued) toast(t('The tablet is offline. The command is in the queue and runs once it connects.'));
+    if (r?.queued) toast(typeof r.queued === 'string' ? r.queued : t('The tablet is offline. The command is in the queue and runs once it connects.'));
     else if (ok) toast(ok, 'success');
   } catch (e) {
     toast(e.message, 'error');

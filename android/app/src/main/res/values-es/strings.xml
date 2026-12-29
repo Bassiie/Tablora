@@ -33,4 +33,6 @@
     <string name="android_settings">Ajustes de Android</string>
     <string name="start_page">Página de inicio</string>
     <string name="launcher_empty">Aún no se han elegido aplicaciones para este menú.</string>
+    <string name="lost_title">Esta tableta se ha perdido</string>
+    <string name="lost_call">Llame al %1$s</string>
 </resources>

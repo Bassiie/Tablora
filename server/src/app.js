@@ -410,9 +410,28 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     res.json(deviceView(req.user, d.id));
   });
   app.delete('/api/devices/:id', adminOnly, (req, res) => {
-    log(req, 'Deleted tablet', devices.get(req.params.id).name);
+    const d = devices.get(req.params.id);
+    // Without its enrollment the tablet would never hear that it may unlock.
+    if (d.lost) throw new HttpError(409, 'End lost mode first');
+    log(req, 'Deleted tablet', d.name);
     devices.remove(req.params.id);
     res.json({ ok: true });
+  });
+  app.put('/api/devices/:id/lost', adminOnly, json, (req, res) => {
+    const d = devices.get(req.params.id);
+    const before = d.lost;
+    devices.setLost(d.id, req.body || {}, req.user.username);
+    if (before) log(req, 'Changed lost mode', d.name);
+    else log(req, 'Turned on lost mode', d.name);
+    res.json(deviceView(req.user, d.id));
+  });
+  app.delete('/api/devices/:id/lost', adminOnly, (req, res) => {
+    const d = devices.get(req.params.id);
+    if (d.lost) {
+      devices.setLost(d.id, null);
+      log(req, 'Ended lost mode', d.name);
+    }
+    res.json(deviceView(req.user, d.id));
   });
   /** Moves a tablet to the https address; it tests the address first and otherwise stays on the old one. */
   app.post('/api/devices/:id/move', adminOnly, async (req, res) => {
@@ -428,6 +447,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     const permission = actionPermission(action);
     const d = allow(req, permission === 'admin' ? undefined : permission);
     if (permission === 'admin' && !req.user.admin) throw new HttpError(403, 'Administrators only');
+    if (action === 'releaseOwner' && d.lost) throw new HttpError(409, 'End lost mode first');
     const duration = action === 'unlock' && Number.isInteger(req.body?.minutes) && `${req.body.minutes} min`;
     const target = [d.name, req.body?.path || req.body?.package || duration].filter(Boolean).join(', ');
     const offline = () => req.query.queue && QUEUEABLE.has(action) && !devices.conns.has(d.id);
@@ -441,6 +461,8 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     try {
       res.json({ data: await runAction(devices, d.id, action, req.body) });
     } catch (e) {
+      // Without confirmation a factory reset stays in the queue, even if the tablet seems connected; repeating it is safe.
+      if (action === 'wipe' && req.query.queue && (e.status === 504 || e.status === 409) && store.data.devices[d.id]) return enqueue();
       // It takes a while to notice that a tablet is gone; the command may then be lost halfway.
       if (e.status !== 504 || ONCE.has(action) || !store.data.devices[d.id] || !offline()) throw e;
       enqueue();
@@ -694,6 +716,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     enrollments.purge();
     history.tick();
     rollouts.tick();
+    queue.tick();
     software.syncAll();
     resources.syncAll();
     const r = await backups.tick();

@@ -6,8 +6,26 @@ const KEEP = 7 * 24 * 3600_000;
 const MAX = 50;
 /** Only commands that still make sense when they arrive later. Never `unlock`: nobody expects the kiosk to open days later. */
 export const QUEUEABLE = new Set(['message', 'loadUrl', 'clearWebData', 'relock', 'volume', 'brightness', 'apps.uninstall', 'install', 'reboot', 'wipe']);
-/** Repeating these after a lost answer could restart or wipe a tablet twice. */
-export const ONCE = new Set(['reboot', 'wipe']);
+/** Repeating this after a lost answer could restart a tablet twice. */
+export const ONCE = new Set(['reboot']);
+
+/** Without an end date a command waits until it runs or is cancelled. */
+export const waiting = (q) => q.expiresAt === null || q.expiresAt > Date.now();
+
+/**
+ * For restoring a backup: a factory reset in it may have been cancelled since, and erasing cannot be undone. So only what is waiting
+ * on this server right now counts. Returns the names of the tablets whose factory reset was left out.
+ */
+export function keepWipes(db, current) {
+  const dropped = [];
+  for (const [id, d] of Object.entries(db.devices)) {
+    const old = (d.queue || []).filter((q) => q.action === 'wipe' && waiting(q));
+    const now = (Object.hasOwn(current.devices, id) && current.devices[id].queue || []).filter((q) => q.action === 'wipe');
+    if (old.length && !now.length) dropped.push(d.name);
+    if (d.queue || now.length) d.queue = [...now, ...(d.queue || []).filter((q) => q.action !== 'wipe')];
+  }
+  return dropped;
+}
 
 /** Commands for tablets that are offline; they run as soon as the tablet connects again. */
 export class Queue {
@@ -19,7 +37,7 @@ export class Queue {
   /** Expired commands are dropped here, so an old restart never surprises anyone. */
   list(id) {
     const d = this.devices.get(id);
-    d.queue = (d.queue || []).filter((q) => q.expiresAt > Date.now());
+    d.queue = (d.queue || []).filter(waiting);
     return d.queue;
   }
 
@@ -27,8 +45,9 @@ export class Queue {
     const list = this.list(id);
     const same = (q) => action !== 'message' && q.action === action && q.args.package === args.package;
     const queue = list.filter((q) => !same(q));
-    if (queue.length >= MAX) throw new HttpError(409, 'The queue of this tablet is full');
-    queue.push({ id: randomToken(6), action, args, by, at: Date.now(), expiresAt: Date.now() + KEEP });
+    const wipe = action === 'wipe';
+    if (queue.length >= MAX && !wipe) throw new HttpError(409, 'The queue of this tablet is full');
+    queue.push({ id: randomToken(6), action, args, by, at: Date.now(), expiresAt: wipe ? null : Date.now() + KEEP });
     this.devices.get(id).queue = queue;
     this.store.flush();
     this.devices.emit('change', id);
@@ -48,12 +67,48 @@ export class Queue {
     return q.action === 'install' ? 'apps' : ACTIONS[q.action][0];
   }
 
+  /** A factory reset is tried again, also when the tablet stays connected without answering. */
+  tick() {
+    for (const id of this.devices.conns.keys()) if (this.list(id).some((q) => q.action === 'wipe')) this.flush(id);
+  }
+
+  /**
+   * Erases the tablet. The command only leaves the queue once the tablet confirms it. Repeating it is safe: erasing also destroys the key
+   * of the tablet, and setting it up again creates a new tablet with an empty queue. Returns whether the other commands may run.
+   */
+  async wipe(id, q) {
+    const { name } = this.devices.get(id);
+    const find = () => this.store.data.devices[id]?.queue?.find((x) => x.id === q.id);
+    try {
+      await this.devices.send(id, 'wipe');
+      if (find()) this.remove(id, q.id);
+      this.store.audit(q.by, 'Queued command executed: {command}', name, { command: 'wipe' });
+      return false;
+    } catch (e) {
+      if (e.status === 504 || e.status === 409) return false;
+      const item = find();
+      if (item && item.error !== e.message) {
+        item.error = e.message;
+        this.store.audit(q.by, 'Queued command failed: {command}', `${name}: ${e.message}`, { command: 'wipe' });
+        this.devices.emit('change', id);
+      }
+      return true;
+    }
+  }
+
   async flush(id) {
     if (this.busy.has(id)) return;
     this.busy.add(id);
+    let refused = false;
     try {
       while (this.store.data.devices[id] && this.devices.conns.has(id)) {
-        const list = this.list(id);
+        const wipe = !refused && this.list(id).find((x) => x.action === 'wipe');
+        if (wipe) {
+          if (!(await this.wipe(id, wipe))) return;
+          refused = true;
+          continue;
+        }
+        const list = this.list(id).filter((x) => x.action !== 'wipe');
         const q = list.find((x) => !ONCE.has(x.action)) || list[0];
         if (!q) return;
         this.remove(id, q.id);

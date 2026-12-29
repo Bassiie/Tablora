@@ -19,6 +19,7 @@ import android.os.SystemClock
 import android.provider.Settings
 import android.text.InputType
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowInsets
@@ -50,6 +51,8 @@ class KioskActivity : Activity() {
     private lateinit var frame: FrameLayout
     private lateinit var overlay: TextView
     private var checklist: View? = null
+    private var lostScreen: LostScreen? = null
+    private var lostAt = 0L
     private var web: WebView? = null
     private var shownHome: String? = null
     private var failed = false
@@ -104,6 +107,7 @@ class KioskActivity : Activity() {
             WindowInsets.CONSUMED
         }
         onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT) {
+            if (Prefs.lost != null) return@registerOnBackInvokedCallback
             if (web?.canGoBack() == true) web?.goBack()
             else if (Prefs.launcher && menu == null) goHome()
             else if (!Prefs.kiosk) moveTaskToBack(true)
@@ -156,17 +160,19 @@ class KioskActivity : Activity() {
         if (Prefs.kiosk && !locked && Policy.dpm(this).isLockTaskPermitted(packageName)) startLockTask()
         if (!Prefs.kiosk && locked) stopLockTask()
 
-        if (Prefs.keepScreenOn) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        // A lost tablet saves its battery, so it stays reachable longer.
+        if (Prefs.keepScreenOn && Prefs.lost == null) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         window.insetsController?.apply {
             systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             show(WindowInsets.Type.systemBars())
             // The menu needs the back and home buttons to return from a page.
-            val status = if (Prefs.showStatusBar) 0 else WindowInsets.Type.statusBars()
-            val navigation = if (Prefs.launcher) 0 else WindowInsets.Type.navigationBars()
+            val status = if (Prefs.showStatusBar && Prefs.lost == null) 0 else WindowInsets.Type.statusBars()
+            val navigation = if (Prefs.launcher && Prefs.lost == null) 0 else WindowInsets.Type.navigationBars()
             hide(status or navigation)
         }
+        if (showLost()) return
         if (reloadMin != Prefs.autoReloadMin) {
             reloadMin = Prefs.autoReloadMin
             main.removeCallbacks(autoReload)
@@ -193,6 +199,27 @@ class KioskActivity : Activity() {
         onUserInteraction()
     }
 
+    /** Replaces the page or menu while the tablet is lost; afterwards applyConfig builds the start screen again. */
+    private fun showLost(): Boolean {
+        val info = Prefs.lost
+        if (lostScreen != null && lostAt == info?.at) return true
+        lostScreen?.let(frame::removeView)
+        lostScreen = null
+        if (info == null) return false
+        lostAt = info.at
+        shownHome = null
+        dialog?.dismiss()
+        main.removeCallbacksAndMessages(null)
+        reloadMin = 0
+        checklist?.let(frame::removeView)
+        checklist = null
+        closeMenu()
+        web?.let { frame.removeView(it); it.destroy() }
+        web = null
+        lostScreen = LostScreen(this, info).also { frame.addView(it, FrameLayout.LayoutParams(-1, -1)) }
+        return true
+    }
+
     private fun scale(): Int {
         val zoom = Prefs.zoom
         return if (zoom == 100) 0 else (zoom * resources.displayMetrics.density).toInt()
@@ -206,6 +233,7 @@ class KioskActivity : Activity() {
     }
 
     fun load(url: String) {
+        if (Prefs.lost != null) return
         main.removeCallbacks(retry)
         main.removeCallbacks(timeout)
         main.postDelayed(timeout, Prefs.loadTimeoutSec * 1000)
@@ -216,6 +244,7 @@ class KioskActivity : Activity() {
     }
 
     fun goHome() {
+        if (Prefs.lost != null) return
         if (Prefs.launcher) showLauncher() else if (Prefs.url.isNotEmpty()) load(Prefs.url)
     }
 
@@ -394,8 +423,12 @@ class KioskActivity : Activity() {
     }
 
     // ---------- admin menu: tapping in the configured corner ----------
+    /** The volume buttons do not silence the alarm of a lost tablet. */
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean =
+        (Prefs.lost != null && event.keyCode in VOLUME_KEYS) || super.dispatchKeyEvent(event)
+
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-        if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+        if (Prefs.lost == null && ev.actionMasked == MotionEvent.ACTION_DOWN) {
             val edge = 64 * resources.displayMetrics.density
             val corner = Prefs.unlockCorner
             val x = if (corner.endsWith("r")) frame.width - ev.x else ev.x
@@ -414,6 +447,7 @@ class KioskActivity : Activity() {
     }
 
     private fun askPin() {
+        if (Prefs.lost != null) return
         if (Prefs.pin.isEmpty()) return showMenu()
         val wait = blockedUntil - SystemClock.elapsedRealtime()
         if (wait > 0) return Toast.makeText(this, getString(R.string.too_many, wait / 1000 + 1), Toast.LENGTH_LONG).show()
@@ -430,6 +464,7 @@ class KioskActivity : Activity() {
     }
 
     private fun showMenu() {
+        if (Prefs.lost != null) return
         val kiosk = Prefs.kioskWanted
         val items = buildList<Pair<String, () -> Unit>> {
             add(getString(R.string.reload) to { reload() })
@@ -450,11 +485,14 @@ class KioskActivity : Activity() {
         unlockChanged(this)
     }
 
-    private fun showMessage(text: String) = showDialog(AlertDialog.Builder(this).setMessage(text).setPositiveButton("OK", null))
+    private fun showMessage(text: String) {
+        if (Prefs.lost == null) showDialog(AlertDialog.Builder(this).setMessage(text).setPositiveButton("OK", null))
+    }
 
     companion object {
         @SuppressLint("StaticFieldLeak")
         var instance: KioskActivity? = null
+        private val VOLUME_KEYS = setOf(KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.KEYCODE_VOLUME_DOWN, KeyEvent.KEYCODE_VOLUME_MUTE)
         private var pinFails = 0
         private var blockedUntil = 0L
 

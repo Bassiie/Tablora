@@ -6,6 +6,7 @@ import { HttpError } from './errors.js';
 import { DEFAULTS, validateCombination, validateConfig } from './schema.js';
 import { compliance } from './compliance.js';
 import { Resources } from './resources.js';
+import { waiting } from './queue.js';
 import { checkIds, checkTogether, merge } from './profiles.js';
 
 export const AGENT_PACKAGE = 'nl.tablora.agent';
@@ -68,8 +69,10 @@ export class Devices extends EventEmitter {
       config: this.config(this.get(id)),
       online: this.conns.has(id),
       secure: this.conns.has(id) ? d.secure : null,
+      lost: this.lostView(d),
+      lostEnding: !d.lost && !!d.state.lostAt,
       alerts: Object.values(this.store.data.alerts?.[id] || {}),
-      queue: queue.filter((q) => q.expiresAt > Date.now()).map(({ args, ...q }) => ({ ...q, package: args.package })),
+      queue: queue.filter(waiting).map(({ args, ...q }) => ({ ...q, package: args.package })),
       compliance: this.compliance(id),
       install: install && !(install.ok && Date.now() - install.at > INSTALLED_SHOWN) ? { msg: install.msg, params: install.params } : null,
       update: latest && latest.versionCode > (d.info?.versionCode || 0) ? latest : null,
@@ -166,12 +169,46 @@ export class Devices extends EventEmitter {
       if (before && before !== d.info.versionCode) this.installs.delete(id);
     } else if (m.type === 'state') {
       d.state = m.state || {};
+      this.syncLost(id);
     } else if (m.type === 'install') {
       this.onInstall(id, m);
     } else return;
     this.touch(id);
     this.emit('change', id);
     if (m.type === 'hello') this.emit('hello', id);
+  }
+
+  /**
+   * Marks a tablet as lost, or ends that with null. This is kept as a wish instead of a command in the queue, so it never expires:
+   * the tablet reports which version it has, and gets the right one if that differs.
+   */
+  setLost(id, info, by) {
+    const d = this.get(id);
+    if (!info) delete d.lost;
+    else {
+      const { message = '', phone = '', alarm = false } = info;
+      if (typeof message !== 'string' || message.length > 1000) throw new HttpError(400, 'The message can be at most 1000 characters');
+      if (typeof phone !== 'string' || phone.length > 40 || /[\r\n]/.test(phone)) throw new HttpError(400, 'The phone number can be at most 40 characters');
+      if (typeof alarm !== 'boolean') throw new HttpError(400, 'Invalid settings');
+      const at = Math.max(Date.now(), (d.lost?.at || 0) + 1);
+      d.lost = { at, since: d.lost?.since || at, by, message: message.trim(), phone: phone.trim(), alarm };
+    }
+    this.store.flush();
+    this.syncLost(id);
+    this.emit('change', id);
+  }
+
+  syncLost(id) {
+    const { info, state, lost } = this.get(id);
+    if (!this.conns.has(id) || !info.features?.includes('lost') || (state.lostAt || 0) === (lost?.at || 0)) return;
+    const args = lost ? { on: true, at: lost.at, message: lost.message, phone: lost.phone, alarm: lost.alarm } : { on: false };
+    this.send(id, 'lost', args).catch((e) => console.warn(`[${id}] lost mode: ${e.message}`));
+  }
+
+  /** `supported` is null as long as the tablet was never connected; `confirmed` is what the tablet reported last. */
+  lostView({ lost, info, state }) {
+    if (!lost) return null;
+    return { ...lost, supported: info.versionCode ? !!info.features?.includes('lost') : null, confirmed: state.lostAt === lost.at };
   }
 
   /** Result of installing or uninstalling an app, reported by the tablet. */
