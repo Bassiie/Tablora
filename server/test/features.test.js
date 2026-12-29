@@ -12,6 +12,8 @@ import { createApp } from '../src/app.js';
 import { LANGUAGES, translate } from '../src/i18n.js';
 import { SCHEMA } from '../src/schema.js';
 import { PERMISSIONS } from '../src/auth.js';
+import { Store } from '../src/store.js';
+import { keepWipes } from '../src/queue.js';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tablora-'));
 test.after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -431,4 +433,90 @@ test('languages: choice per user, and every text exists in every language', asyn
     assert.deepEqual([...keys].filter((k) => !Object.hasOwn(words, k)), [], l);
     for (const [k, v] of Object.entries(words)) assert.equal(slots(v), slots(k), `${l}: ${k}`);
   }
+});
+
+test('queue: a factory reset waits without an end date and goes first', async () => {
+  const s = await start();
+  const t = await s.tablet('Stolen');
+  await t.close();
+  const act = (action, args) => s.api('POST', `devices/${t.id}/actions/${action}?queue=1`, args);
+  const queue = () => s.devices.view(t.id).queue;
+  const wipes = () => t.got('wipe').length;
+  await act('volume', { value: 10 });
+  const full = s.devices.get(t.id).queue;
+  while (full.length < 50) full.push({ ...full[0], id: `x${full.length}`, action: 'message', args: { text: 'x' } });
+  assert.equal((await act('reboot')).status, 409, 'full');
+  assert.deepEqual((await act('wipe')).body, { queued: true });
+  await act('wipe');
+  assert.equal(queue().filter((q) => q.action === 'wipe').length, 1);
+  assert.equal(JSON.parse(JSON.stringify(queue().at(-1))).expiresAt, null);
+
+  // Only somebody who may erase a tablet can cancel it.
+  await s.auth.create({ username: 'helper', password: 'secret123', permissions: Object.keys(PERMISSIONS), devices: 'all' });
+  const { sid } = s.auth.session(s.auth.users.find((u) => u.username === 'helper'));
+  const cancel = (cookie) => fetch(`${s.base}/api/devices/${t.id}/queue/${queue().at(-1).id}`, { method: 'DELETE', headers: { 'X-MDM': '1', cookie } });
+  assert.equal((await cancel(`mdm_sid=${sid}`)).status, 403);
+  assert.equal((await cancel(s.cookie)).status, 200);
+  assert.ok(!queue().some((q) => q.action === 'wipe'));
+  await act('wipe');
+
+  // Weeks later only the factory reset is left.
+  for (const q of s.devices.get(t.id).queue) if (q.expiresAt !== null) q.expiresAt = 1;
+  assert.deepEqual(queue().map((q) => q.action), ['wipe']);
+  await act('volume', { value: 20 });
+
+  // A lost connection keeps it, and holds up the rest.
+  t.seen.length = 0;
+  t.on.wipe = () => new Promise(() => t.ws.terminate());
+  await t.connect();
+  await until(() => wipes() === 1 && !s.devices.conns.has(t.id) && !s.queue.busy.size, 'connection lost');
+  assert.deepEqual(queue().map((q) => q.action), ['wipe', 'volume']);
+  assert.equal(t.got('volume').length, 0);
+
+  // A refusal is shown once and does not hold up the rest.
+  t.on.wipe = () => { throw new Error('The app is not Device Owner'); };
+  await t.connect();
+  await until(() => t.got('volume').length === 1 && queue().length === 1, 'the rest continues');
+  assert.equal(queue()[0].error, 'The app is not Device Owner');
+  s.queue.tick();
+  await until(() => wipes() === 3 && !s.queue.busy.size, 'tried again');
+  const log = (action) => s.store.data.audit.filter((a) => a.action === action && a.params?.command === 'wipe').length;
+  assert.equal(log('Queued command failed: {command}'), 1);
+
+  delete t.on.wipe;
+  s.queue.tick();
+  await until(() => !queue().length, 'erased');
+  assert.equal(log('Queued command executed: {command}'), 1);
+  s.queue.tick();
+  assert.equal(wipes(), 4, 'not again after the confirmation');
+
+  // The tablet seems connected but does not confirm.
+  t.on.wipe = () => new Promise(() => t.ws.terminate());
+  assert.deepEqual((await act('wipe')).body, { queued: true });
+  assert.deepEqual(queue().map((q) => q.action), ['wipe']);
+  await s.stop();
+});
+
+test('queue: factory resets from an older version or a backup', () => {
+  const wipe = (id, expiresAt) => ({ id, action: 'wipe', args: {}, expiresAt });
+  const dir = fs.mkdtempSync(path.join(root, 'q'));
+  const db = { devices: { a: { name: 'A', profileIds: ['default'], queue: [wipe('1', Date.now() + HOUR)] }, b: { name: 'B', profileIds: ['default'], queue: [wipe('2', 1)] } } };
+  fs.writeFileSync(path.join(dir, 'db.json'), JSON.stringify(db));
+  const { devices } = new Store(dir).data;
+  assert.equal(devices.a.queue[0].expiresAt, null, 'still waiting, so it stays');
+  assert.deepEqual(devices.b.queue, [], 'an expired one does not come back');
+
+  const volume = { id: 'v', action: 'volume', args: {}, expiresAt: Date.now() + HOUR };
+  const backup = { devices: { cancelled: { name: 'C', queue: [wipe('1', null), volume] }, later: { name: 'L' }, both: { name: 'B', queue: [wipe('1', null)] }, unknown: { name: 'U', queue: [wipe('1', null)] } } };
+  const current = { devices: { cancelled: { queue: [] }, later: { queue: [wipe('2', null)] }, both: { queue: [wipe('1', null)] } } };
+  assert.deepEqual(keepWipes(backup, current), ['C', 'U']);
+  assert.deepEqual(Object.values(backup.devices).map((d) => d.queue.map((q) => q.id)), [['v'], ['2'], ['1'], []]);
+});
+
+test('restrictions: off by default, and the app knows every one of them', () => {
+  const fields = SCHEMA.filter((f) => f.group === 'Restrictions');
+  assert.ok(fields.every((f) => f.type === 'bool' && f.def === false));
+  const policy = fs.readFileSync(path.join(import.meta.dirname, '../../android/app/src/main/java/nl/tablora/agent/Policy.kt'), 'utf8');
+  const known = [...policy.matchAll(/"(block\w+)" to UserManager\.DISALLOW_/g)].map((m) => m[1]);
+  assert.deepEqual([...known, 'blockCamera'].sort(), fields.map((f) => f.key).sort());
 });
