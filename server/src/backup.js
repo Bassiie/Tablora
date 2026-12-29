@@ -6,6 +6,7 @@ import { promisify } from 'node:util';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { randomToken } from './store.js';
+import { keepWipes } from './queue.js';
 import { HttpError } from './errors.js';
 
 const scrypt = promisify(crypto.scrypt);
@@ -212,7 +213,9 @@ export class Backups {
           this.tls.setCustom(null);
           for (const n of names) if (n.startsWith('tls/')) move(n, this.tls.path(path.basename(n)));
         }
+        const dropped = keepWipes(db, this.store.data);
         this.store.replace(db);
+        for (const name of dropped) this.store.audit('Tablora', 'Waiting factory reset was not restored from the backup', name);
         const keep = new Set(db.releases.map((r) => `${r.id}.apk`));
         for (const f of fs.readdirSync(this.store.apkDir)) if (!keep.has(f)) fs.rmSync(path.join(this.store.apkDir, f));
         const keepFiles = new Set(this.store.data.files.map((f) => f.id));
