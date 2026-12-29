@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { isDeepStrictEqual } from 'node:util';
+import { AGENT_PACKAGE } from './appPolicy.js';
 import { randomToken, safeEqual, sha256 } from './store.js';
 import { HttpError } from './errors.js';
 import { DEFAULTS, validateCombination, validateConfig } from './schema.js';
@@ -10,7 +11,7 @@ import { Resources } from './resources.js';
 import { waiting } from './queue.js';
 import { checkIds, checkTogether, merge } from './profiles.js';
 
-export const AGENT_PACKAGE = 'nl.tablora.agent';
+export { AGENT_PACKAGE };
 const INSTALL_TIMEOUT = 15 * 60_000; // includes the download by the tablet
 const INSTALLED_SHOWN = 10 * 60_000;
 
