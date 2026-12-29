@@ -35,4 +35,6 @@
     <string name="launcher_empty">Er zijn nog geen apps gekozen voor dit menu.</string>
     <string name="lost_title">Deze tablet is kwijt</string>
     <string name="lost_call">Bel alstublieft %1$s</string>
+    <string name="messages">Berichten</string>
+    <string name="message_title">Bericht van de beheerder</string>
 </resources>

@@ -91,8 +91,8 @@ export const SCHEMA = [
     { key: 'complyPatchDays', type: 'int', def: 0, min: 0, max: 3650, label: 'Security patch at most this old (days)', help: '0 is off' },
     { key: 'complySeenDays', type: 'int', def: 7, min: 0, max: 365, label: 'Must have been online in the last (days)', help: '0 is off' },
   ]),
-  ...G('E-mail alerts', [
-    { key: 'alertOfflineMin', type: 'int', def: 15, min: 0, max: 10080, label: 'Offline longer than (minutes)', help: '0 is off, below as well. Set up the mail server under Settings.' },
+  ...G('Alerts', [
+    { key: 'alertOfflineMin', type: 'int', def: 15, min: 0, max: 10080, label: 'Offline longer than (minutes)', help: '0 is off, below as well. Set up e-mail or a webhook under Settings.' },
     { key: 'alertBatteryLow', type: 'int', def: 20, min: 0, max: 90, label: 'Battery below (%) and not charging' },
     { key: 'alertBatteryTemp', type: 'int', def: 45, min: 0, max: 80, label: 'Battery warmer than (°C)' },
     { key: 'alertStorageFree', type: 'int', def: 5, min: 0, max: 50, label: 'Free storage below (%)' },

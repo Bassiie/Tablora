@@ -157,6 +157,7 @@ class MdmService : Service() {
         newClients()
         getSystemService(NotificationManager::class.java)
             .createNotificationChannel(NotificationChannel("mdm", getString(R.string.channel), NotificationManager.IMPORTANCE_LOW))
+        Messages.createChannel(this)
         val note = Notification.Builder(this, "mdm").setSmallIcon(R.drawable.ic_launcher)
             .setContentTitle(getString(R.string.active)).setOngoing(true).build()
         startForeground(1, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
@@ -185,6 +186,7 @@ class MdmService : Service() {
         reconnect(0)
         main.postDelayed(stateTask, Prefs.stateIntervalSec * 1000)
         if (Prefs.lost != null) KioskActivity.show(this)
+        Messages.restore(this)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -250,6 +252,7 @@ class MdmService : Service() {
                 backoffMs = 1000
                 hello()
                 sendState()
+                sendReceipts()
                 KioskActivity.refresh()
             }
 
@@ -293,6 +296,9 @@ class MdmService : Service() {
     /** [status] is installed, removed, failed or waiting (for confirmation on the tablet). */
     fun reportInstall(status: String, pkg: String, reason: String) =
         send(JSONObject().put("type", "install").put("status", status).put("package", pkg).put("reason", reason))
+
+    /** Repeated on every connection until the server confirms it. */
+    fun sendReceipts() { main.post { Messages.receipts().forEach(::send) } }
 
     fun stateSoon() {
         main.removeCallbacks(stateTask)
@@ -384,7 +390,16 @@ class MdmService : Service() {
                 am.setStreamVolume(AudioManager.STREAM_MUSIC, (a.getInt("value") * max / 100.0).roundToInt(), 0)
             }
             "speak" -> tts?.setLanguage(Locale.forLanguageTag(Prefs.speechLanguage)).let { check(tts?.speak(a.getString("text"), TextToSpeech.QUEUE_ADD, null, "mdm") == TextToSpeech.SUCCESS) { "No speech engine available on the tablet" } }
-            "message" -> { notLost(); wake(); KioskActivity.show(this); KioskActivity.message(a.getString("text")) }
+            "message" -> {
+                notLost()
+                if (Messages.receive(this, a)) {
+                    wake()
+                    // A screen that still has to start shows the message by itself.
+                    KioskActivity.show(this)
+                    KioskActivity.instance?.showMessages()
+                }
+            }
+            "message.ack" -> Messages.acknowledged(a.getString("id"))
             "reboot" -> {
                 Policy.requireOwner(this)
                 main.postDelayed({ dpm.reboot(Policy.admin(this)) }, 500)
@@ -422,6 +437,7 @@ class MdmService : Service() {
             Policy.apply(this)
         } finally {
             if (changed && Prefs.lost != null) wake()
+            if (changed) Messages.restore(this)
             if (Prefs.kiosk) KioskActivity.show(this)
             // Locking takes a moment; report it as soon as it has happened.
             main.postDelayed({ stateSoon() }, 3000)
@@ -546,7 +562,7 @@ class MdmService : Service() {
         .put("files", Environment.isExternalStorageManager()).put("proximity", presence.hasSensor)
         .put("sdk", Build.VERSION.SDK_INT).put("patch", Build.VERSION.SECURITY_PATCH)
         .put("adb", Settings.Global.getInt(contentResolver, Settings.Global.ADB_ENABLED, 0) == 1)
-        .put("features", JSONArray(listOf("sync", "lost"))).put("packages", packages())
+        .put("features", JSONArray(listOf("sync", "lost", "messages"))).put("packages", packages())
 
     /** Version per app, without the apps that came with the tablet unless they are updated or required. */
     private fun packages() = JSONObject().also { o ->
