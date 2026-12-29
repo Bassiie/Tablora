@@ -82,7 +82,7 @@ export const Fields = ({ children }) => <Box sx={{ display: 'grid', gridTemplate
 const hidden = { position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap' };
 
 /** Text field, or a list to choose from with `options` ([value, text]). The label stands above it, because many labels are long. */
-export function Field({ label, help, options, hideLabel, htmlInput, sx, ...props }) {
+export function Field({ label, help, options, hideLabel, htmlInput, end, sx, ...props }) {
   const id = useId();
   const labelId = `${id}-label`;
   const caption = <Typography component="label" id={labelId} htmlFor={options ? undefined : id} variant="body2" color="textSecondary" sx={hideLabel ? hidden : { display: 'block', mb: 0.5 }}>{label}</Typography>;
@@ -98,7 +98,7 @@ export function Field({ label, help, options, hideLabel, htmlInput, sx, ...props
   return (
     <Box sx={{ minWidth: 0, ...sx }}>
       {caption}
-      <TextField id={id} helperText={help} slotProps={{ htmlInput, formHelperText: { sx: { mx: 0 } } }} {...props} />
+      <TextField id={id} helperText={help} slotProps={{ htmlInput, input: end && { endAdornment: end }, formHelperText: { sx: { mx: 0 } } }} {...props} />
     </Box>
   );
 }

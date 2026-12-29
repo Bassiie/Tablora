@@ -28,6 +28,8 @@
     <string name="cancel">Abbrechen</string>
     <string name="close">Schließen</string>
     <string name="reload">Seite neu laden</string>
+    <string name="back">Zurück</string>
+    <string name="forward">Vorwärts</string>
     <string name="to_start">Zum Startbildschirm</string>
     <string name="unlock">Kiosk entsperren</string>
     <string name="relock">Kiosk wieder sperren</string>

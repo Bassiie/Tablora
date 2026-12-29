@@ -128,7 +128,8 @@ export function Releases() {
       {admin && <IconAction icon={Delete} danger label={t('Delete')} confirm={t('Delete this APK from the server?')} onRun={async () => { await api('DELETE', `releases/${r.id}`); await reload(); }} />}
     </Row>
   );
-  const usedBy = (f) => db.profiles.filter((p) => p.files?.some((x) => x.fileId === f.id)).map((p) => p.name).join(', ');
+  const shows = (config, f) => db.schema.some((s) => s.type === 'image' && config?.[s.key] === f.id);
+  const usedBy = (f) => [...db.profiles.filter((p) => p.files?.some((x) => x.fileId === f.id) || shows(p.config, f)), ...db.devices.filter((d) => shows(d.overrides, f))].map((x) => x.name).join(', ');
 
   return (
     <Page>
@@ -157,7 +158,7 @@ export function Releases() {
       {admin && (
         <Section title={t('Files for profiles')} action={<FileButton multiple loading={uploading} onFiles={addFiles}>{t('Upload file')}</FileButton>}>
           {db.files.length ? (
-            <DataTable head={[t('Name'), t('Size'), t('Uploaded'), t('Profiles'), '']} rows={byName(db.files).map((f) => ({
+            <DataTable head={[t('Name'), t('Size'), t('Uploaded'), t('Used by'), '']} rows={byName(db.files).map((f) => ({
               key: f.id,
               cells: [f.name, size(f.size), when(f.uploadedAt), usedBy(f),
                 <IconAction icon={Delete} danger label={t('Delete')} confirm={t('Delete this file from the server?')} onRun={async () => { await api('DELETE', `files/${f.id}`); await reload(); }} />],

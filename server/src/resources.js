@@ -3,10 +3,12 @@ import fs from 'node:fs';
 import { randomToken } from './store.js';
 import { HttpError } from './errors.js';
 import { readProblems } from './compliance.js';
-import { ssidOk } from './schema.js';
+import { SCHEMA, ssidOk } from './schema.js';
 
 const SECURITY = new Set(['open', 'wpa2', 'wpa3']);
 const HOUR = 3600_000;
+const IMAGES = SCHEMA.filter((f) => f.type === 'image').map((f) => f.key);
+const IMAGE = /\.(png|jpe?g|webp|gif)$/i;
 const bad = (message, params) => { throw new HttpError(400, message, { params }); };
 
 /** Accepts PEM text or base64 of DER; only certificate authorities are useful as a trusted certificate. */
@@ -71,12 +73,25 @@ export class Resources {
     };
   }
 
+  images() {
+    return this.store.data.files.filter((f) => IMAGE.test(f.name)).map(({ id, name }) => ({ id, name }));
+  }
+
+  /** Settings can point to an uploaded image. */
+  checkImages(config) {
+    for (const k of IMAGES) if (config?.[k] && !this.images().some((f) => f.id === config[k])) bad('Choose an uploaded image (PNG, JPG, WebP or GIF)');
+  }
+
   payload(id) {
-    const p = this.devices.merged(this.devices.get(id));
+    const d = this.devices.get(id);
+    const p = this.devices.merged(d);
+    const config = this.devices.config(d);
+    // The app looks for them under this name.
+    const images = [...new Set(IMAGES.map((k) => config[k]).filter(Boolean))].map((fileId) => ({ fileId, path: `.tablora/${fileId}` }));
     return {
       certs: p.certs.map((c) => ({ id: c.id, der: c.der })),
       wifi: p.wifi,
-      files: p.files.flatMap(({ fileId, path }) => {
+      files: [...p.files, ...images].flatMap(({ fileId, path }) => {
         const f = this.store.data.files.find((x) => x.id === fileId);
         return f ? [{ id: f.id, path, size: f.size, sha256: f.sha256 }] : [];
       }),
@@ -124,7 +139,8 @@ export class Resources {
   removeFile(id) {
     const f = this.store.data.files.find((x) => x.id === id);
     if (!f) throw new HttpError(404, 'File not found');
-    const used = this.store.data.profiles.filter((p) => p.files?.some((x) => x.fileId === id));
+    const shows = (config) => IMAGES.some((k) => config[k] === id);
+    const used = [...this.store.data.profiles.filter((p) => p.files?.some((x) => x.fileId === id) || shows(p.config)), ...Object.values(this.store.data.devices).filter((d) => shows(d.overrides))];
     if (used.length) throw new HttpError(409, 'Still in use by {names}', { params: { names: used.map((p) => p.name).join(', ') } });
     this.store.data.files = this.store.data.files.filter((x) => x !== f);
     this.store.flush();
