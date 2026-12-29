@@ -12,4 +12,4 @@ export const LANGUAGES = ['en', ...Object.keys(DICTIONARIES)];
 export const format = (template, params = {}, lookup = (s) => s) =>
   lookup(String(template)).replace(/\{(\$?\w+)\}/g, (all, k) => (params[k] === undefined ? all : k[0] === '$' ? lookup(String(params[k])) : String(params[k])));
 
-export const translate = (language, template, params) => format(template, params, (s) => DICTIONARIES[language]?.[s] || s);
+export const translate = (language, template, params) => format(template, params, (s) => (Object.hasOwn(DICTIONARIES[language] || {}, s) ? DICTIONARIES[language][s] : s));
