@@ -5,7 +5,7 @@ import { Collapsible } from '../../components/Collapsible.jsx';
 import { ConfigFields, defaults, useConfig } from '../../components/ConfigFields.jsx';
 import { OldApp } from '../../components/OldApp.jsx';
 import { ProfilePicker } from '../../components/ProfilePicker.jsx';
-import { Check, Dim, Field, Fields, Form, Page, Row, RunButton, Section, StickyBar, Submit, useVersion } from '../../components/ui.jsx';
+import { Check, Dim, Field, Fields, Form, Note, Page, Row, RunButton, Section, StickyBar, Submit, useVersion } from '../../components/ui.jsx';
 import { t } from '../../i18n.js';
 import { askText, byName, go, profileNames, toast, useDb } from '../../store.js';
 
@@ -16,11 +16,13 @@ function ConfigForm({ d, onSaved }) {
   const form = useConfig(schema, start);
   const [before] = useState(form.read);
   const [ids, setIds] = useState(d.profileIds);
+  const [self] = useState([d.id]);
   const base = { ...defaults(schema), ...d.base };
   // Settings where the order of the profiles matters.
   const value = (id, k) => JSON.stringify(db.profiles.find((p) => p.id === id)?.config[k]);
   const clash = schema.filter((f) => !Array.isArray(f.def) && new Set(d.from[f.key]?.map((id) => value(id, f.key))).size > 1);
   const own = Object.keys(d.overrides).length;
+  const oldApp = d.info.versionCode && !d.info.features?.includes('network') && schema.some((f) => f.group === 'Network' && JSON.stringify(d.config[f.key]) !== JSON.stringify(f.def));
   // A generated PIN is not a deviation.
   const shown = Object.hasOwn(d.overrides, 'pin') ? base : { ...base, pin: d.config.pin };
 
@@ -65,8 +67,9 @@ function ConfigForm({ d, onSaved }) {
               </div>
             )}
             <Dim small>{own ? t('{count} setting(s) differ from the profiles.', { count: own }) : t('This tablet follows its profiles.')} {t('Changes below apply to this tablet only.')}</Dim>
+            {oldApp && <Note severity="warning">{t('The MDM app is too old for the settings under Network. Update the app.')}</Note>}
           </Section>
-          <Box><ConfigFields form={form} base={shown} from={d.from} /></Box>
+          <Box><ConfigFields form={form} base={shown} from={d.from} tablets={self} /></Box>
           <StickyBar>
             <Submit busy={busy}>{t('Save')}</Submit>
             {own > 0 && <RunButton confirm={t('Drop all deviations of this tablet? This includes a PIN of its own if a profile sets one.')} ok={t('The tablet follows its profiles')} onRun={follow}>{t('Return everything to the profiles')}</RunButton>}

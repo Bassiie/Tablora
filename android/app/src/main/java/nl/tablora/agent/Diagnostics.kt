@@ -17,6 +17,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.ProxySelector
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.concurrent.TimeUnit
@@ -50,7 +51,7 @@ object Diagnostics {
             check("Connection to the server", false, e.message.orEmpty())
         }
         if (Prefs.url.isNotEmpty()) try {
-            val a = ask(Net.client(""), Prefs.url, null)
+            val a = ask(Net.client("").newBuilder().proxySelector(ProxySelector.getDefault()).build(), Prefs.url, null) // like the browser
             check("Start page can be reached", a.code < 500, "HTTP ${a.code}, ${a.ms} ms")
         } catch (e: Exception) {
             check("Start page can be reached", false, e.message.orEmpty())

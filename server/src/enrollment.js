@@ -81,11 +81,13 @@ export class Enrollments {
     if (!/^https?:\/\/[^\s'"/]+$/.test(url)) throw new HttpError(400, 'Enter the address of the server, for example http://192.168.1.10:8080');
     if (/^https?:\/\/(localhost|127\.|\[::1\])/.test(url)) throw new HttpError(400, 'The tablet cannot reach "localhost"; enter the IP address of the server');
     checkIds(this.store, profileIds);
-    checkTogether(String(name || 'Tablet'), profileIds.map((id) => this.store.data.profiles.find((p) => p.id === id)));
     const inGroups = checkGroups(this.store, groups);
     if (!Number.isInteger(hours) || hours < 1 || hours > 720) throw new HttpError(400, 'Validity: 1 to 720 hours');
     if (!Number.isInteger(maxUses) || maxUses < 1 || maxUses > 500) throw new HttpError(400, 'Number of tablets: 1 to 500');
     if (wifi?.ssid && (typeof wifi.ssid !== 'string' || wifi.ssid.length > 32 || String(wifi.password || '').length > 63)) throw new HttpError(400, 'Invalid wifi details');
+    // Leaving the network of the QR code would cut off a tablet that was just set up.
+    const network = wifi?.ssid ? [{ ssid: wifi.ssid, security: wifi.password ? 'wpa2' : 'open' }] : [];
+    checkTogether(String(name || 'Tablet'), profileIds.map((id) => this.store.data.profiles.find((p) => p.id === id)), {}, network);
 
     this.trusted(url);
     this.purge();

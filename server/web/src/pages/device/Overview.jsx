@@ -4,6 +4,7 @@ import { act, api, run } from '../../api.js';
 import { Facts, Field, Row, RunButton, Section } from '../../components/ui.jsx';
 import { size, t, when } from '../../i18n.js';
 import { may, useDb } from '../../store.js';
+import { Authenticity } from './Authenticity.jsx';
 import { Lost } from './Lost.jsx';
 import { Messages } from './Messages.jsx';
 
@@ -20,6 +21,7 @@ function Status({ d }) {
     [t('Proximity sensor'), i.proximity != null && (i.proximity ? t('Present') : t('Not present'))],
     [t('Connection'), d.secure != null && (d.secure ? t('Encrypted (https)') : t('Unencrypted (http)'))],
     [t('Page'), s.currentUrl], [t('IP address'), s.ip], [t('Wifi'), s.wifiRssi > -127 && s.wifiRssi && `${s.wifiRssi} dBm`],
+    [t('Network settings'), s.networkTrial && t('Being tried out')],
     [t('Free storage'), free(s.storageFree, s.storageTotal)], [t('Free memory'), free(s.ramFree, s.ramTotal)],
     [t('Device'), `${i.manufacturer || ''} ${i.model || ''}`.trim()], [t('Android'), i.android], [t('Security patch'), i.patch],
     [t('Android update'), s.pendingUpdate && t('Waiting since {time}', { time: when(s.pendingUpdate) })],
@@ -75,6 +77,7 @@ export function Overview({ d }) {
       )}
       {may(db, 'config') && d.config?.kiosk && <Unlock d={d} />}
       {may(db, 'control') && <Messages d={d} />}
+      <Authenticity d={d} />
       {db.me.admin && <Lost key={d.lost?.at} d={d} />}
     </Box>
   );

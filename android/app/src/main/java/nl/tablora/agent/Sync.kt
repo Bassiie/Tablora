@@ -13,7 +13,7 @@ import java.io.File
 import java.security.MessageDigest
 
 /**
- * Brings certificates, wifi networks and files in line with the profile. Remembers what it added itself,
+ * Brings certificates, wifi networks, permissions and settings of apps, and files in line with the profile. Remembers what it added itself,
  * so it only removes its own work. Runs on a background thread.
  */
 object Sync {
@@ -52,7 +52,8 @@ object Sync {
             if (Policy.isOwner(ctx)) {
                 certificates(ctx, certs, managed.group("certs"), problems)
                 networks(ctx, wifi, managed.group("wifi"), problems)
-            } else if (certs.isNotEmpty() || wifi.isNotEmpty()) problems.add("The app is not Device Owner")
+                AppPolicy.apply(ctx, problems::add)
+            } else if (certs.isNotEmpty() || wifi.isNotEmpty() || AppPolicy.wanted) problems.add("The app is not Device Owner")
             if (files.isNotEmpty() || managed.group("files").length() > 0) {
                 if (Environment.isExternalStorageManager()) files(ctx, files, managed.group("files"), problems, fetch)
                 else problems.add("Permission for file management is missing")

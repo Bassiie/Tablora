@@ -45,7 +45,8 @@ object Prefs {
         unlockedNow = false
         cache = null
         lostCache = null
-        sp.edit().clear().putString("server", server.trimEnd('/')).putString("serverPin", pin)
+        // A private DNS server of ours has to be removed later, whoever manages the tablet then.
+        sp.edit().clear().putBoolean("dnsSet", dnsSet).putString("server", server.trimEnd('/')).putString("serverPin", pin)
             .putString("enrollToken", token).putString("name", name).commit()
     }
 
@@ -70,10 +71,28 @@ object Prefs {
         get() = JSONObject(sp.getString("managed", "{}")!!)
         set(v) { sp.edit().putString("managed", v.toString()).commit() }
 
+    /** See [NetworkPolicy]. */
+    var network: JSONObject
+        get() = JSONObject(sp.getString("network", "{}")!!)
+        set(v) { sp.edit().putString("network", v.toString()).commit() }
+
+    /** Private DNS was chosen by us and has to go back to automatic later. */
+    var dnsSet
+        get() = sp.getBoolean("dnsSet", false)
+        set(v) { if (v != dnsSet) sp.edit().putBoolean("dnsSet", v).commit() }
+
     /** Apps that we hid and have to show again once they leave the list. */
     var hiddenNow: Set<String>
         get() = sp.getStringSet("hiddenNow", emptySet())!!.toSet()
         set(v) { sp.edit().putStringSet("hiddenNow", v).apply() }
+
+    /** Permissions ("package permission") and apps that [AppPolicy] changed and has to give back once their rules disappear. */
+    var permissionsSet: Set<String>
+        get() = sp.getStringSet("permissionsSet", emptySet())!!.toSet()
+        set(v) { if (v != permissionsSet) sp.edit().putStringSet("permissionsSet", v).commit() }
+    var settingsSet: Set<String>
+        get() = sp.getStringSet("settingsSet", emptySet())!!.toSet()
+        set(v) { if (v != settingsSet) sp.edit().putStringSet("settingsSet", v).commit() }
 
     /** See [Messages]. */
     var messages: JSONArray
