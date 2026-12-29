@@ -503,6 +503,7 @@ class MdmService : Service() {
         "server" -> moveServer(a.getString("url"), a.optString("pin"))
         "apps.list" -> apps()
         "locate" -> Locations.now(this)
+        "attest" -> Attestation.run(this, a.getString("challenge"))
         "diagnostics" -> Diagnostics.run(this, http)
         "sync" -> Sync.run(this, a) { id, file -> call(request("files/$id").build()) { r -> file.outputStream().use { r.body!!.byteStream().copyTo(it) } } }
         "fs.list" -> Files.list(a.getString("path"))
@@ -580,7 +581,7 @@ class MdmService : Service() {
         .put("files", Environment.isExternalStorageManager()).put("proximity", presence.hasSensor)
         .put("sdk", Build.VERSION.SDK_INT).put("patch", Build.VERSION.SECURITY_PATCH)
         .put("adb", Settings.Global.getInt(contentResolver, Settings.Global.ADB_ENABLED, 0) == 1)
-        .put("features", JSONArray(listOf("sync", "lost", "messages", "location"))).put("packages", packages())
+        .put("features", JSONArray(listOf("sync", "lost", "messages", "location", "attestation"))).put("packages", packages())
 
     /** Version per app, without the apps that came with the tablet unless they are updated or required. */
     private fun packages() = JSONObject().also { o ->
@@ -638,7 +639,7 @@ class MdmService : Service() {
 
     companion object {
         private const val TAG = "Tablora"
-        private val BACKGROUND = setOf("sync", "diagnostics", "locate", "server", "apps.list", "fs.list", "fs.mkdir", "fs.delete", "fs.rename", "fs.send", "fs.receive", "install")
+        private val BACKGROUND = setOf("sync", "attest", "diagnostics", "locate", "server", "apps.list", "fs.list", "fs.mkdir", "fs.delete", "fs.rename", "fs.send", "fs.receive", "install")
         @Volatile var instance: MdmService? = null
 
         fun start(ctx: Context, restart: Boolean = false) {

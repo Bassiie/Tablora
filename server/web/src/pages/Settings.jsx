@@ -124,6 +124,24 @@ function Location({ s, save }) {
   );
 }
 
+function Authenticity({ s, save }) {
+  const { revocation } = s.attestation, st = s.attestationStatus;
+  return (
+    <Section title={t('Authenticity')}>
+      <Form ok={t('Saved')} onSend={(f) => save({ attestation: { revocation: f.has('revocation') } })}>
+        {(busy) => (
+          <Page>
+            <Check label={t('Check for revoked keys')} name="revocation" defaultChecked={revocation} help={t('Tablets prove with a secret key that they are unmodified. If such a key leaks, others can forge that proof, and Google puts the key on a public list. With this on, the server fetches that list from Google (android.googleapis.com) once a day. Google then sees the IP address of the server, but nothing about your tablets. With this off, a proof with a leaked key is accepted.')} />
+            {revocation && <Dim small>{st.at ? t('List of {time}, with {count} keys.', { time: when(st.at), count: st.count }) : t('The list has not been fetched yet.')}</Dim>}
+            {revocation && st.error && <Note severity="warning">{t('Fetching the list failed: {reason}', { reason: st.error })}. {st.at ? t('The older list stays in use.') : t('Until then revoked keys are not noticed.')}</Note>}
+            <div><Submit busy={busy}>{t('Save')}</Submit></div>
+          </Page>
+        )}
+      </Form>
+    </Section>
+  );
+}
+
 function Backup({ s, save }) {
   const b = s.backup, st = s.backupStatus;
   return (
@@ -207,6 +225,7 @@ export function Settings() {
       <Mail key={key('mail')} s={s} save={save('mail')} />
       <Webhook key={key('webhook')} s={s} save={save('webhook')} />
       <Location key={key('location')} s={s} save={save('location')} />
+      <Authenticity key={key('attestation')} s={s} save={save('attestation')} />
       <Section title={t('Backup')}>
         <Backup key={key('backup')} s={s} save={save('backup')} />
         <BackupList s={s} refresh={refresh} />

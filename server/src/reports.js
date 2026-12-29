@@ -1,4 +1,5 @@
 import { setImmediate as breathe } from 'node:timers/promises';
+import { STATUS } from './attestation.js';
 import { AGENT_PACKAGE } from './devices.js';
 import { HttpError } from './errors.js';
 import { translate } from './i18n.js';
@@ -22,7 +23,7 @@ const COLUMNS = {
     { msg: 'Average battery', unit: '%' }, { msg: 'Highest battery temperature', unit: '°C' }, { msg: 'Lowest free storage', unit: '%' },
   ],
   apps: [{ msg: 'Tablet' }, { msg: 'Groups' }, { msg: 'Package' }, { msg: 'Version' }, { msg: 'Version code' }],
-  compliance: [{ msg: 'Tablet' }, { msg: 'Groups' }, { msg: 'Profiles' }, { msg: 'Status' }, { msg: 'Problem' }, { msg: 'Last seen', time: true }],
+  compliance: [{ msg: 'Tablet' }, { msg: 'Groups' }, { msg: 'Profiles' }, { msg: 'Status' }, { msg: 'Problem' }, { msg: 'Authenticity' }, { msg: 'Last seen', time: true }],
   log: [{ msg: 'Time', time: true }, { msg: 'Who' }, { msg: 'What' }, { msg: 'On what' }],
   measurements: [
     { msg: 'Tablet' }, { msg: 'Time', time: true }, { msg: 'Connection' }, { msg: 'Battery', unit: '%' }, { msg: 'Battery temperature', unit: '°C' },
@@ -102,7 +103,7 @@ export class Reports {
   /** One row per problem. The other tablets are in it too, because a tablet that is not checked is not the same as one without problems. */
   *compliance(devices) {
     for (const d of devices) {
-      const row = (status, problem = '') => [d.name, d.groupNames, d.profileNames, status, problem, d.seenAt];
+      const row = (status, problem = '') => [d.name, d.groupNames, d.profileNames, status, problem, STATUS[d.attestation?.status] || { msg: 'Not checked' }, d.seenAt];
       if (d.compliance?.length) yield d.compliance.map((c) => row({ msg: 'Not compliant' }, c));
       else yield [row(d.compliance ? { msg: 'Compliant' } : { msg: 'Not checked' })];
     }
