@@ -16,6 +16,7 @@ import { PERMISSIONS } from '../src/auth.js';
 import { Store } from '../src/store.js';
 import { keepWipes } from '../src/queue.js';
 import { keepScheduled, windowOpen } from '../src/rollouts.js';
+import { filePath, knownApps, NAME_MAX, newestApps, newNames, settle } from '../web/src/bulk.js';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tablora-'));
 test.after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -741,6 +742,28 @@ test('queue: factory resets from an older version or a backup', () => {
   const current = { devices: { cancelled: { queue: [] }, later: { queue: [wipe('2', null)] }, both: { queue: [wipe('1', null)] } } };
   assert.deepEqual(keepWipes(backup, current), ['C', 'U']);
   assert.deepEqual(Object.values(backup.devices).map((d) => d.queue.map((q) => q.id)), [['v'], ['2'], ['1'], []]);
+});
+
+test('bulk actions: names, apps, folders and a limit on simultaneous work', async () => {
+  assert.deepEqual(newNames(' Lobby {n} ', 9, 2).names, ['Lobby 9', 'Lobby 10']);
+  assert.equal(newNames('Lobby {n}', 1, 2).error, '');
+  assert.equal(newNames('Lobby', 1, 1).error, '');
+  for (const [pattern, start, count] of [[' ', 1, 1], ['Lobby', 1, 2], ['Lobby {n}', NaN, 2], ['Lobby {n}', -1, 2], ['Lobby {n}', 1.5, 2]]) assert.ok(newNames(pattern, start, count).error, `${pattern} ${start}`);
+  // The server would cut these off, and then the last two are the same.
+  const long = `${'x'.repeat(NAME_MAX - 1)}{n}`;
+  assert.equal(newNames(long, 8, 2).error, '');
+  assert.equal(newNames(long, 9, 2).params.name.length, NAME_MAX + 1);
+  assert.ok(newNames(long, 9, 2).error);
+
+  const releases = [['a.b', 1], ['a.b', 3], ['a.b', 4, true], ['nl.tablora.agent', 9], ['c.d', 2, true]].map(([pkg, versionCode, held]) => ({ package: pkg, versionCode, held }));
+  assert.deepEqual(newestApps(releases, 'nl.tablora.agent').map((r) => [r.package, r.versionCode]), [['a.b', 3]]);
+  assert.deepEqual(knownApps([{ info: { packages: { 'x.y': 1, 'a.b': 1, 'nl.tablora.agent': 1 } } }, { info: { packages: { 'a.b': 2 } } }, { info: {} }], 'nl.tablora.agent'), [['a.b', 2], ['x.y', 1]]);
+  assert.deepEqual([filePath('/Download/ maps\\', 'a b.pdf'), filePath('', 'a.pdf')], ['Download/maps/a b.pdf', 'a.pdf']);
+
+  let now = 0, most = 0;
+  const res = await settle([1, 2, 3, 4, 5], 2, async (x) => { most = Math.max(most, ++now); await sleep(5); now--; if (x === 2) throw new Error('no'); return x; });
+  assert.equal(most, 2);
+  assert.deepEqual(res.map((r) => r.value ?? r.reason.message), [1, 'no', 3, 4, 5]);
 });
 
 test('restrictions: off by default, and the app knows every one of them', () => {
