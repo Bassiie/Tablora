@@ -1,6 +1,8 @@
 # Only what Docker itself needs is set here. Everything else is on the setup page and under Settings.
 services:
   tablora:
+    # Ready-made image of the latest release, or of the version in .env. With --build it is made from this folder instead.
+    image: ghcr.io/bassiie/tablora:${TABLORA_VERSION:-latest}
     build: ./server
     container_name: tablora
     restart: unless-stopped
