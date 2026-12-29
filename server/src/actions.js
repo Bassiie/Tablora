@@ -32,7 +32,7 @@ export const ACTIONS = {
   brightness: ['control', (a) => ({ value: pct(a.value) })],
   volume: ['control', (a) => ({ value: pct(a.value) })],
   speak: ['control', (a) => ({ text: text(a.text) })],
-  message: ['control', (a) => ({ text: text(a.text) })],
+  message: ['control', (a) => ({ text: text(a.text), top: a.top === true })], // top: over everything, instead of a notification
   reboot: ['control', none],
   loadUrl: ['config', (a) => ({ url: httpUrl(a.url) })],
   clearWebData: ['config', none],

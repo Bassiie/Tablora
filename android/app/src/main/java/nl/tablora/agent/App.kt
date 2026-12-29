@@ -3,6 +3,7 @@ package nl.tablora.agent
 import android.app.Application
 import android.content.Context
 import android.content.SharedPreferences
+import org.json.JSONArray
 import org.json.JSONObject
 
 class App : Application() {
@@ -73,6 +74,11 @@ object Prefs {
     var hiddenNow: Set<String>
         get() = sp.getStringSet("hiddenNow", emptySet())!!.toSet()
         set(v) { sp.edit().putStringSet("hiddenNow", v).apply() }
+
+    /** See [Messages]. */
+    var messages: JSONArray
+        get() = JSONArray(sp.getString("messages", "[]")!!)
+        set(v) { sp.edit().putString("messages", v.toString()).commit() }
 
     // ---------- lost mode ----------
     @Volatile private var lostCache: LostInfo? = null

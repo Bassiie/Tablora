@@ -5,6 +5,7 @@ import { randomToken, safeEqual, sha256 } from './store.js';
 import { HttpError } from './errors.js';
 import { DEFAULTS, validateCombination, validateConfig } from './schema.js';
 import { compliance } from './compliance.js';
+import { Messages } from './messages.js';
 import { Resources } from './resources.js';
 import { waiting } from './queue.js';
 import { checkIds, checkTogether, merge } from './profiles.js';
@@ -20,6 +21,7 @@ export class Devices extends EventEmitter {
     this.store = store;
     this.enrollments = enrollments;
     this.resources = new Resources(store, this);
+    this.messages = new Messages(store, this);
     this.conns = new Map(); // deviceId -> { ws, pending }
     this.viewers = new Map(); // deviceId -> Set<ws>
     this.installs = new Map(); // deviceId -> { at, msg, params, ok }
@@ -72,6 +74,7 @@ export class Devices extends EventEmitter {
       lost: this.lostView(d),
       lostEnding: !d.lost && !!d.state.lostAt,
       alerts: Object.values(this.store.data.alerts?.[id] || {}),
+      messages: this.messages.view(id, queue.filter(waiting)),
       queue: queue.filter(waiting).map(({ args, ...q }) => ({ ...q, package: args.package })),
       compliance: this.compliance(id),
       install: install && !(install.ok && Date.now() - install.at > INSTALLED_SHOWN) ? { msg: install.msg, params: install.params } : null,
@@ -172,6 +175,8 @@ export class Devices extends EventEmitter {
       this.syncLost(id);
     } else if (m.type === 'install') {
       this.onInstall(id, m);
+    } else if (m.type === 'message') {
+      this.messages.report(id, m);
     } else return;
     this.touch(id);
     this.emit('change', id);

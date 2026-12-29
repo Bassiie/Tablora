@@ -35,4 +35,6 @@
     <string name="launcher_empty">Aún no se han elegido aplicaciones para este menú.</string>
     <string name="lost_title">Esta tableta se ha perdido</string>
     <string name="lost_call">Llame al %1$s</string>
+    <string name="messages">Mensajes</string>
+    <string name="message_title">Mensaje del administrador</string>
 </resources>
