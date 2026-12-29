@@ -365,3 +365,11 @@ test('languages: choice per user, and every text exists in every language', asyn
     for (const [k, v] of Object.entries(words)) assert.equal(slots(v), slots(k), `${l}: ${k}`);
   }
 });
+
+test('restrictions: off by default, and the app knows every one of them', () => {
+  const fields = SCHEMA.filter((f) => f.group === 'Restrictions');
+  assert.ok(fields.every((f) => f.type === 'bool' && f.def === false));
+  const policy = fs.readFileSync(path.join(import.meta.dirname, '../../android/app/src/main/java/nl/tablora/agent/Policy.kt'), 'utf8');
+  const known = [...policy.matchAll(/"(block\w+)" to UserManager\.DISALLOW_/g)].map((m) => m[1]);
+  assert.deepEqual([...known, 'blockCamera'].sort(), fields.map((f) => f.key).sort());
+});

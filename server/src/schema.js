@@ -109,6 +109,17 @@ export const SCHEMA = [
     { key: 'blockInstall', type: 'bool', def: false, label: 'Block installing apps by hand' },
     { key: 'blockWifiConfig', type: 'bool', def: false, label: 'Block changing wifi by hand' },
     { key: 'blockDebugging', type: 'bool', def: false, label: 'Block USB debugging', help: 'Setting up or repairing over USB is then no longer possible' },
+    { key: 'blockUninstall', type: 'bool', def: false, label: 'Block uninstalling apps by hand', help: 'Apps to uninstall in the profile are still removed' },
+    { key: 'blockUnknownSources', type: 'bool', def: false, label: 'Block installing apps from unknown sources', help: 'Does not apply to USB debugging or app stores. Apps from the profile are still installed.' },
+    { key: 'blockMicrophone', type: 'bool', def: false, label: 'Mute the microphone for the whole tablet', help: 'Web pages and apps, voice control included, then hear nothing' },
+    { key: 'blockBluetooth', type: 'bool', def: false, label: 'Turn off Bluetooth completely', help: 'Also disconnects keyboards, speakers and scanners. Afterwards Bluetooth may have to be turned on by hand.' },
+    { key: 'blockBluetoothConfig', type: 'bool', def: false, label: 'Block changing Bluetooth settings', help: 'Bluetooth itself keeps working' },
+    { key: 'blockTethering', type: 'bool', def: false, label: 'Block hotspot and tethering' },
+    { key: 'blockMobileConfig', type: 'bool', def: false, label: 'Block changing mobile network settings', help: 'Check first that mobile data is on if the tablet depends on it' },
+    { key: 'blockRoaming', type: 'bool', def: false, label: 'Block mobile data while roaming', help: 'A tablet without wifi then loses the connection to this server while roaming' },
+    { key: 'blockAirplaneMode', type: 'bool', def: false, label: 'Block airplane mode' },
+    { key: 'blockVpnConfig', type: 'bool', def: false, label: 'Block VPN connections and settings', help: 'Also stops a VPN that is in use. Do not turn this on if the tablet reaches this server through a VPN.' },
+    { key: 'blockExternalMedia', type: 'bool', def: false, label: 'Block SD cards and USB storage' },
   ]),
 ];
 
