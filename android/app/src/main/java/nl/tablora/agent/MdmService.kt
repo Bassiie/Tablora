@@ -26,6 +26,7 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
 import android.os.StatFs
+import android.os.SystemClock
 import android.provider.Settings
 import android.speech.tts.TextToSpeech
 import android.util.Log
@@ -131,7 +132,7 @@ class MdmService : Service() {
     }
 
     /** Also without the server; the results are reported by the "sync" command. */
-    private fun applyAppPolicy() = pool.execute { AppPolicy.apply(this) }
+    private fun applyAppPolicy() = pool.execute { AppPolicy.apply(this); AndroidSettings.apply(this) }
 
     /** An app was installed, updated or removed. */
     private val packageEvents = object : BroadcastReceiver() {
@@ -522,6 +523,9 @@ class MdmService : Service() {
         "apps.describe" -> if (a.has("package")) AppPolicy.describe(this, a.getString("package")) else AppPolicy.apps(this)
         "locate" -> Locations.now(this)
         "clipboard.get" -> Clipboard.get(clipboard())
+        "script" -> Shell.run(this, a.getString("text"), a.getLong("seconds").coerceIn(1, 300)).let {
+            JSONObject().put("code", it.code ?: JSONObject.NULL).put("output", it.output).put("timedOut", it.code == null)
+        }
         "attest" -> Attestation.run(this, a.getString("challenge"))
         "diagnostics" -> Diagnostics.run(this, http)
         "sync" -> Sync.run(this, a) { id, file -> call(request("files/$id").build()) { r -> file.outputStream().use { r.body!!.byteStream().copyTo(it) } } }
@@ -608,7 +612,7 @@ class MdmService : Service() {
         .put("files", Environment.isExternalStorageManager()).put("proximity", presence.hasSensor)
         .put("sdk", Build.VERSION.SDK_INT).put("patch", Build.VERSION.SECURITY_PATCH)
         .put("adb", Settings.Global.getInt(contentResolver, Settings.Global.ADB_ENABLED, 0) == 1)
-        .put("features", JSONArray(listOf("sync", "lost", "messages", "location", "appPolicy", "attestation", "network", "look", "clipboard") + if (Build.VERSION.SDK_INT >= 34) listOf("blackScreen") else emptyList())).put("packages", packages())
+        .put("features", JSONArray(listOf("sync", "lost", "messages", "location", "appPolicy", "attestation", "network", "look", "clipboard", "scripts", "androidSettings") + if (Build.VERSION.SDK_INT >= 34) listOf("blackScreen") else emptyList())).put("packages", packages())
 
     /** Version per app, without the apps that came with the tablet unless they are updated or required. */
     private fun packages() = JSONObject().also { o ->
@@ -626,10 +630,12 @@ class MdmService : Service() {
         val am = getSystemService(AudioManager::class.java)
         val ram = ActivityManager.MemoryInfo().also { getSystemService(ActivityManager::class.java).getMemoryInfo(it) }
         val disk = StatFs(Environment.getDataDirectory().path)
+        val wifi = getSystemService(WifiManager::class.java).connectionInfo
         return JSONObject()
             .put("battery", getSystemService(BatteryManager::class.java).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY))
             .put("charging", (battery?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0)
             .put("batteryTemp", (battery?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0) / 10.0)
+            .put("batteryVoltage", battery?.getIntExtra(BatteryManager.EXTRA_VOLTAGE, 0) ?: 0)
             .put("screen", getSystemService(PowerManager::class.java).isInteractive)
             .put("brightness", (Settings.System.getInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS, 0) / 2.55).roundToInt())
             .put("volume", am.getStreamVolume(AudioManager.STREAM_MUSIC) * 100 / am.getStreamMaxVolume(AudioManager.STREAM_MUSIC))
@@ -642,10 +648,10 @@ class MdmService : Service() {
             .put("currentUrl", KioskActivity.instance?.currentUrl.orEmpty())
             .put("ip", ip).put("black", RemoteService.instance?.isBlack == true)
             .put("networkProblems", NetworkPolicy.problems()).put("networkTrial", NetworkPolicy.onTrial)
-            .put("wifiRssi", getSystemService(WifiManager::class.java).connectionInfo.rssi)
+            .put("wifiRssi", wifi.rssi).put("wifiSpeed", wifi.linkSpeed).put("wifiFrequency", wifi.frequency)
             .put("storageFree", disk.availableBytes).put("storageTotal", disk.totalBytes)
             .put("ramFree", ram.availMem).put("ramTotal", ram.totalMem)
-            .put("pendingUpdate", Policy.pendingUpdate(this))
+            .put("pendingUpdate", Policy.pendingUpdate(this)).put("uptime", SystemClock.elapsedRealtime() / 60_000)
     }
 
     private fun apps(): JSONArray {
@@ -667,7 +673,7 @@ class MdmService : Service() {
 
     companion object {
         private const val TAG = "Tablora"
-        private val BACKGROUND = setOf("sync", "diagnostics", "locate", "server", "apps.list", "apps.describe", "fs.list", "fs.mkdir", "fs.delete", "fs.rename", "fs.send", "fs.receive", "install", "attest", "clipboard.get")
+        private val BACKGROUND = setOf("sync", "diagnostics", "locate", "server", "apps.list", "apps.describe", "fs.list", "fs.mkdir", "fs.delete", "fs.rename", "fs.send", "fs.receive", "install", "attest", "clipboard.get", "script")
         @Volatile var instance: MdmService? = null
 
         fun start(ctx: Context, restart: Boolean = false) {

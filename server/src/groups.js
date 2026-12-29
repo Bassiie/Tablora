@@ -37,33 +37,45 @@ export class Groups {
     if (this.list.some((g) => g !== old && g.name.toLowerCase() === clean.toLowerCase())) throw new HttpError(409, 'This group already exists');
     const all = this.store.data.devices;
     if (devices !== undefined && !(Array.isArray(devices) && devices.every((d) => Object.hasOwn(all, d)))) throw new HttpError(400, 'Unknown tablet');
-    const g = old || { id: randomToken(6) };
-    g.name = clean;
-    if (!old) this.list.push(g);
-    if (devices) for (const d of Object.values(all)) this.put(d, devices.includes(d.id) ? [...d.groups, g.id] : d.groups.filter((x) => x !== g.id));
-    this.store.flush();
+    const g = { ...old, id: old?.id || randomToken(6), name: clean };
+    this.change(() => {
+      this.store.data.groups = old ? this.list.map((x) => (x === old ? g : x)) : [...this.list, g];
+      if (devices) for (const d of Object.values(all)) this.put(d, devices.includes(d.id) ? [...d.groups, g.id] : d.groups.filter((x) => x !== g.id));
+    });
     return g;
+  }
+
+  /** Other groups can mean other profiles, so the tablets get their new settings as well. */
+  change(fn) {
+    const moved = this.moved = [];
+    this.devices.reassign(fn);
+    moved.forEach((id) => this.devices.emit('change', id));
   }
 
   put(d, ids) {
     const next = [...new Set(ids)];
     if (next.length === d.groups.length && next.every((x) => d.groups.includes(x))) return;
     d.groups = next;
-    this.devices.emit('change', d.id);
+    this.moved.push(d.id);
   }
 
   /** The groups of one tablet. */
   assign(id, ids) {
-    this.put(this.devices.get(id), checkGroups(this.store, ids));
-    this.store.flush();
+    const d = this.devices.get(id);
+    const next = checkGroups(this.store, ids);
+    this.change(() => this.put(d, next));
   }
 
   remove(id) {
     const g = this.get(id);
-    this.store.data.groups = this.list.filter((x) => x !== g);
+    const names = this.store.data.profiles.filter((p) => p.groups?.includes(id)).map((p) => p.name).join(', ');
+    if (names) throw new HttpError(409, 'These profiles are assigned to this group: {names}. Take the group out of them first.', { params: { names } });
     const without = (ids = []) => ids.filter((x) => x !== id);
+    this.change(() => {
+      this.store.data.groups = this.list.filter((x) => x !== g);
+      for (const d of Object.values(this.store.data.devices)) this.put(d, without(d.groups));
+    });
     for (const x of [...this.store.data.users, ...this.store.data.enrollments]) x.groups = without(x.groups);
-    for (const d of Object.values(this.store.data.devices)) this.put(d, without(d.groups));
     this.store.flush();
     return g;
   }

@@ -94,6 +94,11 @@ object Prefs {
         get() = sp.getStringSet("settingsSet", emptySet())!!.toSet()
         set(v) { if (v != settingsSet) sp.edit().putStringSet("settingsSet", v).commit() }
 
+    /** What [AndroidSettings] changed: "table name" to { set, old }. */
+    var androidSettings: JSONObject
+        get() = JSONObject(sp.getString("androidSettings", "{}")!!)
+        set(v) { sp.edit().putString("androidSettings", v.toString()).commit() }
+
     /** See [Messages]. */
     var messages: JSONArray
         get() = JSONArray(sp.getString("messages", "[]")!!)

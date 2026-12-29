@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { once } from 'node:events';
 import WebSocket from 'ws';
 import { ACTIONS } from '../src/actions.js';
@@ -59,7 +60,7 @@ async function start(dataDir = folder()) {
   const last = (id) => a.workflows.view().find((w) => w.id === id).last;
   const ended = async (id, at = 0) => { await until(() => last(id)?.at > at && last(id).state !== 'busy', 'the workflow ends'); return last(id); };
   const stop = async () => { for (const c of a.devices.conns.values()) c.ws.terminate(); a.server.close(); a.server.closeAllConnections(); await once(a.server, 'close'); };
-  return { ...a, base, api: await login(), login, tablet, problem, last, ended, stop, log: (action) => a.store.data.audit.filter((x) => x.action === action) };
+  return { ...a, base, api: await login(), login, tablet, problem, last, ended, stop, log: (action) => a.store.log().filter((x) => x.action === action) };
 }
 
 const rule = (extra) => ({ name: 'Rule', groups: 'all', trigger: { type: 'problem', kind: 'battery', phase: 'start' }, actions: [{ type: 'speak', text: 'Hello' }], ...extra });
@@ -106,16 +107,20 @@ test('workflows: only harmless actions, when saving, when loading and when runni
   await s.stop();
 
   // Edited by hand while the server was off.
-  const file = path.join(dir, 'db.json');
-  const db = JSON.parse(fs.readFileSync(file));
-  const good = { ...db.workflows[0], ...rule(), actions: [{ type: 'reload' }] };
-  db.workflows = [db.workflows[0], good, { ...good, groups: undefined }, null, 'x'];
-  fs.writeFileSync(file, JSON.stringify(db));
+  const edit = (list) => {
+    const db = new DatabaseSync(path.join(dir, 'tablora.db'));
+    db.exec('DELETE FROM workflows');
+    list.forEach((x, i) => db.prepare('INSERT INTO workflows (id, position, data) VALUES (?, ?, ?)').run(`w${i}`, i, JSON.stringify(x)));
+    db.close();
+  };
+  const [first] = s.store.data.workflows;
+  const good = { ...first, ...rule(), actions: [{ type: 'reload' }] };
+  edit([first, good, { ...good, groups: undefined }, null, 'x']);
   s = await start(dir);
   assert.deepEqual(s.workflows.list.map((w) => w.actions[0].type), ['reload']);
   assert.equal(s.log('Invalid workflow was removed').length, 4);
   await s.stop();
-  fs.writeFileSync(file, JSON.stringify({ ...db, workflows: null }));
+  edit([]);
   s = await start(dir);
   assert.deepEqual(s.workflows.list, []);
   await s.stop();

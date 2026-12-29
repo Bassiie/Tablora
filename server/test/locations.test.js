@@ -199,7 +199,7 @@ test('locations: period, limit, deleting and keeping for a number of days', asyn
   assert.equal((await s.as('helper').api('DELETE', `devices/${v.id}/location`)).status, 403);
   assert.equal((await admin.api('DELETE', `devices/${v.id}/location`)).status, 200);
   assert.equal((await get(0, now)).latest, null);
-  const { user, action, target } = s.store.data.audit.at(-1);
+  const { user, action, target } = s.store.log()[0];
   assert.deepEqual([user, action, target], ['admin', 'Deleted location history', 'Van']);
 
   await v.report([point()]);

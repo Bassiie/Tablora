@@ -2,7 +2,19 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
-/** Every table has a column `device`, so everything about a tablet can be removed. All of them are part of backups. */
+export const DB_FILE = 'tablora.db';
+
+/** Everything with an id of its own: one table per kind, with a tablet, profile, user and so on per row, as JSON. */
+export const COLLECTIONS = ['devices', 'profiles', 'groups', 'releases', 'files', 'rollouts', 'workflows', 'areas', 'scripts', 'metrics', 'users', 'roles', 'enrollments'];
+/** The other parts, such as the settings of the server, are rows in the table "state". */
+const CONFIG = [
+  ...COLLECTIONS.map((name) => `CREATE TABLE IF NOT EXISTS ${name} (id TEXT PRIMARY KEY, position INTEGER NOT NULL, data TEXT NOT NULL CHECK (json_valid(data))) WITHOUT ROWID`),
+  'CREATE TABLE IF NOT EXISTS state (key TEXT PRIMARY KEY, value TEXT NOT NULL CHECK (json_valid(value))) WITHOUT ROWID',
+  'CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, user TEXT NOT NULL, action TEXT NOT NULL, target TEXT NOT NULL, params TEXT)',
+  'CREATE INDEX IF NOT EXISTS audit_at ON audit (at)',
+];
+
+/** What tablets measured. Every table has a column `device`, so everything about a tablet can be removed. */
 const TABLES = {
   measurements: {
     columns: ['device', 'at', 'battery', 'temp', 'wifi', 'storage', 'memory'],
@@ -11,6 +23,11 @@ const TABLES = {
   locations: {
     columns: ['device', 'at', 'id', 'lat', 'lon', 'accuracy'],
     sql: 'device TEXT NOT NULL, at INTEGER NOT NULL, id TEXT NOT NULL, lat REAL NOT NULL, lon REAL NOT NULL, accuracy REAL NOT NULL, PRIMARY KEY (device, at, id), UNIQUE (device, id)',
+  },
+  // The value is a number or a text, so its column has no type.
+  samples: {
+    columns: ['metric', 'device', 'at', 'value'],
+    sql: 'metric TEXT NOT NULL, device TEXT NOT NULL, at INTEGER NOT NULL, value NOT NULL, PRIMARY KEY (metric, device, at)',
   },
 };
 
@@ -27,20 +44,67 @@ export function intact(file) {
   }
 }
 
-/** Measurements and locations, which are too many for the JSON file. */
+const logLine = ({ params, ...x }) => ({ ...x, ...(params && { params: JSON.parse(params) }) });
+
+/** The configuration in an open database, or null if there is none in it yet. */
+function load(db) {
+  const tables = new Set(db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table'").all().map((t) => t.name));
+  if (!tables.has('state')) return null;
+  const data = Object.fromEntries(db.prepare('SELECT key, value FROM state').all().map((r) => [r.key, JSON.parse(r.value)]));
+  if (data.version === undefined) return null;
+  // A backup of an older version can lack a table.
+  for (const name of COLLECTIONS.filter((x) => tables.has(x))) {
+    const rows = db.prepare(`SELECT id, data FROM ${name} ORDER BY position`).all().map((r) => [r.id, JSON.parse(r.data)]);
+    data[name] = name === 'devices' ? Object.fromEntries(rows) : rows.map(([, x]) => x);
+  }
+  return data;
+}
+
+/** Everything that a backup holds, apart from the measurements: those are taken over by `restore`. */
+export function readBackup(file) {
+  const db = new DatabaseSync(file, { readOnly: true });
+  try {
+    db.exec('PRAGMA trusted_schema = OFF; PRAGMA busy_timeout = 5000');
+    return { ...load(db), audit: db.prepare('SELECT at, user, action, target, params FROM audit ORDER BY id').all().map(logLine) };
+  } finally {
+    db.close();
+  }
+}
+
+/** The SQLite database in which everything is kept, except uploaded files and certificates. */
 export class Database {
   constructor(dir) {
-    this.file = path.join(dir, 'metrics.db');
-    if (fs.existsSync(this.file) && !intact(this.file)) {
-      console.warn('The database with measurements is damaged; it is kept as metrics.db.damaged and a new one is started');
-      fs.renameSync(this.file, `${this.file}.damaged`);
-      // It belongs to the damaged file and must not be applied to the new one.
-      fs.rmSync(`${this.file}-journal`, { force: true });
+    this.file = path.join(dir, DB_FILE);
+    if (!fs.existsSync(this.file)) this.adopt(path.join(dir, 'metrics.db'));
+    // Starting with an empty one would let anybody in the network set up the server again.
+    else if (fs.statSync(this.file).size && !intact(this.file)) {
+      throw new Error(`The database ${this.file} is damaged. Move it to another folder, start the server, set it up again and restore the last backup.`);
     }
     fs.closeSync(fs.openSync(this.file, 'a', 0o600));
     this.db = new DatabaseSync(this.file);
-    this.db.exec('PRAGMA trusted_schema = OFF');
-    for (const [name, t] of Object.entries(TABLES)) this.db.exec(`CREATE TABLE IF NOT EXISTS ${name} (${t.sql}) WITHOUT ROWID`);
+    this.db.exec('PRAGMA trusted_schema = OFF; PRAGMA busy_timeout = 5000'); // reset.js can be reading
+    this.transaction(() => {
+      for (const sql of CONFIG) this.db.exec(sql);
+      for (const [name, t] of Object.entries(TABLES)) this.db.exec(`CREATE TABLE IF NOT EXISTS ${name} (${t.sql}) WITHOUT ROWID`);
+    });
+    this.written = new Map([...COLLECTIONS, 'state'].map((name) => [name, new Map()]));
+  }
+
+  /** Until 0.9.0 there was a separate database, with only measurements and locations. */
+  adopt(old) {
+    if (!fs.existsSync(old)) return;
+    // Finishes what an unexpected stop interrupted; the file with that has the old name.
+    const db = new DatabaseSync(old);
+    try {
+      db.prepare('SELECT count(*) FROM sqlite_schema').get();
+    } catch { /* damaged, see below */ } finally {
+      db.close();
+    }
+    if (intact(old)) return fs.renameSync(old, this.file);
+    console.warn('The old database with measurements is damaged; it is kept as metrics.db.damaged and a new one is started');
+    fs.renameSync(old, `${old}.damaged`);
+    // It belongs to the damaged file and must not be applied to the new one.
+    fs.rmSync(`${old}-journal`, { force: true });
   }
 
   prepare(sql) {
@@ -60,6 +124,53 @@ export class Database {
     }
   }
 
+  load() {
+    return load(this.db);
+  }
+
+  /** Writes the rows that differ from what is in the database, and new lines for the log. `fresh` clears the log first. */
+  save(data, lines, fresh = false) {
+    const jobs = [];
+    const next = new Map();
+    const compare = (name, rows, put) => {
+      const old = this.written.get(name);
+      for (const [id, row] of rows) if (old.get(id) !== row.key) jobs.push([put, row.values]);
+      const gone = `DELETE FROM ${name} WHERE ${name === 'state' ? 'key' : 'id'} = ?`;
+      for (const id of old.keys()) if (!rows.has(id)) jobs.push([gone, [id]]);
+      next.set(name, new Map([...rows].map(([id, row]) => [id, row.key])));
+    };
+    for (const name of COLLECTIONS) {
+      const list = data[name] || [];
+      const items = name === 'devices' ? Object.entries(list) : list.filter((x) => typeof x?.id === 'string').map((x) => [x.id, x]);
+      compare(name, new Map(items.map(([id, x], i) => {
+        const json = JSON.stringify(x);
+        return [id, { key: `${i} ${json}`, values: [id, i, json] }];
+      })), `INSERT OR REPLACE INTO ${name} (id, position, data) VALUES (?, ?, ?)`);
+    }
+    const others = Object.entries(data).filter(([k, v]) => !COLLECTIONS.includes(k) && v !== undefined);
+    compare('state', new Map(others.map(([k, v]) => {
+      const json = JSON.stringify(v);
+      return [k, { key: json, values: [k, json] }];
+    })), 'INSERT OR REPLACE INTO state (key, value) VALUES (?, ?)');
+    if (!jobs.length && !lines.length && !fresh) return;
+    this.transaction(() => {
+      const statements = new Map();
+      for (const [sql, values] of jobs) {
+        if (!statements.has(sql)) statements.set(sql, this.prepare(sql));
+        statements.get(sql).run(...values);
+      }
+      if (fresh) this.db.exec('DELETE FROM audit');
+      const add = this.prepare('INSERT INTO audit (at, user, action, target, params) VALUES (?, ?, ?, ?, ?)');
+      for (const x of lines) add.run(x.at, String(x.user), String(x.action), String(x.target ?? ''), x.params ? JSON.stringify(x.params) : null);
+    });
+    this.written = next;
+  }
+
+  /** Lines of the log, the newest first. `before` is the id of a line. */
+  log({ since = 0, before = Number.MAX_SAFE_INTEGER, limit = -1 } = {}) {
+    return this.prepare('SELECT id, at, user, action, target, params FROM audit WHERE at >= ? AND id < ? ORDER BY id DESC LIMIT ?').all(since, before, limit).map(logLine);
+  }
+
   remove(device) {
     for (const name of Object.keys(TABLES)) this.prepare(`DELETE FROM ${name} WHERE device = ?`).run(device);
   }
@@ -70,7 +181,7 @@ export class Database {
     this.prepare('VACUUM INTO ?').run(file);
   }
 
-  /** Takes over the content of a backup, or keeps the current content without `file`; only for tablets that exist. */
+  /** Takes over the measurements of a backup, or keeps the current ones without `file`; only for tablets that exist. */
   restore(file, devices) {
     if (file) this.prepare('ATTACH ? AS backup').run(file);
     try {

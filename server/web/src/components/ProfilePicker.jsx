@@ -4,14 +4,16 @@ import ArrowDownward from '@mui/icons-material/ArrowDownward';
 import ArrowUpward from '@mui/icons-material/ArrowUpward';
 import Close from '@mui/icons-material/Close';
 import { t } from '../i18n.js';
-import { useDb } from '../store.js';
+import { groupNames, useDb } from '../store.js';
 import { Dim, Field, IconAction } from './ui.jsx';
 
-/** Ordered list of profiles, highest priority first. */
-export function ProfilePicker({ ids, onChange }) {
+/** Ordered list of profiles, highest priority first. `d` is the tablet, if there is one: it can get more profiles through its groups. */
+export function ProfilePicker({ ids, onChange, d }) {
   const db = useDb();
   const box = useRef(null);
   const rest = db.profiles.filter((p) => !ids.includes(p.id));
+  const through = (d?.activeProfileIds || []).filter((id) => !d.profileIds.includes(id)).flatMap((id) => db.profiles.find((p) => p.id === id) || []);
+  const via = (p) => (p.groups ? t('Through the group {names}', { names: groupNames(db, p.groups.filter((g) => d.groups.includes(g))) }) : t('Through a group'));
   const move = (id, step) => {
     const next = ids.filter((x) => x !== id);
     next.splice(ids.indexOf(id) + step, 0, id);
@@ -36,9 +38,14 @@ export function ProfilePicker({ ids, onChange }) {
             </ListItem>
           );
         })}
+        {through.map((p) => (
+          <ListItem key={p.id} divider disableGutters>
+            <ListItemText primary={db.me.admin ? <Link href={`#/profiles/${p.id}`}>{p.name}</Link> : p.name} secondary={via(p)} />
+          </ListItem>
+        ))}
       </List>
       {rest.length > 0 && <Field label={t('Add profile')} hideLabel value="" onChange={(e) => e.target.value && onChange([e.target.value, ...ids])} options={[['', `${t('Add profile')}…`], ...rest.map((p) => [p.id, p.name])]} />}
-      <Dim small sx={{ mt: 1 }}>{t('Profiles are combined. If two set the same thing, the highest one wins; lists of apps, files, wifi networks and certificates are added together.')}</Dim>
+      <Dim small sx={{ mt: 1 }}>{t('Profiles are combined. If two set the same thing, the highest one wins; lists of apps, files, wifi networks and certificates are added together.')} {through.length > 0 && t('Profiles of a group come after those of the tablet itself, but before the default profile.')}</Dim>
     </Box>
   );
 }

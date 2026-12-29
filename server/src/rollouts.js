@@ -112,7 +112,7 @@ export class Rollouts {
 
   /** Tablets that need this version, in the order in which they get it, and how many per stage. */
   plan({ versionCode, package: pkg, profileId, first, percents }) {
-    const targets = Object.values(this.store.data.devices).filter((d) => (!profileId || d.profileIds.includes(profileId)) && this.version(d, pkg) < versionCode);
+    const targets = Object.values(this.store.data.devices).filter((d) => (!profileId || this.devices.profileIds(d).includes(profileId)) && this.version(d, pkg) < versionCode);
     const tests = targets.filter((d) => first.includes(d.id)).length;
     const rank = (d) => (first.includes(d.id) ? 0 : this.devices.conns.has(d.id) ? 1 : 2);
     targets.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));

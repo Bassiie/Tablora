@@ -110,7 +110,7 @@ test('areas: checks what is saved, for administrators only, and refuses to delet
   await s.api('DELETE', `workflows/${w}`);
   assert.equal((await s.api('DELETE', `areas/${id}`)).status, 200);
   assert.equal((await s.api('DELETE', `groups/${g}`)).status, 200);
-  assert.deepEqual(s.store.data.audit.filter((x) => / area$/.test(x.action)).map((x) => [x.user, x.action, x.target]), [['admin', 'Created area', 'Office'], ['admin', 'Deleted area', 'Office']]);
+  assert.deepEqual(s.store.log().filter((x) => / area$/.test(x.action)).map((x) => [x.user, x.action, x.target]), [['admin', 'Deleted area', 'Office'], ['admin', 'Created area', 'Office']]);
 });
 
 test('areas: a crossing starts a workflow once, and lying near the edge does nothing', async (t) => {
@@ -286,7 +286,7 @@ test('areas: only users with the permission see where a tablet is', async (t) =>
   const seen = (await everything.api('GET', 'overview'));
   assert.ok(!leaks(seen.text), 'nor through the name of the workflow');
   assert.equal(seen.body.devices[0].messages[0].by, 'Tablora');
-  assert.ok(s.store.data.audit.some((x) => x.user === 'Tablora (In the secret place)'), 'the log is for administrators');
+  assert.ok(s.store.log().some((x) => x.user === 'Tablora (In the secret place)'), 'the log is for administrators');
 
   const url = (d) => `devices/${d.id}/location?from=0&to=0`;
   assert.deepEqual((await finder.api('GET', url(v))).body.areas, [{ id, name: 'Secret place', ...OFFICE, radius: 200, inside: true }]);

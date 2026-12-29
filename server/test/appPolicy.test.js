@@ -123,17 +123,17 @@ test('app policy: values only go to the tablet and to people who may change sett
   assert.ok(!(await viewer('GET', 'overview')).text.includes(SECRET));
   for (const report of ['tablets', 'apps', 'compliance', 'log']) for (const url of [`reports/${report}`, `reports/${report}/csv`]) assert.ok(!(await api('GET', url)).text.includes(SECRET), url);
   assert.ok(!(await api('GET', 'audit')).text.includes(SECRET));
-  assert.ok(!JSON.stringify(s.store.data.audit).includes(SECRET));
+  assert.ok(!JSON.stringify(s.store.log()).includes(SECRET));
 
   // What an app offers can be asked by people who may change settings, and does not fill the log.
   v.on['apps.describe'] = (a) => (a.package ? { package: a.package, permissions: [], settings: [] } : [{ package: 'com.example.app', label: 'Example' }]);
-  const lines = s.store.data.audit.length;
+  const lines = s.store.log().length;
   const ask = (as, body) => as('POST', `devices/${v.id}/actions/apps.describe`, body);
   assert.equal((await ask(editor, {})).body.data[0].label, 'Example');
   assert.equal((await ask(editor, { package: 'com.example.app' })).body.data.package, 'com.example.app');
   assert.equal((await ask(editor, { package: '../x' })).status, 400);
   assert.equal((await ask(viewer, {})).status, 403);
-  assert.equal(s.store.data.audit.length, lines);
+  assert.equal(s.store.log().length, lines);
 });
 
 test('app policy: refusals and an old app count for compliance', async (t) => {

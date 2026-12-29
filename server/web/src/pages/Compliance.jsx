@@ -19,7 +19,7 @@ export function Compliance() {
       <Section>
         {ds.length ? (
           <DataTable top head={[t('Tablet'), t('Profiles'), t('Result'), t('Last seen')]}
-            rows={ds.map((d) => ({ key: d.id, cells: [<Link href={`#/device/${d.id}`}>{d.name}</Link>, profileNames(db, d.profileIds), status(d), d.online ? t('Online') : when(d.lastSeen)] }))} />
+            rows={ds.map((d) => ({ key: d.id, cells: [<Link href={`#/device/${d.id}`}>{d.name}</Link>, profileNames(db, d.activeProfileIds), status(d), d.online ? t('Online') : when(d.lastSeen)] }))} />
         ) : <Dim>{t('No tablets')}</Dim>}
       </Section>
     </Page>

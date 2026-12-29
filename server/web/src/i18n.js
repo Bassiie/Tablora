@@ -21,6 +21,8 @@ export const msg = (text) => text;
 const locale = () => { const { language } = getState(); return language === 'en' ? 'en-GB' : language; };
 export const when = (at) => (at ? new Date(at).toLocaleString(locale(), { dateStyle: 'short', timeStyle: 'short' }) : t('never'));
 export const day = (at) => new Date(at).toLocaleDateString(locale(), { weekday: 'short', day: 'numeric' });
+export const clock = (at) => new Date(at).toLocaleTimeString(locale(), { timeStyle: 'short' });
+export const date = (at) => new Date(at).toLocaleDateString(locale(), { day: 'numeric', month: 'numeric' });
 /** Name of a day of the week; 1 is Monday. */
 export const weekday = (n, style = 'long') => new Date(2024, 0, n).toLocaleDateString(locale(), { weekday: style });
 export const size = (n) => {

@@ -12,7 +12,7 @@ if (auth.needsSetup) console.log(`\n  New server: open https://<address of this 
 
 for (const sig of ['SIGINT', 'SIGTERM']) {
   process.on(sig, () => {
-    store.flush();
+    store.close();
     process.exit(0);
   });
 }

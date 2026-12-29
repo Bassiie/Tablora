@@ -17,7 +17,6 @@ import { SCHEMA } from './schema.js';
 import { Settings } from './settings.js';
 import { Tls } from './tls.js';
 import { Backups } from './backup.js';
-import { Database } from './database.js';
 import { Alerts, Mailer, Webhook } from './alerts.js';
 import { QUIET, actionArgs, actionPermission, runAction } from './actions.js';
 import { ONCE, QUEUEABLE, Queue } from './queue.js';
@@ -27,7 +26,9 @@ import { Resources } from './resources.js';
 import { History } from './history.js';
 import { Locations } from './locations.js';
 import { Groups } from './groups.js';
+import { Metrics, SOURCES } from './metrics.js';
 import { Reports } from './reports.js';
+import { Scripts } from './scripts.js';
 import { Workflows } from './workflows.js';
 import { Areas } from './areas.js';
 import { Attestation } from './attestation.js';
@@ -38,7 +39,16 @@ import { csp, webui } from './webui.js';
 
 const TRANSFER_WAIT = 20000;
 const TRANSFER_MAX = 60 * 60 * 1000;
+/** Lines of the log per page. */
+const LINES = 300;
 const INPUTS = new Set(['input.tap', 'input.path', 'input.key', 'input.text']);
+
+/** How a user wants to see the table of tablets: { columns: [names], sort: [name, 'asc' or 'desc'] or null }, or null for the standard. */
+const validGrid = (grid) => {
+  const name = (x) => typeof x === 'string' && /^[\w:-]{1,60}$/.test(x);
+  return grid === null || (Array.isArray(grid.columns) && grid.columns.length <= 150 && grid.columns.every(name)
+    && (grid.sort === null || (Array.isArray(grid.sort) && grid.sort.length === 2 && name(grid.sort[0]) && ['asc', 'desc'].includes(grid.sort[1]))));
+};
 
 /**
  * `tls`: also serve https. `httpsPort` is the port as browsers see it. `allowHttp`: allow management over unencrypted http.
@@ -46,6 +56,7 @@ const INPUTS = new Set(['input.tap', 'input.path', 'input.key', 'input.text']);
  */
 export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls, httpsPort = 8443, allowHttp = !useTls, mailDelay }) {
   const store = new Store(dataDir);
+  const { database } = store;
   const auth = new Auth(store);
   const can = auth.can.bind(auth);
   await auth.init(adminPassword);
@@ -64,14 +75,15 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
   const software = new Software(store, devices, rollouts);
   const { resources } = devices;
   const groups = new Groups(store, devices);
+  const scripts = new Scripts(store, devices);
   const workflows = new Workflows(store, devices, queue, alerts);
   const homeAssistant = new HomeAssistant(devices, store, settings);
-  const database = new Database(dataDir);
   const history = new History(database, devices, dataDir);
   const locations = new Locations(database, devices, settings);
+  const metrics = new Metrics(store, devices, scripts);
   const areas = new Areas(store, devices, locations, workflows);
   const attestation = new Attestation(store, devices, settings, dataDir);
-  const backups = new Backups(store, database, settings, tls, backupDir || path.join(dataDir, 'backups'));
+  const backups = new Backups(store, settings, tls, backupDir || path.join(dataDir, 'backups'));
   const transfers = new Map();
   const app = express();
   app.disable('x-powered-by');
@@ -80,6 +92,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     app.set('trust proxy', settings.all.trustProxy ? 1 : false);
     await tls?.load(settings.certNames());
     locations.last = 0; // the number of days can be different
+    store.trim(Date.now() - settings.all.log.days * 86400_000);
     attestation.refresh();
     homeAssistant.apply().catch((e) => console.error('MQTT', e));
   };
@@ -230,9 +243,10 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
       delete v.from;
     }
     if (!can(user, id, 'control')) delete v.messages;
+    v.metrics = metrics.of(id);
     return v;
   };
-  const reports = new Reports(store, auth, groups, database, deviceView);
+  const reports = new Reports(store, auth, groups, deviceView);
 
   app.post('/api/logout', (req, res) => {
     const sid = auth.sid(req);
@@ -241,8 +255,11 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     res.clearCookie('mdm_sid').json({ ok: true });
   });
   app.patch('/api/me', json, (req, res) => {
-    if (!LANGUAGES.includes(req.body?.language)) throw new HttpError(400, 'Unknown language');
-    req.user.language = req.body.language;
+    const { language, grid } = req.body || {};
+    if (language !== undefined && !LANGUAGES.includes(language)) throw new HttpError(400, 'Unknown language');
+    if (grid !== undefined && !validGrid(grid)) throw new HttpError(400, 'Invalid settings');
+    if (language !== undefined) req.user.language = language;
+    if (grid !== undefined) req.user.grid = grid && { columns: grid.columns, sort: grid.sort };
     store.flush();
     res.json(auth.view(req.user));
   });
@@ -265,22 +282,29 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     log(req, 'Turned off two-factor authentication');
     res.json({ ok: true });
   });
+  /** To whom a profile is assigned mentions other groups and tablets, so only administrators see that. */
+  const profileView = (user, p) => {
+    if (!auth.has(user, 'config')) return { id: p.id, name: p.name };
+    const { groups: inGroups = [], except = [], ...v } = Resources.view(p);
+    return user.admin ? { ...v, groups: inGroups, except } : v;
+  };
   app.get('/api/overview', ({ user }, res) => {
     const { admin } = user;
     res.json({
       me: auth.view(user),
       devices: Object.keys(store.data.devices).filter((id) => can(user, id)).map((id) => deviceView(user, id)),
-      profiles: store.data.profiles.map((p) => (auth.has(user, 'config') ? Resources.view(p) : { id: p.id, name: p.name })),
+      profiles: store.data.profiles.map((p) => profileView(user, p)),
       groups: groups.visible(user),
       releases: auth.has(user, 'apps') ? store.data.releases : [],
       images: auth.has(user, 'config') ? resources.images() : [],
       schema: SCHEMA,
       permissions: PERMISSIONS,
+      metrics: metrics.view(admin),
       agentPackage: AGENT_PACKAGE,
       httpsUrl: settings.all.httpsUrl,
       map: settings.all.location.map,
       ...(admin && store.data.setup && { setup: true }),
-      ...(admin && { users: auth.users.map((u) => auth.view(u)), roles: auth.roles, enrollments: enrollments.views(), rollouts: store.data.rollouts, workflows: workflows.view(), areas: areas.list, files: store.data.files }),
+      ...(admin && { users: auth.users.map((u) => auth.view(u)), roles: auth.roles, enrollments: enrollments.views(), rollouts: store.data.rollouts, workflows: workflows.view(), areas: areas.list, files: store.data.files, scripts: scripts.list, sources: Object.entries(SOURCES).map(([key, { msg, unit = '', kind }]) => ({ key, msg, unit, kind })) }),
     });
   });
 
@@ -290,7 +314,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     store.flush();
     res.json({ ok: true });
   });
-  app.get('/api/audit', adminOnly, (req, res) => res.json(store.data.audit.slice(-300).reverse()));
+  app.get('/api/audit', adminOnly, (req, res) => res.json(store.log({ limit: LINES, before: Number(req.query.before) || undefined })));
   const settingsView = () => ({
     ...settings.view(),
     tls: tls && { own: ownCert(), ca: ownCert() && !!tls.ca, custom: tls.custom && { subject: tls.custom.subject, names: tls.custom.names, validTo: tls.custom.validTo } },
@@ -366,6 +390,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     const safety = await backups.restore(file, passphrase);
     workflows.load();
     areas.load();
+    metrics.load();
     await applySettings();
     auth.sessions.clear();
     auth.pending.clear();
@@ -447,6 +472,11 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     log(req, 'Changed profile', p.name);
     res.json(Resources.view(p));
   });
+  app.put('/api/profiles/order', adminOnly, json, (req, res) => {
+    devices.orderProfiles(req.body?.ids);
+    log(req, 'Changed the order of the profiles');
+    res.json({ ok: true });
+  });
   app.delete('/api/profiles/:id', adminOnly, (req, res) => {
     workflows.checkUnused({ profile: req.params.id });
     log(req, 'Deleted profile', devices.removeProfile(req.params.id).name);
@@ -479,6 +509,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
   app.delete('/api/groups/:id', adminOnly, (req, res) => {
     workflows.checkUnused({ group: req.params.id });
     areas.checkUnused(req.params.id);
+    metrics.checkUnused({ group: req.params.id });
     log(req, 'Deleted group', regroup(() => groups.remove(req.params.id)).name);
     res.json({ ok: true });
   });
@@ -498,6 +529,37 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
   });
   app.delete('/api/workflows/:id', adminOnly, (req, res) => {
     log(req, 'Deleted workflow', workflows.remove(req.params.id).name);
+    res.json({ ok: true });
+  });
+
+  app.post('/api/scripts', adminOnly, json, (req, res) => {
+    const s = scripts.save(null, req.body || {});
+    log(req, 'Created script', s.name);
+    res.json(s);
+  });
+  app.patch('/api/scripts/:id', adminOnly, json, (req, res) => {
+    const s = scripts.save(req.params.id, req.body || {});
+    log(req, 'Changed script', s.name);
+    res.json(s);
+  });
+  app.delete('/api/scripts/:id', adminOnly, (req, res) => {
+    metrics.checkUnused({ script: req.params.id });
+    log(req, 'Deleted script', scripts.remove(req.params.id).name);
+    res.json({ ok: true });
+  });
+
+  app.post('/api/metrics', adminOnly, json, (req, res) => {
+    const m = metrics.save(null, req.body || {});
+    log(req, 'Created measurement', m.name);
+    res.json(m);
+  });
+  app.patch('/api/metrics/:id', adminOnly, json, (req, res) => {
+    const m = metrics.save(req.params.id, req.body || {});
+    log(req, 'Changed measurement', m.name);
+    res.json(m);
+  });
+  app.delete('/api/metrics/:id', adminOnly, (req, res) => {
+    log(req, 'Deleted measurement', metrics.remove(req.params.id).name);
     res.json({ ok: true });
   });
 
@@ -616,6 +678,15 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     res.json({ ok: true });
   });
 
+  /** Only administrators: a script can read everything that the app knows, secrets included. It never waits in the queue. */
+  app.post('/api/devices/:id/script', adminOnly, json, async (req, res) => {
+    const d = devices.get(req.params.id);
+    const script = scripts.choose(req.body || {});
+    if (!devices.conns.has(d.id)) throw new HttpError(409, 'Tablet is offline');
+    log(req, 'Ran script', [d.name, script.name].filter(Boolean).join(', '));
+    res.json(await scripts.run(d.id, script));
+  });
+
   /** Registers the transfer, instructs the tablet and always cleans up, also after an error. */
   const transfer = async (req, kind, cmd, peer) => {
     const transferId = randomToken(18);
@@ -731,6 +802,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
   });
 
   app.get('/api/devices/:id/history', allowed(), (req, res) => res.json(history.get(req.params.id)));
+  app.get('/api/devices/:id/metrics', allowed(), (req, res) => res.json(metrics.history(req.params.id, Number(req.query.days ?? 7))));
   app.get('/api/reports/:report', async (req, res) => res.json(await reports.table(req.user, req.params.report, req.query)));
   app.get('/api/reports/:report/csv', async (req, res) => {
     const { report } = req.params;
@@ -866,7 +938,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     }
   };
   devices.on('change', (id) => broadcast((u) => can(u, id) && { type: 'device', device: deviceView(u, id) }));
-  devices.on('alerts', (id) => broadcast((u) => can(u, id) && { type: 'device', device: deviceView(u, id) }));
+  for (const event of ['alerts', 'measured']) devices.on(event, (id) => broadcast((u) => can(u, id) && { type: 'device', device: deviceView(u, id) }));
   // Without the position itself: the page fetches that.
   devices.on('located', (id) => broadcast((u) => can(u, id, 'location') && { type: 'located', tablet: id }));
   devices.on('removed', (id) => broadcast(() => ({ type: 'removed', id })));
@@ -887,6 +959,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     try {
       history.tick();
       locations.tick();
+      metrics.tick();
     } catch (e) {
       console.error('Saving measurements failed', e); // a full disk, for example; the rest has to go on
     }
@@ -900,6 +973,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     if (r?.error) alerts.event('daily backup failed: {reason}', { reason: r.error }, undefined, { event: 'backup' });
   }, 60_000);
   const daily = setInterval(() => {
+    store.trim(Date.now() - settings.all.log.days * 86400_000);
     tls?.load(settings.certNames()).catch((e) => console.error('Renewing the certificate failed', e));
     const days = tls?.custom && !settings.all.trustProxy && Math.floor((tls.custom.validTo - Date.now()) / 86400_000);
     if (typeof days === 'number' && days < 14) alerts.event('the certificate of the server expires in {days} day(s)', { days: Math.max(0, days) }, undefined, { event: 'certificate' });
@@ -913,7 +987,6 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     httpsServer?.closeAllConnections();
     wss.clients.forEach((c) => c.terminate());
     store.close();
-    database.close();
   });
-  return { server, httpsServer, store, database, devices, auth, enrollments, settings, mailer, webhook, alerts, backups, tls, queue, rollouts, software, resources, history, locations, workflows, areas, attestation, homeAssistant, applySettings };
+  return { server, httpsServer, store, database, devices, scripts, auth, enrollments, settings, mailer, webhook, alerts, backups, tls, queue, rollouts, software, resources, history, metrics, locations, workflows, areas, attestation, homeAssistant, applySettings };
 }

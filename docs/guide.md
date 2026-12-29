@@ -23,23 +23,39 @@ Back to the [README](../README.md).
 ## Settings, profiles and users
 
 - All settings of the app are in the web UI. A **profile** applies to several tablets; settings can differ per tablet.
-- A tablet can have **several profiles**, for example one for wifi, one for the kiosk and one for extra apps. A profile only contains
-  what is ticked as "Set in this profile". If two profiles set the same thing, the highest one in the list of the tablet wins. Lists
-  (apps, websites, permissions and settings of apps, files, wifi networks, certificates) are added together. Profiles that contradict each other, such as installing
+- A tablet can have **several profiles**, for example one for wifi, one for the kiosk and one for extra apps. If two profiles set the same thing, the highest one in the list of the tablet wins. Lists
+  (apps, websites, permissions and settings of apps, Android settings, files, wifi networks, certificates, scripts) are added together. Profiles that contradict each other, such as installing
   and removing the same app, are refused.
+- A profile consists of **modules**, such as Browser, Kiosk or Wifi networks. A new profile is empty: choose **Add module** for every part that it
+  has to take care of. You can search there for a module or for a single setting. A field that you leave empty is not part of the profile, so the other
+  profiles of the tablet decide, or otherwise the default. A module in which nothing is filled in is not kept when you save.
 - **Users** get permissions per part (control, screen, files, apps, settings, location) and per tablet. Only administrators manage users,
   profiles, new tablets, rollouts and uploads, and only they can erase a tablet.
-- A **role** is a named set of permissions for several users, made under Users. A user has a role or own permissions, not both. Changing a
+- A **role** is a named set of permissions for several users, made under Users > Roles. A user has a role or own permissions, not both. Changing a
   role applies right away to everyone who has it. Which tablets a user may see is still chosen per user.
+- **Assigning a profile:** on the page of the profile, under **Assigned to**, choose tablets, groups, or both. With **Except these tablets** you leave out
+  tablets of those groups; the exception counts for every group of the profile, but not for a tablet that you chose itself. A tablet that is added to a
+  group later gets the profile by itself, and loses it when it leaves the group. If the result would contradict the other profiles of a tablet, the
+  change is refused.
+- **Which one wins:** first the profiles of the tablet itself, then those of its groups in the order of the list under Profiles, and the default profile
+  last. If you move the default profile up in the list of a tablet, the groups come after it.
 - **Groups** bring tablets together, for example per floor. A tablet can be in several. Under Tablets you can filter by group and then select
   everything that is shown. A user can get access to a group instead of separate tablets: access then follows the tablets that are put
-  into the group or taken out of it, right away. That is why only administrators change groups. Settings do not come from a group, but
-  from profiles.
-- The **log** shows who did what. **Two-factor authentication** is turned on under **Account** and can be made mandatory under Settings.
+  into the group or taken out of it, right away. That is why only administrators change groups. Settings come
+  from profiles, which can be assigned to a group.
+- The **log** shows who did what. It is kept for a year, unless you choose another number of days under **Settings > General**. **Two-factor authentication** is turned on under your user name at the top of the page, **Account**, and can be made mandatory under Settings.
 - **Languages:** English, Dutch, German, French and Spanish, chosen per user at the top of the page. The language of alerts and of
   names in Home Assistant is set under Settings. Texts on the tablet itself follow the language of Android.
   The texts are in `server/public/i18n/`; the English text is the key. A new file there needs an entry in `LANGUAGES` in
   `web/src/i18n.js`.
+
+## The table of tablets
+
+The **Tablets** page is a table. Click a tablet to open it, or the head of a column to sort. The buttons at the top right choose the columns, filter, search and
+export what you see to CSV. The columns and the order are remembered per user.
+
+There are columns for among others the last time a tablet was seen, the battery, the wifi signal, the IP address, the free storage, the version of the app and
+everything that you save under [Measurements](#measurements). **Attention** shows problems first; point at it to see everything.
 
 ## Several tablets at once
 
@@ -50,13 +66,14 @@ Tick tablets on the **Tablets** page and choose an action. You only see actions 
   is offline. An app that is in a profile under Apps comes back after uninstalling.
 - **Send file** only works for tablets that are online, and overwrites a file with the same name. To keep a file on tablets, put it in a
   profile.
+- **Run script** is for administrators, see [Shell scripts](#shell-scripts).
 - Afterwards you see for each tablet what was done, or why it failed.
 
 ## Apps, files, wifi and certificates per profile
 
-- **Apps:** upload APKs under **Updates & apps** and list the package names in the profile, under Apps. Tablets install and update
+- **Apps:** upload APKs under **Updates & apps > Apps** and list the package names in the profile, under Apps. Tablets install and update
   them silently, and remove or hide unwanted apps.
-- **Files, wifi and certificates** are at the bottom of a profile. Tablets check them when they connect, after a change and every few
+- **Files, wifi and certificates** are modules of a profile. Upload the files first, under **Updates & apps > Files for profiles**. Tablets check them when they connect, after a change and every few
   hours. What you take off the list is removed again, except a wifi network that is in use. The server stores wifi passwords
   readable and sends them to the tablets, so use https and encrypt your backups.
 
@@ -81,13 +98,46 @@ choose from its apps and from what an app asks for. Otherwise type the names, su
 - **Taking a rule away** gives the choice back to the user; the app keeps the permission until somebody changes it. A setting of an app is
   cleared.
 
+## Global and system settings of Android
+
+The module **Android settings** of a profile sets values in the tables `global` and `system` of Android, like `adb shell settings put` does. For example
+`global stay_on_while_plugged_in` = `7`, or `system font_scale` = `1.15`.
+
+- **Android decides what is allowed.** Tablora can set a few of them as the owner of the tablet. Most others need the permission
+  `WRITE_SECURE_SETTINGS`, which Android only gives over USB: `scripts/provision.ps1` does that. After setting up with a QR code you can still give it with
+  `adb shell pm grant nl.tablora.agent android.permission.WRITE_SECURE_SETTINGS`. What Android refuses is shown with the tablet, and counts for compliance.
+- **Settings that Tablora takes care of itself**, such as the screen timeout or private DNS, are refused here; the message says which module has them.
+- **Taking a line away** puts back the value from before.
+- A wrong value can make a tablet hard to use. Try it on one tablet first.
+
+## Shell scripts
+
+Administrators can run shell scripts on tablets. Make them under **Configuration > Scripts**, and run them in one of these ways:
+
+- **By hand:** on the **Script** tab of a tablet, where you can also type one. You see the output and the exit code. The tablet has to be online, and a script
+  gets 45 seconds.
+- **On several tablets:** tick them under Tablets and choose **Run script**.
+- **From a profile:** with the module **Scripts**, once per tablet or after every start. A script that runs once, runs again when its text changes. It gets
+  5 minutes. One that fails is tried again at the next check, at least every few hours, and until then the tablet is not compliant. A script during which the app
+  or the tablet stops three times is given up until you change it.
+
+What to know:
+
+- **A script has the rights of the Tablora app**, not those of root or of `adb shell`. Reading properties, working with files in the shared storage and
+  network commands work. `settings`, `input`, `pm grant`, `reboot` and most of `dumpsys` do not. Use the settings of a profile for those things where they exist.
+- It runs with the `sh` of Android, and starts in the shared storage if the app may manage files. Everything that a script starts is stopped when it ends.
+- **Only administrators** can make or run scripts, whatever permissions others have, because a script can read what the app knows. The log says who ran which
+  script, but not its text or output.
+- Do not put passwords in a script. They are readable for administrators and in backups.
+
 ## Updates
 
-Build with a higher `-VersionCode`, always with the same signing key, and upload the APK under **Updates & apps**. Three ways to install it:
+Build with a higher `-VersionCode`, always with the same signing key, and upload the APK under **Updates & apps > Apps**. Every app has one line there, with the newest version chosen; choose an older one
+in the list to install or delete that. Three ways to install it:
 
 - **Automatically:** turn on automatic updates in the profile.
 - **By hand:** per tablet or on all tablets.
-- **Staged:** upload with **Hold back for a staged rollout** and create a rollout. Test tablets go first; the next stage starts after
+- **Staged:** upload with **Hold back for a staged rollout** and create a rollout under **Staged rollouts**. Test tablets go first; the next stage starts after
   the waiting time. Failures, or a tablet that stays silent for 30 minutes, pause the rollout.
   - **Start later:** fill in a start time to schedule the rollout. Until then the version is held back, and tablets that you add in the
     meantime take part too. If the server is off at that time, the rollout starts once the server is back. If you cancel it, the version
@@ -104,7 +154,7 @@ their own. In a locked kiosk the warning is not visible, so the installation fai
 happen again with every update. To install it anyway, somebody has to be at the tablet:
 
 1. Unlock the kiosk, with the PIN or on the page of the tablet.
-2. Start the installation again, under Updates & apps.
+2. Start the installation again, under Updates & apps > Apps.
 3. Tap **More details** and then **Install anyway** on the tablet. Play Protect ignores taps from the remote screen.
 
 Or connect the tablet over USB with USB debugging on, and run `adb install -r dist/tablora.apk`. So try an update on one tablet first, before you roll it out.
@@ -118,7 +168,7 @@ Returning from an app after inactivity needs the permission for the remote scree
 still using the app.
 
 **Look of the menu**, in the same profile, sets the colours, a background image, a logo, a text, a clock and the size of the icons. Upload images under
-**Updates & apps** first. The tablet downloads them by itself, and needs the permission for file management for that. It scales large photos down. As
+**Updates & apps > Files for profiles** first. The tablet downloads them by itself, and needs the permission for file management for that. It scales large photos down. As
 long as an image is missing, you see the background colour.
 
 ## Browser rules
@@ -246,6 +296,15 @@ tablet enters or leaves the area.
 
 Open the **Screen** tab of a tablet to see and operate its screen. This needs the permission for the remote screen, both for the user and on the tablet.
 
+Click, drag, hold and type as you would on the tablet. The scroll wheel swipes over the place where the pointer is; with Shift it goes sideways.
+
+The buttons above the screen are those of Android: back, home and recent apps. The rest is under **Actions**, or under the right mouse button on the screen:
+
+- **Kiosk on** and **Kiosk off** lock or unlock the kiosk. It never stays off by accident: you choose for how long, see [Unlocking the kiosk](#unlocking-the-kiosk).
+  To turn kiosk mode off for good, change the settings.
+- **Screen on** and **Screen off**.
+- **Black screen**, see below.
+
 **Black screen** covers the tablet while you work, so nobody there sees what you do or gets in the way. The tablet then only shows that an administrator is
 working on it, and does not react to touch. Its power and volume buttons keep working. You still see the apps, but without the wallpaper, and only a
 dialog itself instead of also what is behind it.
@@ -354,8 +413,9 @@ Under **Reports** you choose a report and, where it applies, a period of up to 9
   average battery, the highest temperature and the lowest free storage. While the server is off there are no measurements, so that time does not count.
 - **Apps** needs the permission for apps. Apps that came with the tablet are only included if they were updated or are in a profile. A tablet
   reports the version code; the name of the version is known if that APK was uploaded.
-- **Log** is for administrators. The server keeps the last 1000 lines, so a long period can be incomplete.
+- **Log** is for administrators. How long it is kept is set under **Settings > General**.
 - **All measurements** gives every measurement of the tablets that you tick, only as CSV.
+- **Saved values** does the same for what you save yourself, see [Measurements](#measurements).
 - **The CSV file** is UTF-8 with commas, a point in decimal numbers and times in UTC. If Excel puts everything in one column, open the file through
   **Data > From Text/CSV**. An apostrophe is put before text that a spreadsheet would run as a formula, such as `=1+1`.
 
@@ -370,12 +430,29 @@ Under **Reports** you choose a report and, where it applies, a period of up to 9
 - **Backup:** every day in `BACKUP_PATH` (see `.env.example`). Put that folder on another disk. Set a passphrase to encrypt backups and keep it somewhere
   else. They contain all data, measurements, locations, APKs, files and the certificate; after restoring on a new server with the same address the tablets
   connect by themselves. The signing key of the app is not in it. A backup cannot be restored on a server with an older version.
-- **Measurements:** battery, temperature, wifi, storage and memory are saved every quarter of an hour and kept for 90 days, in
-  `metrics.db` in the data folder.
+- **Database:** everything is in one SQLite database, `tablora.db` in the data folder: tablets, profiles, users, settings, the log, measurements and
+  locations. Only APKs, files and certificates are separate files. Use a backup to copy it, or stop the server first. When the server starts after an
+  update from 0.9.0 or older, it takes over the old `db.json` and `metrics.db`. The old file stays as `db.json.old`; it contains the same secrets, so delete
+  it once everything works.
+
+## Measurements
+
+Battery, temperature, wifi, storage and memory are always saved every quarter of an hour and kept for 90 days. Under **Monitoring > Measurements** administrators
+choose what else is saved, how often (1 to 1440 minutes), for how many days, and for all tablets or for groups.
+
+- **What you can save:** values that the tablet reports by itself, such as the wifi signal (RSSI), the speed and frequency of the wifi, the voltage of the battery, the
+  open page or whether there is a connection, or the output of a [script](#shell-scripts). Some need the latest version of the app; until then nothing is saved for that tablet.
+- **Output of a script:** the first line that the script prints, as a number or a text. A script that fails or prints nothing saves nothing, and the page shows
+  the reason. Everybody who may see the tablet can see the value.
+- **Where you find it:** on the page of the tablet under **Diagnostics**, as a column in the table of tablets, and as CSV under **Reports > Saved values**. With many
+  values the chart shows averages; the CSV has them all.
+- **How recent:** a tablet reports its values every minute, or at another interval under Tablet in the profile, so a shorter interval here saves the same value again. A script always runs anew.
+- **Without a connection** nothing is saved, except whether there is a connection.
+- Deleting a measurement also deletes its values. To save another value, make a new measurement.
 
 ## Alerts to a webhook
 
-Tablora can send every alert with `POST` to an address that you fill in under **Settings**, besides or instead of e-mail. If that fails, it
+Tablora can send every alert with `POST` to an address that you fill in under **Settings > Alerts**, besides or instead of e-mail. If that fails, it
 tries again for a day at most.
 
 - **ntfy:** choose the format ntfy and fill in the address of your topic, such as `https://ntfy.example.com/my-tablets`. If the topic is
@@ -411,7 +488,7 @@ The fields in JSON:
 
 ## Unlocking the kiosk
 
-**Remotely:** choose a time on the page of the tablet, under Kiosk. The kiosk locks again when that time is over, also without a network.
+**Remotely:** choose a time on the page of the tablet, under Kiosk, or choose **Kiosk off** on the Screen tab. The kiosk locks again when that time is over, also without a network.
 This needs the permission to change settings. It does not wait in the queue for an offline tablet and is not available through Home
 Assistant. A restart locks the kiosk right away; with **Stay unlocked after a restart** on, the chosen time still counts.
 

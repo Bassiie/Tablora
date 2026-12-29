@@ -44,12 +44,12 @@ export function Groups() {
   return (
     <Page>
       <PageTitle action={<Button variant="contained" href="#/groups/new">{t('New group')}</Button>}>{t('Groups')}</PageTitle>
-      <Typography color="textSecondary">{t('Users with access to a group get access to all tablets in it.')}</Typography>
+      <Typography color="textSecondary">{t('Users with access to a group get access to all tablets in it.')} {t('A profile can be assigned to a group, on the page of the profile.')}</Typography>
       <Section>
         {db.groups.length ? (
-          <DataTable head={[t('Name'), t('Tablets'), t('Users'), '']} rows={byName(db.groups).map((x) => ({
+          <DataTable head={[t('Name'), t('Tablets'), t('Profiles'), t('Users'), '']} rows={byName(db.groups).map((x) => ({
             key: x.id,
-            cells: [<Link href={`#/groups/${x.id}`}>{x.name}</Link>, byName(db.devices.filter((d) => d.groups.includes(x.id))).map((d) => d.name).join(', '), users(x),
+            cells: [<Link href={`#/groups/${x.id}`}>{x.name}</Link>, byName(db.devices.filter((d) => d.groups.includes(x.id))).map((d) => d.name).join(', '), db.profiles.filter((p) => p.groups.includes(x.id)).map((p) => p.name).join(', '), users(x),
               <IconAction icon={Delete} danger label={t('Delete')} confirm={question(x)} onRun={async () => { await api('DELETE', `groups/${x.id}`); await reload(); }} />],
           }))} />
         ) : <Dim>{t('No groups yet.')}</Dim>}
