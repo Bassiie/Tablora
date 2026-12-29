@@ -15,6 +15,7 @@ function ConfigForm({ d, onSaved }) {
   const form = useConfig(schema, start);
   const [before] = useState(form.read);
   const [ids, setIds] = useState(d.profileIds);
+  const [self] = useState([d.id]);
   const base = { ...defaults(schema), ...d.base };
   // Settings where the order of the profiles matters.
   const value = (id, k) => JSON.stringify(db.profiles.find((p) => p.id === id)?.config[k]);
@@ -64,7 +65,7 @@ function ConfigForm({ d, onSaved }) {
             )}
             <Dim small>{own ? t('{count} setting(s) differ from the profiles.', { count: own }) : t('This tablet follows its profiles.')} {t('Changes below apply to this tablet only.')}</Dim>
           </Section>
-          <Box><ConfigFields form={form} base={shown} from={d.from} /></Box>
+          <Box><ConfigFields form={form} base={shown} from={d.from} tablets={self} /></Box>
           <StickyBar>
             <Submit busy={busy}>{t('Save')}</Submit>
             {own > 0 && <RunButton confirm={t('Drop all deviations of this tablet? This includes a PIN of its own if a profile sets one.')} ok={t('The tablet follows its profiles')} onRun={follow}>{t('Return everything to the profiles')}</RunButton>}
