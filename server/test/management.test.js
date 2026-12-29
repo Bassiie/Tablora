@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -118,6 +119,75 @@ test('two-factor authentication', async () => {
   assert.equal((await s.api('PATCH', `users/${me.id}`, { reset2fa: true })).status, 200);
   assert.equal(me.totp, undefined);
   await s.stop();
+});
+
+test('roles: a change applies right away, and own permissions never linger', async () => {
+  const dataDir = tmp('r');
+  const s = await start({ dataDir });
+  await s.login();
+  const admin = s.c.cookie;
+  const { id, ws } = await s.tablet({ battery: 50 });
+  const call = async (...a) => { const r = await s.api(...a); return { status: r.status, body: await r.json() }; };
+  for (const name of ['', '  ', 'x'.repeat(61), 5]) assert.equal((await call('POST', 'roles', { name, permissions: [] })).status, 400);
+  assert.equal((await call('POST', 'roles', { name: 'X', permissions: ['admin'] })).status, 400);
+  const role = (await call('POST', 'roles', { name: ' Helpdesk ', permissions: ['control'] })).body;
+  assert.equal(role.name, 'Helpdesk');
+  assert.equal((await call('POST', 'roles', { name: 'helpdesk', permissions: [] })).status, 409);
+  assert.equal((await call('POST', 'users', { username: 'ann', password: 'password1', devices: 'all', role: 'nope' })).status, 404);
+  const ann = (await call('POST', 'users', { username: 'ann', password: 'password1', devices: 'all', permissions: ['config', 'apps'] })).body;
+
+  await s.login({}, 'ann', 'password1');
+  const user = s.c.cookie;
+  const as = async (cookie, f) => { s.c.cookie = cookie; try { return await f(); } finally { s.c.cookie = admin; } };
+  const may = (action, body) => as(user, async () => (await s.api('POST', `devices/${id}/actions/${action}`, body)).status);
+  const seen = () => as(user, async () => (await call('GET', 'overview')).body);
+  s.c.cookie = admin;
+  assert.equal(await may('relock'), 200);
+  assert.equal(await may('reload'), 403);
+
+  // The role replaces the own permissions, also in what the server stores and shows.
+  assert.deepEqual((await call('PATCH', `users/${ann.id}`, { role: role.id, permissions: ['config'] })).body.permissions, ['control']);
+  assert.deepEqual(s.auth.get(ann.id).permissions, []);
+  assert.deepEqual([await may('relock'), await may('reload')], [403, 200]);
+  let o = await seen();
+  assert.deepEqual([o.me.permissions, o.devices[0].config, o.releases, o.roles], [['control'], undefined, [], undefined]);
+
+  // Changing the role: at once, and open screens are closed.
+  const ui = new WebSocket(`${s.base.replace('http', 'ws')}/api/ws`, { headers: { cookie: user, origin: s.base } });
+  await once(ui, 'open');
+  const closed = once(ui, 'close');
+  assert.equal((await call('PATCH', `roles/${role.id}`, { permissions: ['config'] })).status, 200);
+  assert.equal((await closed)[0], 4003);
+  assert.deepEqual([await may('relock'), await may('reload')], [200, 403]);
+  o = await seen();
+  assert.ok(o.devices[0].config);
+  assert.ok(o.profiles[0].config);
+
+  const used = await call('DELETE', `roles/${role.id}`);
+  assert.deepEqual([used.status, used.body.params], [409, { names: 'ann' }]);
+  assert.equal(await as(user, async () => (await s.api('POST', 'roles', { name: 'Mine', permissions: ['config'] })).status), 403);
+
+  // Away from the role without choosing anything: nothing is left.
+  await call('PATCH', `users/${ann.id}`, { role: null });
+  assert.deepEqual([await may('relock'), await may('reload')], [403, 403]);
+  await call('PATCH', `users/${ann.id}`, { role: role.id });
+  await call('PATCH', `users/${ann.id}`, { permissions: ['control'] });
+  assert.deepEqual([await may('relock'), await may('reload'), s.auth.get(ann.id).role], [403, 200, undefined]);
+  assert.equal((await call('DELETE', `roles/${role.id}`)).status, 200);
+
+  // A role that is missing, for example in a damaged file, grants nothing.
+  Object.assign(s.auth.get(ann.id), { role: role.id, permissions: ['control', 'config'] });
+  assert.deepEqual([await may('relock'), await may('reload')], [403, 403]);
+  const log = s.store.data.audit.map((a) => a.action);
+  for (const a of ['Created role', 'Changed role', 'Deleted role']) assert.ok(log.includes(a), a);
+  ws.terminate();
+  await s.stop();
+
+  // Data from before there were roles.
+  const old = JSON.parse(fs.readFileSync(path.join(dataDir, 'db.json'), 'utf8'));
+  delete old.roles;
+  s.store.replace(old);
+  assert.deepEqual(s.store.data.roles, []);
 });
 
 test('https with our own certificate', async () => {
@@ -237,6 +307,103 @@ test('e-mail alerts', async () => {
   back.terminate();
   await s.stop();
   mail.close();
+});
+
+test('webhook: JSON and ntfy, tries again, and keeps the token secret', async () => {
+  const seen = [];
+  let answer = 200;
+  const hook = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (b) => (body += b)).on('end', () => {
+      seen.push({ path: req.url, headers: req.headers, body, answer });
+      res.writeHead(answer, { location: '/elsewhere' }).end('x'.repeat(100_000));
+    });
+  });
+  hook.listen(0, '127.0.0.1');
+  await once(hook, 'listening');
+  const url = `http://127.0.0.1:${hook.address().port}/hook/pathsecret`;
+  const warned = [];
+  const { warn } = console;
+  console.warn = (...x) => warned.push(x.join(' '));
+  const dataDir = tmp('hook');
+  let s = await start({ dataDir });
+  await s.login();
+  const set = (webhook) => s.api('PATCH', 'settings', { webhook });
+  for (const bad of [{ enabled: true }, { url: 'ftp://x/y' }, { url: 'http://me:pw@x/y' }, { token: 'a\r\nX: y' }, { format: 'xml' }]) assert.equal((await set(bad)).status, 400, JSON.stringify(bad));
+  const saved = await set({ enabled: true, url, token: 'tk_secret' });
+  assert.equal(saved.status, 200);
+  const view = await saved.text();
+  assert.ok(!view.includes('tk_secret') && JSON.parse(view).webhook.tokenSet);
+  assert.equal((await s.api('POST', 'settings/testwebhook', { url: 'http://evil.test/' })).status, 400, 'a stored token does not go to another server');
+  assert.equal((await s.api('POST', 'settings/testwebhook', {})).status, 200);
+  assert.equal(seen[0].headers.authorization, 'Bearer tk_secret');
+  assert.equal(JSON.parse(seen[0].body).event, 'test');
+
+  const ok = { battery: 80, charging: true, batteryTemp: 30, storageFree: 50, storageTotal: 100 };
+  const t = await s.tablet(ok);
+  s.devices.rename(t.id, 'Küche 😀');
+  seen.length = 0;
+  t.ws.state({ ...ok, battery: 10, charging: false });
+  await until(() => seen.length === 1);
+  const { time, ...rest } = JSON.parse(seen[0].body);
+  assert.ok(Math.abs(Date.parse(time) - Date.now()) < 5000);
+  assert.deepEqual(rest, { event: 'battery', recovery: false, tablet: 'Küche 😀', message: 'battery almost empty (10%)', text: 'Küche 😀: battery almost empty (10%)' });
+
+  // The second of two messages fails: only that one is repeated, also after a restart. A redirect counts as a failure.
+  answer = 302;
+  t.ws.state({ ...ok, batteryTemp: 50 });
+  await until(() => s.webhook.lastError);
+  assert.equal(s.webhook.lastError, 'HTTP 302');
+  assert.ok(!seen.some((x) => x.path === '/elsewhere'));
+  assert.equal(s.webhook.queue.length, 2);
+  answer = 200;
+  const { deliver } = s.webhook;
+  s.webhook.deliver = (c, m) => (m.event === 'temp' ? Promise.reject(new Error('HTTP 500')) : deliver.call(s.webhook, c, m));
+  await s.webhook.flush();
+  assert.deepEqual(s.webhook.queue.map((m) => m.event), ['temp']);
+  assert.equal(s.mailer.queue.length, 0, 'e-mail is off');
+  t.ws.terminate();
+  await s.stop();
+  seen.length = 0;
+  s = await start({ dataDir });
+  await s.login();
+  await until(() => seen.length === 1);
+  assert.equal(JSON.parse(seen[0].body).event, 'temp');
+  await until(() => !s.webhook.queue.length);
+
+  seen.length = 0;
+  assert.equal((await set({ format: 'ntfy', recovery: false, token: '' })).status, 200);
+  s.alerts.event('online again', {}, 'Küche 😀', { event: 'offline', recovery: true });
+  s.alerts.event('kiosk unlocked with the PIN', {}, 'Küche 😀', { event: 'unlocked' });
+  await until(() => seen.length === 1);
+  await sleep(60);
+  assert.equal(seen.length, 1, 'no message about the recovery');
+  const { headers, body } = seen[0];
+  assert.equal(body, 'kiosk unlocked with the PIN');
+  assert.equal(Buffer.from(/^=\?UTF-8\?B\?(.+)\?=$/.exec(headers.title)[1], 'base64').toString(), 'Tablora: Küche 😀');
+  assert.deepEqual([headers.tags, headers.authorization], ['warning', undefined]);
+
+  // Too old, or nobody there. Neither the address nor the token shows up anywhere.
+  await set({ token: 'tk_secret' });
+  hook.closeAllConnections();
+  hook.close();
+  const r = await s.api('POST', 'settings/testwebhook', {});
+  assert.equal(r.status, 502);
+  const error = await r.text();
+  assert.match(error, /ECONNREFUSED/);
+  s.webhook.queue.push({ at: Date.now() - 25 * 3600_000, event: 'other', message: 'old' });
+  s.alerts.event('online again', {}, 'X');
+  await until(() => s.webhook.lastError);
+  assert.equal(s.webhook.queue.length, 1);
+  console.warn = warn;
+  assert.ok(warned.length);
+  for (const x of [error, warned.join(), JSON.stringify(s.store.data.audit)]) assert.ok(!/tk_secret|pathsecret/.test(x));
+
+  await s.api('POST', 'users', { username: 'child', password: 'password1', devices: 'all', permissions: ['config'] });
+  await s.login({}, 'child', 'password1');
+  assert.equal((await s.api('POST', 'settings/testwebhook', { url })).status, 403);
+  assert.equal((await set({ enabled: false })).status, 403);
+  await s.stop();
 });
 
 test('making a backup and restoring it on another server', async () => {

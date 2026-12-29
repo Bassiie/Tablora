@@ -3,6 +3,7 @@ package nl.tablora.agent
 import android.app.Application
 import android.content.Context
 import android.content.SharedPreferences
+import org.json.JSONArray
 import org.json.JSONObject
 
 class App : Application() {
@@ -43,7 +44,9 @@ object Prefs {
     fun provision(server: String, token: String, name: String, pin: String) {
         unlockedNow = false
         cache = null
-        sp.edit().clear().putString("server", server.trimEnd('/')).putString("serverPin", pin)
+        lostCache = null
+        // A private DNS server of ours has to be removed later, whoever manages the tablet then.
+        sp.edit().clear().putBoolean("dnsSet", dnsSet).putString("server", server.trimEnd('/')).putString("serverPin", pin)
             .putString("enrollToken", token).putString("name", name).commit()
     }
 
@@ -68,29 +71,92 @@ object Prefs {
         get() = JSONObject(sp.getString("managed", "{}")!!)
         set(v) { sp.edit().putString("managed", v.toString()).commit() }
 
+    /** See [NetworkPolicy]. */
+    var network: JSONObject
+        get() = JSONObject(sp.getString("network", "{}")!!)
+        set(v) { sp.edit().putString("network", v.toString()).commit() }
+
+    /** Private DNS was chosen by us and has to go back to automatic later. */
+    var dnsSet
+        get() = sp.getBoolean("dnsSet", false)
+        set(v) { if (v != dnsSet) sp.edit().putBoolean("dnsSet", v).commit() }
+
     /** Apps that we hid and have to show again once they leave the list. */
     var hiddenNow: Set<String>
         get() = sp.getStringSet("hiddenNow", emptySet())!!.toSet()
         set(v) { sp.edit().putStringSet("hiddenNow", v).apply() }
 
-    // ---------- unlocking with the PIN ----------
+    /** Permissions ("package permission") and apps that [AppPolicy] changed and has to give back once their rules disappear. */
+    var permissionsSet: Set<String>
+        get() = sp.getStringSet("permissionsSet", emptySet())!!.toSet()
+        set(v) { if (v != permissionsSet) sp.edit().putStringSet("permissionsSet", v).commit() }
+    var settingsSet: Set<String>
+        get() = sp.getStringSet("settingsSet", emptySet())!!.toSet()
+        set(v) { if (v != settingsSet) sp.edit().putStringSet("settingsSet", v).commit() }
+
+    /** See [Messages]. */
+    var messages: JSONArray
+        get() = JSONArray(sp.getString("messages", "[]")!!)
+        set(v) { sp.edit().putString("messages", v.toString()).commit() }
+
+    /** Measured, but not confirmed by the server yet; see [Locations]. */
+    var locations: JSONArray
+        get() = JSONArray(sp.getString("locations", "[]")!!)
+        set(v) { sp.edit().putString("locations", v.toString()).commit() }
+
+    /** Location was off in Android and we turned it on. */
+    var locationSwitched
+        get() = sp.getBoolean("locationSwitched", false)
+        set(v) { sp.edit().putBoolean("locationSwitched", v).commit() }
+
+    // ---------- lost mode ----------
+    @Volatile private var lostCache: LostInfo? = null
+
+    /** Set while the tablet is marked as lost. Kept apart from [config], so it does not depend on profiles and survives a restart. */
+    val lost get() = lostCache ?: sp.getString("lost", null)?.let { LostInfo(JSONObject(it)) }?.also { lostCache = it }
+
+    fun setLost(json: JSONObject?) {
+        val info = json?.let(::LostInfo)
+        sp.edit().putString("lost", json?.toString()).commit()
+        lostCache = info
+    }
+
+    /** Volume of alarms before lost mode raised it, or -1. */
+    var alarmVolume
+        get() = sp.getInt("alarmVolume", -1)
+        set(v) { if (v != alarmVolume) sp.edit().putInt("alarmVolume", v).commit() }
+
+    // ---------- unlocking with the PIN or remotely ----------
     @Volatile private var unlockedNow = false
+
+    /** Unlocked at some point and not locked since; the time may be over. */
+    private val unlockGiven get() = unlockedNow || (unlockPersistent && sp.getBoolean("unlocked", false))
 
     /** Time to lock again; 0 is never automatically. */
     val relockAt get() = if (unlocked) sp.getLong("relockAt", 0) else 0L
 
+    /** The time to lock again has passed, but that has not been handled yet. */
+    val relockDue get() = unlockGiven && sp.getLong("relockAt", 0).let { it > 0 && System.currentTimeMillis() >= it }
+
+    /** The current unlock came from the server, not from the PIN. */
+    val unlockedRemotely get() = unlocked && sp.getBoolean("unlockedRemotely", false)
+
     var unlocked: Boolean
         get() {
-            if (!unlockedNow && !(unlockPersistent && sp.getBoolean("unlocked", false))) return false
+            if (!unlockGiven) return false
             val until = sp.getLong("relockAt", 0)
             return until == 0L || System.currentTimeMillis() < until
         }
-        set(v) {
-            unlockedNow = v
-            val min = config.optLong("unlockMinutes")
-            sp.edit().putBoolean("unlocked", v)
-                .putLong("relockAt", if (v && min > 0) System.currentTimeMillis() + min * 60_000 else 0).commit()
-        }
+        set(v) = setUnlocked(v, config.optLong("unlockMinutes"), false)
+
+    /** Remote unlock: always ends after [minutes], whatever the settings say. */
+    fun unlockFor(minutes: Long) = setUnlocked(true, minutes, true)
+
+    private fun setUnlocked(v: Boolean, minutes: Long, remotely: Boolean) {
+        sp.edit().putBoolean("unlocked", v).putBoolean("unlockedRemotely", v && remotely)
+            .putLong("relockAt", if (v && minutes > 0) System.currentTimeMillis() + minutes * 60_000 else 0).commit()
+        unlockedNow = v
+    }
 
     // ---------- settings; defaults equal to server/src/schema.js ----------
     private fun list(key: String) = config.optJSONArray(key)?.let { a -> List(a.length()) { a.getString(it) } }.orEmpty()
@@ -102,13 +168,24 @@ object Prefs {
     val loadTimeoutSec get() = config.optLong("loadTimeoutSec", 20)
     val retrySec get() = config.optLong("retrySec", 10)
     val allowedHosts get() = list("allowedHosts")
+    val allowedUrls get() = list("allowedUrls")
+    val blockedUrls get() = list("blockedUrls")
+    val browserBar get() = config.optString("browserBar", "off")
+    val pinchZoom get() = config.optBoolean("pinchZoom")
+    val webSelection get() = config.optBoolean("webSelection", true)
+    val webDialogs get() = config.optBoolean("webDialogs", true)
+    val clearOnIdle get() = config.optBoolean("clearOnIdle")
+    val clearAt get() = config.optString("clearAt")
+    val blockedMessage get() = config.optString("blockedMessage")
+    val offlineMessage get() = config.optString("offlineMessage")
     val userAgent get() = config.optString("userAgent")
     val autoplay get() = config.optBoolean("autoplay", true)
     val webCamera get() = config.optBoolean("webCamera", true)
     val webMicrophone get() = config.optBoolean("webMicrophone", true)
 
     val kioskWanted get() = config.optBoolean("kiosk")
-    val kiosk get() = kioskWanted && setupDone && !unlocked
+    /** The tablet has to be locked; a lost tablet always, whatever the settings or an unlock say. */
+    val kiosk get() = lost != null || (kioskWanted && setupDone && !unlocked)
     val pin get() = config.optString("pin")
     val unlockTaps get() = config.optInt("unlockTaps", 7)
     val unlockCorner get() = config.optString("unlockCorner", "tl")
@@ -120,6 +197,14 @@ object Prefs {
     val launcherTitle get() = config.optString("launcherTitle")
     /** Name and address of the web pages in the menu. */
     val launcherLinks get() = list("launcherLinks").map { it.substringBefore('|').trim() to it.substringAfter('|').trim() }
+    val menuBackground get() = config.optString("menuBackground")
+    /** Ids of files; see [Look]. */
+    val menuImage get() = config.optString("menuImage")
+    val menuLogo get() = config.optString("menuLogo")
+    val menuTextColor get() = config.optString("menuTextColor")
+    val menuIconSize get() = config.optString("menuIconSize", "normal")
+    val menuClock get() = config.optBoolean("menuClock")
+    val menuText get() = config.optString("menuText")
     val requiredApps get() = list("requiredApps")
     val hiddenApps get() = list("hiddenApps")
 
@@ -142,10 +227,14 @@ object Prefs {
 
     val remoteEnabled get() = config.optBoolean("remoteEnabled", true)
     val remoteNotice get() = config.optBoolean("remoteNotice")
+    val remoteClipboard get() = config.optBoolean("remoteClipboard")
     val remoteQuality get() = config.optInt("remoteQuality", 65)
     val remoteMaxSide get() = config.optInt("remoteMaxSide", 1280)
     val remoteIntervalMs get() = config.optLong("remoteIntervalMs", 340)
     val filesEnabled get() = config.optBoolean("filesEnabled", true)
+
+    val locationEnabled get() = config.optBoolean("locationEnabled")
+    val locationIntervalMin get() = config.optLong("locationIntervalMin", 15)
 
     val systemUpdates get() = config.optString("systemUpdates", "default")
     val updateFrom get() = config.optString("updateFrom", "02:00")
@@ -156,5 +245,6 @@ object Prefs {
     val speechLanguage get() = config.optString("speechLanguage", "en-US")
     val stateIntervalSec get() = config.optLong("stateIntervalSec", 60)
     val stayConnected get() = config.optBoolean("stayConnected", true)
-    fun blocked(key: String) = config.optBoolean(key)
+    /** Safe mode starts without this app, so a lost tablet never allows it. */
+    fun blocked(key: String) = config.optBoolean(key) || (key == "blockSafeBoot" && lost != null)
 }

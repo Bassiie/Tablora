@@ -9,8 +9,17 @@ const text = (v) => {
   if (typeof v !== 'string' || !v.trim()) throw new HttpError(400, 'Text is missing');
   return v.slice(0, 1000);
 };
+/** Required, so that a remote unlock always ends by itself. */
+const minutes = (v) => {
+  if (!Number.isInteger(v) || v < 1 || v > 1440) throw new HttpError(400, 'Choose a time from 1 to 1440 minutes');
+  return v;
+};
 const pkg = (v) => {
   if (!/^[\w.]+$/.test(v || '')) throw new HttpError(400, 'Invalid package name');
+  return v;
+};
+const clip = (v) => {
+  if (typeof v !== 'string' || !v || v.length > 50_000) throw new HttpError(400, 'Enter a text of at most {max} characters', { params: { max: 50000 } });
   return v;
 };
 const httpUrl = (v) => {
@@ -24,18 +33,24 @@ export const ACTIONS = {
   reload: ['control', none],
   home: ['control', none],
   screen: ['control', (a) => ({ on: a.on === true })],
+  'screen.black': ['remote', (a) => ({ on: a.on === true })], // only while someone is watching
+  'clipboard.get': ['remote', none],
+  'clipboard.set': ['remote', (a) => ({ text: clip(a.text) })],
   brightness: ['control', (a) => ({ value: pct(a.value) })],
   volume: ['control', (a) => ({ value: pct(a.value) })],
   speak: ['control', (a) => ({ text: text(a.text) })],
-  message: ['control', (a) => ({ text: text(a.text) })],
+  message: ['control', (a) => ({ text: text(a.text), top: a.top === true })], // top: over everything, instead of a notification
   reboot: ['control', none],
+  locate: ['control', none], // the position arrives separately, for users who may see it
   loadUrl: ['config', (a) => ({ url: httpUrl(a.url) })],
   clearWebData: ['config', none],
   relock: ['config', none],
+  unlock: ['config', (a) => ({ minutes: minutes(a.minutes) })],
   releaseOwner: ['admin', none],
   wipe: ['admin', none],
   diagnostics: ['config', none],
   'apps.list': ['apps', none],
+  'apps.describe': ['config', (a) => (a.package === undefined ? {} : { package: pkg(a.package) })],
   'apps.open': ['apps', (a) => ({ package: pkg(a.package) })],
   'apps.uninstall': ['apps', (a) => ({ package: pkg(a.package) })],
   'fs.list': ['files', (a) => ({ path: String(a.path || '') })],
@@ -43,7 +58,9 @@ export const ACTIONS = {
   'fs.delete': ['files', (a) => ({ path: text(a.path) })],
   'fs.rename': ['files', (a) => ({ path: text(a.path), to: text(a.to) })],
 };
-export const QUIET = new Set(['apps.list', 'fs.list', 'diagnostics']); // read only, not in the log
+export const QUIET = new Set(['apps.list', 'apps.describe', 'fs.list', 'diagnostics']); // read only, not in the log
+
+const TIMEOUTS = { diagnostics: 45000, locate: 50000, 'apps.describe': 30000 };
 
 export function actionPermission(action) {
   if (!Object.hasOwn(ACTIONS, action)) throw new HttpError(400, 'Unknown command');
@@ -55,5 +72,5 @@ export const actionArgs = (action, args) => ACTIONS[action][1](args || {});
 
 export function runAction(devices, id, action, args = {}) {
   actionPermission(action);
-  return devices.send(id, action, actionArgs(action, args), action === 'diagnostics' ? 45000 : undefined);
+  return devices.send(id, action, actionArgs(action, args), TIMEOUTS[action]);
 }

@@ -1,8 +1,11 @@
+import { validPermissions, validSettings } from './appPolicy.js';
 import { HttpError } from './errors.js';
+import { RULE, covers } from './webrules.js';
 
 /**
  * Single source of all tablet settings. The web UI builds its forms from it and the server validates input with it.
  * Keys and defaults must match Prefs in App.kt. Labels are English keys for the dictionaries in public/i18n.
+ * `feature`: older versions of the app ignore this setting, unless they report that feature.
  */
 const G = (group, fields) => fields.map((f) => ({ group, ...f }));
 export const SCHEMA = [
@@ -19,6 +22,18 @@ export const SCHEMA = [
     { key: 'webCamera', type: 'bool', def: true, label: 'Start page may use the camera (https only)' },
     { key: 'webMicrophone', type: 'bool', def: true, label: 'Start page may use the microphone (https only)' },
   ]),
+  ...G('Browser rules', [
+    { key: 'allowedUrls', type: 'rules', def: [], label: 'Allowed web addresses', help: 'One per line, such as example.com or example.com/shop, subdomains included. If filled in, only these, "Allowed websites" and the start page open.' },
+    { key: 'blockedUrls', type: 'rules', def: [], label: 'Blocked web addresses', help: 'Written in the same way. Blocking always wins. This is about opening pages, not about images, frames and scripts inside a page.' },
+    { key: 'blockedMessage', type: 'text', def: '', max: 300, label: 'Message for a page that is not allowed', help: 'Empty shows the standard text' },
+    { key: 'offlineMessage', type: 'text', def: '', max: 300, label: 'Message when a page cannot be reached', help: 'Empty shows the standard text with the reason' },
+    { key: 'browserBar', type: 'choice', def: 'off', options: { off: 'Off', buttons: 'Buttons', address: 'Buttons and address' }, label: 'Bar with back, forward, reload and start screen', help: 'The address can be read, but not changed' },
+    { key: 'pinchZoom', type: 'bool', def: false, label: 'Allow zooming with two fingers' },
+    { key: 'webSelection', type: 'bool', def: true, label: 'Allow selecting text by pressing long' },
+    { key: 'webDialogs', type: 'bool', def: true, label: 'Pages may show dialogs', help: 'When off, questions of a page are answered with Cancel' },
+    { key: 'clearOnIdle', type: 'bool', def: false, label: 'Clear browsing data after inactivity', help: 'Clears cookies, logins, storage, cache and history. Uses the time under "Return to the start screen after inactivity", so that must not be 0.' },
+    { key: 'clearAt', type: 'time', def: '', label: 'Clear browsing data daily at', help: 'Empty is off. The browser then returns to the start screen, also when someone is using it.' },
+  ].map((f) => ({ ...f, feature: 'look' }))),
   ...G('Kiosk', [
     { key: 'kiosk', type: 'bool', def: false, label: 'Kiosk mode on' },
     { key: 'kioskMode', type: 'choice', def: 'page', options: { page: 'Start page only', launcher: 'Menu with several apps' }, label: 'Kiosk shows' },
@@ -33,11 +48,25 @@ export const SCHEMA = [
     { key: 'showStatusBar', type: 'bool', def: false, label: 'Show status bar with clock and battery' },
     { key: 'powerMenu', type: 'bool', def: false, label: 'Allow the power menu' },
   ]),
+  ...G('Look of the menu', [
+    { key: 'menuBackground', type: 'color', def: '', label: 'Background colour', help: 'Only for the menu with several apps. Empty is dark.' },
+    { key: 'menuImage', type: 'image', def: '', label: 'Background image', help: 'Fills the screen; the edges can fall off. The tablet needs the permission for file management.' },
+    { key: 'menuLogo', type: 'image', def: '', label: 'Logo' },
+    { key: 'menuText', type: 'text', def: '', max: 300, label: 'Text under the title' },
+    { key: 'menuTextColor', type: 'color', def: '', label: 'Text colour', help: 'Empty chooses black or white, whichever is easier to read' },
+    { key: 'menuIconSize', type: 'choice', def: 'normal', options: { small: 'Small', normal: 'Normal', large: 'Large' }, label: 'Size of the icons', help: 'Small fits several next to each other on a phone' },
+    { key: 'menuClock', type: 'bool', def: false, label: 'Show the time and date' },
+  ].map((f) => ({ ...f, feature: 'look' }))),
   ...G('Apps', [
     { key: 'requiredApps', type: 'packages', def: [], label: 'Apps to install and keep up to date', help: 'Package names of APKs that you uploaded under Updates & apps' },
     { key: 'removedApps', type: 'packages', def: [], label: 'Apps to uninstall', help: 'Package names. Apps that came with the tablet can only be hidden.' },
     { key: 'hiddenApps', type: 'packages', def: [], label: 'Apps to hide', help: 'Package names. Hidden apps cannot be started and keep their data.' },
     { key: 'autoUpdate', type: 'bool', def: false, label: 'Update the MDM app automatically' },
+  ]),
+  ...G('App permissions and app settings', [
+    { key: 'permissionPolicy', type: 'choice', def: 'ask', options: { ask: 'Ask the user', grant: 'Always allow', deny: 'Always refuse' }, label: 'When an app asks for a permission', help: 'Applies to new questions from all apps without a rule below. Earlier answers stay.' },
+    { key: 'appPermissions', type: 'appPermissions', def: [], label: 'Permissions per app' },
+    { key: 'appSettings', type: 'appSettings', def: [], label: 'Settings of apps', help: 'For apps that can be set up by an organization. Everyone who may change settings sees these values, passwords included.' },
   ]),
   ...G('Screen', [
     { key: 'keepScreenOn', type: 'bool', def: true, label: 'Keep the screen on' },
@@ -61,10 +90,30 @@ export const SCHEMA = [
   ...G('Remote management', [
     { key: 'remoteEnabled', type: 'bool', def: true, label: 'Allow remote screen' },
     { key: 'remoteNotice', type: 'bool', def: false, label: 'Show a notice on the tablet when someone is watching' },
+    { key: 'remoteClipboard', type: 'bool', def: false, feature: 'clipboard', label: 'Allow the clipboard', help: 'Whoever may use the remote screen can then read and replace the text on the clipboard while watching' },
     { key: 'remoteQuality', type: 'int', def: 65, min: 20, max: 95, label: 'Image quality (%)' },
     { key: 'remoteMaxSide', type: 'int', def: 1280, min: 480, max: 2560, label: 'Maximum image width (pixels)' },
     { key: 'remoteIntervalMs', type: 'int', def: 340, min: 340, max: 10000, label: 'Time between images (milliseconds)' },
     { key: 'filesEnabled', type: 'bool', def: true, label: 'Allow file management' },
+  ]),
+  ...G('Location', [
+    { key: 'locationEnabled', type: 'bool', def: false, label: 'Report the location of the tablet', help: 'Turns on location in Android as well. Only users with permission for it see where the tablet is. A lost tablet always reports its location.' },
+    { key: 'locationIntervalMin', type: 'int', def: 15, min: 1, max: 1440, label: 'Report the location every (minutes)', help: 'More often uses more battery' },
+  ]),
+  ...G('Network', [
+    { key: 'vpnPackage', type: 'package', def: '', label: 'VPN app that is always on', help: 'Package name. The VPN has to be set up in that app, which you can install under Apps. Empty is off.' },
+    { key: 'vpnLockdown', type: 'bool', def: false, label: 'No network without the VPN', help: 'Except for Tablora itself, with the web pages in the kiosk. Otherwise you could not manage the tablet when the VPN does not work.' },
+    { key: 'proxyMode', type: 'choice', def: 'none', options: { none: 'No proxy', host: 'Address and port', pac: 'Automatic, with a PAC file' }, label: 'Proxy', help: 'Applies to the start page and most apps, but an app may ignore it. Tablora itself connects to this server directly, and only tries the proxy if that fails.' },
+    { key: 'proxyHost', type: 'host', def: '', label: 'Address of the proxy', help: 'Host name or IP address' },
+    { key: 'proxyPort', type: 'int', def: 8080, min: 1, max: 65535, label: 'Port of the proxy' },
+    { key: 'proxyExclude', type: 'wildcards', def: [], label: 'Not through the proxy', help: 'Host names, separated by commas, for example *.example.com. Only for a proxy with an address and port.' },
+    { key: 'proxyPac', type: 'url', def: '', label: 'Address of the PAC file' },
+    { key: 'wifiMinSecurity', type: 'choice', def: 'any', options: { any: 'Any network', personal: 'Networks with a password', enterprise: 'Networks with a business login (enterprise)' }, label: 'Lowest security of wifi', help: 'The tablet does not connect to a network that is less secure' },
+    { key: 'wifiPolicy', type: 'choice', def: 'any', options: { any: 'All networks', allow: 'Only the networks below', deny: 'All except the networks below' }, label: 'Wifi networks the tablet may use' },
+    { key: 'wifiSsids', type: 'ssids', def: [], label: 'Names of these wifi networks', help: 'One per line, with the same capitals. Do not forget the network that the tablet uses now.' },
+    { key: 'wifiKeepOn', type: 'bool', def: false, label: 'Keep wifi on', help: 'Nobody can turn off wifi on the tablet' },
+    { key: 'dnsMode', type: 'choice', def: 'default', options: { default: 'Tablet decides', automatic: 'Automatic', host: 'Use the server below' }, label: 'Private DNS', help: 'Encrypts looking up addresses' },
+    { key: 'dnsHost', type: 'host', def: '', label: 'Private DNS server', help: 'Host name, for example dns.example.com. The server has to support DNS over TLS and also know the names in your own network.' },
   ]),
   ...G('Tablet', [
     { key: 'timeZone', type: 'zone', def: '', label: 'Time zone', help: 'For example Europe/Amsterdam. Empty lets the tablet choose.' },
@@ -82,17 +131,18 @@ export const SCHEMA = [
   ...G('Compliance', [
     { key: 'complyEnabled', type: 'bool', def: true, label: 'Check compliance' },
     { key: 'complyAgent', type: 'bool', def: true, label: 'MDM app must be up to date' },
-    { key: 'complyApps', type: 'bool', def: true, label: 'Apps, files, wifi and certificates must match the profile' },
+    { key: 'complyApps', type: 'bool', def: true, label: 'Apps, files, wifi, certificates and network settings must match the profile' },
     { key: 'complyPermissions', type: 'bool', def: true, label: 'Device Owner and permissions must be in order' },
     { key: 'complyKiosk', type: 'bool', def: true, label: 'Kiosk must be locked when it is on' },
     { key: 'complySecure', type: 'bool', def: false, label: 'Connection must be encrypted (https)' },
     { key: 'complyDebugging', type: 'bool', def: false, label: 'USB debugging must be off' },
+    { key: 'complyAuthentic', type: 'bool', def: false, label: 'Tablet must be proven unmodified', help: 'The hardware has to prove that the bootloader is locked and Android is the one of the manufacturer. Not every tablet can do this, so look at Authenticity on the page of the tablet first. A system of your own, such as GrapheneOS, does not pass.' },
     { key: 'complyMinSdk', type: 'choice', def: 'any', options: { any: 'Any version', sdk33: 'Android 13', sdk34: 'Android 14', sdk35: 'Android 15', sdk36: 'Android 16' }, label: 'Oldest allowed Android version' },
     { key: 'complyPatchDays', type: 'int', def: 0, min: 0, max: 3650, label: 'Security patch at most this old (days)', help: '0 is off' },
     { key: 'complySeenDays', type: 'int', def: 7, min: 0, max: 365, label: 'Must have been online in the last (days)', help: '0 is off' },
   ]),
-  ...G('E-mail alerts', [
-    { key: 'alertOfflineMin', type: 'int', def: 15, min: 0, max: 10080, label: 'Offline longer than (minutes)', help: '0 is off, below as well. Set up the mail server under Settings.' },
+  ...G('Alerts', [
+    { key: 'alertOfflineMin', type: 'int', def: 15, min: 0, max: 10080, label: 'Offline longer than (minutes)', help: '0 is off, below as well. Set up e-mail or a webhook under Settings.' },
     { key: 'alertBatteryLow', type: 'int', def: 20, min: 0, max: 90, label: 'Battery below (%) and not charging' },
     { key: 'alertBatteryTemp', type: 'int', def: 45, min: 0, max: 80, label: 'Battery warmer than (°C)' },
     { key: 'alertStorageFree', type: 'int', def: 5, min: 0, max: 50, label: 'Free storage below (%)' },
@@ -109,6 +159,17 @@ export const SCHEMA = [
     { key: 'blockInstall', type: 'bool', def: false, label: 'Block installing apps by hand' },
     { key: 'blockWifiConfig', type: 'bool', def: false, label: 'Block changing wifi by hand' },
     { key: 'blockDebugging', type: 'bool', def: false, label: 'Block USB debugging', help: 'Setting up or repairing over USB is then no longer possible' },
+    { key: 'blockUninstall', type: 'bool', def: false, label: 'Block uninstalling apps by hand', help: 'Apps to uninstall in the profile are still removed' },
+    { key: 'blockUnknownSources', type: 'bool', def: false, label: 'Block installing apps from unknown sources', help: 'Does not apply to USB debugging or app stores. Apps from the profile are still installed.' },
+    { key: 'blockMicrophone', type: 'bool', def: false, label: 'Mute the microphone for the whole tablet', help: 'Web pages and apps, voice control included, then hear nothing' },
+    { key: 'blockBluetooth', type: 'bool', def: false, label: 'Turn off Bluetooth completely', help: 'Also disconnects keyboards, speakers and scanners. Afterwards Bluetooth may have to be turned on by hand.' },
+    { key: 'blockBluetoothConfig', type: 'bool', def: false, label: 'Block changing Bluetooth settings', help: 'Bluetooth itself keeps working' },
+    { key: 'blockTethering', type: 'bool', def: false, label: 'Block hotspot and tethering' },
+    { key: 'blockMobileConfig', type: 'bool', def: false, label: 'Block changing mobile network settings', help: 'Check first that mobile data is on if the tablet depends on it' },
+    { key: 'blockRoaming', type: 'bool', def: false, label: 'Block mobile data while roaming', help: 'A tablet without wifi then loses the connection to this server while roaming' },
+    { key: 'blockAirplaneMode', type: 'bool', def: false, label: 'Block airplane mode' },
+    { key: 'blockVpnConfig', type: 'bool', def: false, label: 'Block VPN connections and settings', help: 'Also stops a VPN that is in use. Do not turn this on if the tablet reaches this server through a VPN. The VPN app under Network keeps working.' },
+    { key: 'blockExternalMedia', type: 'bool', def: false, label: 'Block SD cards and USB storage' },
   ]),
 ];
 
@@ -117,7 +178,7 @@ const FIELDS = new Map(SCHEMA.map((f) => [f.key, f]));
 export const LISTS = new Set(SCHEMA.filter((f) => Array.isArray(f.def)).map((f) => f.key));
 export const DEFAULTS = Object.fromEntries(SCHEMA.map((f) => [f.key, f.def]));
 
-const list = (re) => (v) => Array.isArray(v) && v.length <= 50 && v.every((x) => typeof x === 'string' && re.test(x));
+const list = (re, max = 50) => (v) => Array.isArray(v) && v.length <= max && v.every((x) => typeof x === 'string' && re.test(x));
 const str = (re) => (v, f) => typeof v === 'string' && (v === '' ? !f.required : re.test(v));
 const zoneOk = (v) => {
   try {
@@ -132,6 +193,8 @@ const dayOfYear = (v) => {
   const t = new Date(Date.UTC(2001, m - 1, d));
   return t.getUTCMonth() === m - 1 && t.getUTCDate() === d ? (t - Date.UTC(2001, 0, 1)) / 86400_000 : NaN;
 };
+/** Name of a wifi network. */
+export const ssidOk = (v) => typeof v === 'string' && !!v && Buffer.byteLength(v) <= 32 && !/["\0-\x1f]/.test(v);
 const TYPES = {
   bool: (v) => typeof v === 'boolean',
   int: (v, f) => Number.isInteger(v) && v >= f.min && v <= f.max,
@@ -143,8 +206,17 @@ const TYPES = {
   monthday: (v) => typeof v === 'string' && (v === '' || (/^\d\d-\d\d$/.test(v) && !Number.isNaN(dayOfYear(v)))),
   lang: str(/^[a-z]{2,3}(-[A-Z]{2})?$/),
   zone: zoneOk,
+  package: str(/^\w+(\.\w+)+$/),
   packages: list(/^\w+(\.\w+)+$/),
+  host: str(/^(?=.{1,253}$)[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/i),
+  wildcards: list(/^(\*\.)?[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/i),
+  ssids: (v) => Array.isArray(v) && v.length <= 50 && v.every(ssidOk),
+  color: str(/^#[0-9a-f]{6}$/i),
+  image: str(/^[\w-]{1,40}$/), // id of an uploaded file; see Resources.checkImages
+  rules: list(RULE, 200),
   hosts: list(/^[a-z0-9.-]{1,253}$/i),
+  appPermissions: validPermissions,
+  appSettings: validSettings,
   links: list(/^[^|\r\n]{1,40}\|\s*https?:\/\/[^\s|]{1,1000}$/i),
 };
 
@@ -158,12 +230,26 @@ export function validateConfig(patch) {
   return patch;
 }
 
-/** Rules that involve more than one setting; `c` is the complete configuration. */
-export function validateCombination(c) {
+/** Rules that involve more than one setting; `c` is the complete configuration, `wifi` holds the networks that the tablet gets. */
+export function validateCombination(c, wifi = []) {
   if (!c.freezeFrom !== !c.freezeUntil) throw new HttpError(400, 'Fill in both dates for the period without updates');
   // Android refuses longer periods.
   if (c.freezeFrom && (dayOfYear(c.freezeUntil) - dayOfYear(c.freezeFrom) + 365) % 365 >= 90) throw new HttpError(400, 'The period without updates can be at most 90 days');
   if (c.systemUpdates === 'windowed' && c.updateFrom === c.updateUntil) throw new HttpError(400, 'Start and end of the update window must differ');
+  // The tablet would never leave the page that says so.
+  const pages = [c.url, ...c.launcherLinks.map((l) => l.slice(l.indexOf('|') + 1).trim())].filter(Boolean);
+  if (c.blockedUrls.some((r) => pages.some((p) => covers(r, p)))) throw new HttpError(400, 'A blocked web address covers the start page or a page in the menu');
   const both = c.requiredApps.find((p) => c.removedApps.includes(p) || c.hiddenApps.includes(p));
   if (both) throw new HttpError(400, '{package} cannot be both installed and removed or hidden', { params: { package: both } });
+  if (c.vpnLockdown && !c.vpnPackage) throw new HttpError(400, 'Choose a VPN app, or allow the network without the VPN');
+  if (c.vpnPackage && [...c.removedApps, ...c.hiddenApps].includes(c.vpnPackage)) throw new HttpError(400, 'VPN app {app} cannot be removed or hidden', { params: { app: c.vpnPackage } });
+  if (c.proxyMode === 'host' && !c.proxyHost) throw new HttpError(400, 'Fill in the address of the proxy');
+  if (c.proxyMode === 'pac' && !c.proxyPac) throw new HttpError(400, 'Fill in the address of the PAC file');
+  if (c.dnsMode === 'host' && !c.dnsHost) throw new HttpError(400, 'Fill in the private DNS server');
+  if (c.wifiPolicy !== 'any' && !c.wifiSsids.length) throw new HttpError(400, 'Fill in the names of the wifi networks');
+  // Android also applies these rules to the networks that we add.
+  for (const { ssid, security } of wifi) {
+    if (c.wifiPolicy !== 'any' && c.wifiSsids.includes(ssid) !== (c.wifiPolicy === 'allow')) throw new HttpError(400, 'Wifi network {ssid} is not allowed by the settings under Network', { params: { ssid } });
+    if (c.wifiMinSecurity === 'enterprise' || (c.wifiMinSecurity === 'personal' && security === 'open')) throw new HttpError(400, 'Wifi network {ssid} is less secure than the settings under Network allow', { params: { ssid } });
+  }
 }

@@ -4,7 +4,9 @@
     <string name="channel">Management</string>
     <string name="active">Tablora is active</string>
     <string name="motion_active">Motion detection is active</string>
+    <string name="location_active">Your organization can see where this tablet is</string>
     <string name="being_watched">An administrator is viewing this screen</string>
+    <string name="black_screen">An administrator is working on this tablet</string>
     <string name="step_remote">Remote screen: turn on \"Tablora remote screen\"</string>
     <string name="step_files">Allow file management</string>
     <string name="step_orientation">Allow a fixed orientation</string>
@@ -27,10 +29,16 @@
     <string name="cancel">Cancel</string>
     <string name="close">Close</string>
     <string name="reload">Reload page</string>
+    <string name="back">Back</string>
+    <string name="forward">Forward</string>
     <string name="to_start">To start screen</string>
     <string name="unlock">Unlock kiosk</string>
     <string name="relock">Lock kiosk again</string>
     <string name="android_settings">Android settings</string>
     <string name="start_page">Start page</string>
     <string name="launcher_empty">No apps have been chosen for this menu yet.</string>
+    <string name="lost_title">This tablet is lost</string>
+    <string name="lost_call">Please call %1$s</string>
+    <string name="messages">Messages</string>
+    <string name="message_title">Message from the administrator</string>
 </resources>

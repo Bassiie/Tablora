@@ -67,7 +67,7 @@ class MdmService : Service() {
     private var generation = 0
     private var backoffMs = 1000L
     private var ip = ""
-    private var watching = false
+    @Volatile private var watching = false
     private var tts: TextToSpeech? = null
     private lateinit var cpuLock: PowerManager.WakeLock
     private lateinit var wifiLock: WifiManager.WifiLock
@@ -92,6 +92,7 @@ class MdmService : Service() {
     }
 
     val isWatched get() = watching
+    val connected get() = open
     private lateinit var presence: Presence
 
     /** Someone is there: seen by the camera, or a touch. May be called from any thread. */
@@ -114,6 +115,8 @@ class MdmService : Service() {
                 updateLocks()
                 main.postDelayed(motionTask, 1000)
             }
+            // The timer for locking again stands still while the tablet sleeps.
+            if (intent.action == Intent.ACTION_SCREEN_ON && Prefs.relockDue) relock()
             // Restarts the timers for the screen and for returning to the start screen.
             if (intent.action == Intent.ACTION_SCREEN_ON) KioskActivity.instance?.onUserInteraction() ?: presence.activity()
             stateSoon()
@@ -122,9 +125,13 @@ class MdmService : Service() {
 
     private val packagesChanged = Runnable {
         Policy.apply(this)
+        applyAppPolicy()
         hello()
         KioskActivity.refresh()
     }
+
+    /** Also without the server; the results are reported by the "sync" command. */
+    private fun applyAppPolicy() = pool.execute { AppPolicy.apply(this) }
 
     /** An app was installed, updated or removed. */
     private val packageEvents = object : BroadcastReceiver() {
@@ -155,9 +162,8 @@ class MdmService : Service() {
         newClients()
         getSystemService(NotificationManager::class.java)
             .createNotificationChannel(NotificationChannel("mdm", getString(R.string.channel), NotificationManager.IMPORTANCE_LOW))
-        val note = Notification.Builder(this, "mdm").setSmallIcon(R.drawable.ic_launcher)
-            .setContentTitle(getString(R.string.active)).setOngoing(true).build()
-        startForeground(1, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        Messages.createChannel(this)
+        foreground()
 
         cpuLock = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "tablora:cpu")
         wifiLock = getSystemService(WifiManager::class.java).createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "tablora:wifi")
@@ -182,6 +188,22 @@ class MdmService : Service() {
         scheduleRelock()
         reconnect(0)
         main.postDelayed(stateTask, Prefs.stateIntervalSec * 1000)
+        if (Prefs.lost != null) KioskActivity.show(this)
+        Messages.restore(this)
+    }
+
+    /** The notification says so while the location is reported. */
+    fun foreground() {
+        val reporting = Locations.reporting
+        val note = Notification.Builder(this, "mdm").setSmallIcon(R.drawable.ic_launcher).setContentTitle(getString(R.string.active))
+            .setContentText(if (reporting) getString(R.string.location_active) else null).setOngoing(true).build()
+        // Android refuses this type without the permission, and that must never stop the service.
+        if (reporting && Locations.allowed(this)) try {
+            return startForeground(1, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
+        } catch (e: Exception) {
+            Log.w(TAG, "Android does not allow a service for the location: ${e.message}")
+        }
+        startForeground(1, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -235,6 +257,7 @@ class MdmService : Service() {
         val gen = ++generation
         socket?.cancel()
         open = false
+        stopWatching() // the server asks for it again
         if (Prefs.server.isEmpty()) return
         if (!Prefs.enrolled) {
             pool.execute { enroll(gen) }
@@ -247,6 +270,8 @@ class MdmService : Service() {
                 backoffMs = 1000
                 hello()
                 sendState()
+                sendReceipts()
+                sendLocations()
                 KioskActivity.refresh()
             }
 
@@ -290,6 +315,12 @@ class MdmService : Service() {
     /** [status] is installed, removed, failed or waiting (for confirmation on the tablet). */
     fun reportInstall(status: String, pkg: String, reason: String) =
         send(JSONObject().put("type", "install").put("status", status).put("package", pkg).put("reason", reason))
+
+    /** Repeated on every connection until the server confirms it. */
+    fun sendReceipts() { main.post { Messages.receipts().forEach(::send) } }
+
+    /** The same for positions. */
+    fun sendLocations() { main.post { Locations.report()?.let(::send) } }
 
     fun stateSoon() {
         main.removeCallbacks(stateTask)
@@ -339,6 +370,7 @@ class MdmService : Service() {
                 try {
                     Policy.apply(this)
                 } finally {
+                    applyAppPolicy()
                     ScheduleReceiver.schedule(this)
                     updateLocks()
                     motionTask.run()
@@ -350,12 +382,21 @@ class MdmService : Service() {
                     KioskActivity.refresh()
                 }
             }
+            "lost" -> lost(a)
             "reload" -> activity().reload()
             "home" -> { KioskActivity.show(this); KioskActivity.instance?.goHome() }
             "clearWebData" -> activity().clearWebData()
-            "loadUrl" -> { KioskActivity.show(this); activity().load(a.getString("url")) }
+            "loadUrl" -> { notLost(); KioskActivity.show(this); activity().load(a.getString("url")) }
             "screen" -> setScreen(a.getBoolean("on"))
             "relock" -> relock()
+            "unlock" -> {
+                notLost()
+                check(Prefs.kioskWanted) { "Kiosk mode is not on" }
+                val minutes = a.getLong("minutes")
+                require(minutes in 1..1440) { "Choose a time from 1 to 1440 minutes" }
+                Prefs.unlockFor(minutes)
+                KioskActivity.unlockChanged(this)
+            }
             "wipe" -> {
                 Policy.requireOwner(this)
                 // Answer first, then erase.
@@ -372,13 +413,24 @@ class MdmService : Service() {
                 am.setStreamVolume(AudioManager.STREAM_MUSIC, (a.getInt("value") * max / 100.0).roundToInt(), 0)
             }
             "speak" -> tts?.setLanguage(Locale.forLanguageTag(Prefs.speechLanguage)).let { check(tts?.speak(a.getString("text"), TextToSpeech.QUEUE_ADD, null, "mdm") == TextToSpeech.SUCCESS) { "No speech engine available on the tablet" } }
-            "message" -> { wake(); KioskActivity.show(this); KioskActivity.message(a.getString("text")) }
+            "message" -> {
+                notLost()
+                if (Messages.receive(this, a)) {
+                    wake()
+                    // A screen that still has to start shows the message by itself.
+                    KioskActivity.show(this)
+                    KioskActivity.instance?.showMessages()
+                }
+            }
+            "message.ack" -> Messages.acknowledged(a.getString("id"))
+            "location.ack" -> return Locations.acknowledged(a.getJSONArray("ids"))
             "reboot" -> {
                 Policy.requireOwner(this)
                 main.postDelayed({ dpm.reboot(Policy.admin(this)) }, 500)
             }
             "releaseOwner" -> { Policy.release(this); KioskActivity.refresh(); onRemoteReady() }
             "apps.open" -> {
+                notLost()
                 val pkg = a.getString("package")
                 check(!Prefs.kiosk || pkg == packageName || pkg in Prefs.allowedApps) { "This app is not allowed in kiosk mode" }
                 startActivity(packageManager.getLaunchIntentForPackage(pkg)?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) ?: error("The app cannot be opened"))
@@ -392,11 +444,43 @@ class MdmService : Service() {
                 if (Prefs.remoteNotice) Toast.makeText(this, R.string.being_watched, Toast.LENGTH_LONG).show()
             }
             "screen.stop" -> stopWatching()
+            "clipboard.set" -> { clipboard(); Clipboard.set(this, a.getString("text")) }
+            "screen.black" -> {
+                val on = a.getBoolean("on")
+                if (on) {
+                    notLost()
+                    check(watching) { "Nobody is watching this tablet" }
+                }
+                val remote = RemoteService.instance
+                check(remote != null || !on) { "The accessibility service is off on the tablet" }
+                remote?.setBlack(on)
+            }
             "input.tap", "input.path", "input.text", "input.key" -> if (watching) RemoteService.instance?.input(cmd, a)
             else -> error("Unknown command; update the app")
         }
         if (!cmd.startsWith("input.")) stateSoon()
         return Unit
+    }
+
+    private fun notLost() = check(Prefs.lost == null) { "The tablet is in lost mode" }
+
+    /** Also arrives again after a reconnect if the server missed our answer, so only a real change wakes the tablet. */
+    private fun lost(a: JSONObject) {
+        val changed = Prefs.lost?.at != if (a.getBoolean("on")) a.getLong("at") else null
+        if (changed) Prefs.setLost(a.takeIf { it.getBoolean("on") })
+        // Whoever finds the tablet has to be able to read the message.
+        if (Prefs.lost != null) RemoteService.instance?.setBlack(false)
+        try {
+            Policy.apply(this)
+        } finally {
+            if (changed && Prefs.lost != null) wake()
+            if (changed) Messages.restore(this)
+            if (Prefs.kiosk) KioskActivity.show(this)
+            // Locking takes a moment; report it as soon as it has happened.
+            main.postDelayed({ stateSoon() }, 3000)
+            // Android refuses to lock while another app is still in front; onResume does it then.
+            try { KioskActivity.refresh() } catch (e: IllegalArgumentException) { Log.i(TAG, "Locking follows later: ${e.message}") }
+        }
     }
 
     fun setScreen(on: Boolean) {
@@ -405,7 +489,7 @@ class MdmService : Service() {
         Policy.dpm(this).lockNow()
     }
 
-    /** Ends an unlock with the PIN. */
+    /** Ends an unlock with the PIN or from the server. */
     private fun relock() {
         Prefs.unlocked = false
         Policy.apply(this)
@@ -427,10 +511,7 @@ class MdmService : Service() {
 
     /** Only switch when the server answers on the new address and knows this tablet. */
     private fun moveServer(url: String, pin: String) {
-        val req = Request.Builder().url("$url/device/ping").header("Authorization", Prefs.credentials).build()
-        Net.client(pin).newBuilder().readTimeout(10, TimeUnit.SECONDS).build().newCall(req).execute().use { r ->
-            check(r.isSuccessful && JSONObject(r.body!!.string()).optBoolean("ok")) { "The server answers ${r.code} at $url" }
-        }
+        Net.ping(url, pin)
         Prefs.move(url, pin)
         main.postDelayed({ newClients(); backoffMs = 1000; reconnect(0) }, 1000)
     }
@@ -438,8 +519,13 @@ class MdmService : Service() {
     private fun background(cmd: String, a: JSONObject): Any = when (cmd) {
         "server" -> moveServer(a.getString("url"), a.optString("pin"))
         "apps.list" -> apps()
+        "apps.describe" -> if (a.has("package")) AppPolicy.describe(this, a.getString("package")) else AppPolicy.apps(this)
+        "locate" -> Locations.now(this)
+        "clipboard.get" -> Clipboard.get(clipboard())
+        "attest" -> Attestation.run(this, a.getString("challenge"))
         "diagnostics" -> Diagnostics.run(this, http)
         "sync" -> Sync.run(this, a) { id, file -> call(request("files/$id").build()) { r -> file.outputStream().use { r.body!!.byteStream().copyTo(it) } } }
+            .also { main.post { KioskActivity.instance?.refreshMenu() } }
         "fs.list" -> Files.list(a.getString("path"))
         "fs.mkdir" -> Files.mkdir(a.getString("path"))
         "fs.delete" -> Files.delete(a.getString("path"))
@@ -494,6 +580,13 @@ class MdmService : Service() {
         }
     }
 
+    /** The clipboard belongs to the remote screen, so it is only available while someone is watching. */
+    private fun clipboard(): RemoteService {
+        check(Prefs.remoteClipboard) { "The clipboard is turned off in the settings" }
+        check(watching) { "Nobody is watching this tablet" }
+        return RemoteService.instance ?: error("The accessibility service is off on the tablet")
+    }
+
     private fun stopWatching() {
         watching = false
         RemoteService.instance?.stopCapture()
@@ -515,7 +608,7 @@ class MdmService : Service() {
         .put("files", Environment.isExternalStorageManager()).put("proximity", presence.hasSensor)
         .put("sdk", Build.VERSION.SDK_INT).put("patch", Build.VERSION.SECURITY_PATCH)
         .put("adb", Settings.Global.getInt(contentResolver, Settings.Global.ADB_ENABLED, 0) == 1)
-        .put("features", JSONArray(listOf("sync"))).put("packages", packages())
+        .put("features", JSONArray(listOf("sync", "lost", "messages", "location", "appPolicy", "attestation", "network", "look", "clipboard") + if (Build.VERSION.SDK_INT >= 34) listOf("blackScreen") else emptyList())).put("packages", packages())
 
     /** Version per app, without the apps that came with the tablet unless they are updated or required. */
     private fun packages() = JSONObject().also { o ->
@@ -541,11 +634,14 @@ class MdmService : Service() {
             .put("brightness", (Settings.System.getInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS, 0) / 2.55).roundToInt())
             .put("volume", am.getStreamVolume(AudioManager.STREAM_MUSIC) * 100 / am.getStreamMaxVolume(AudioManager.STREAM_MUSIC))
             .put("locked", getSystemService(ActivityManager::class.java).lockTaskModeState == ActivityManager.LOCK_TASK_MODE_LOCKED)
-            .put("unlocked", Prefs.kioskWanted && Prefs.unlocked).put("setupDone", Prefs.setupDone)
+            .put("lostAt", Prefs.lost?.at ?: 0).put("lostAlarm", LostAlarm.playing)
+            .put("unlocked", Prefs.kioskWanted && Prefs.unlocked)
+            .put("unlockedRemotely", Prefs.unlockedRemotely).put("relockAt", Prefs.relockAt).put("setupDone", Prefs.setupDone)
             .put("motion", MotionService.motion).put("motionError", MotionService.error)
             .put("near", presence.near).put("proximityError", presence.error)
             .put("currentUrl", KioskActivity.instance?.currentUrl.orEmpty())
-            .put("ip", ip)
+            .put("ip", ip).put("black", RemoteService.instance?.isBlack == true)
+            .put("networkProblems", NetworkPolicy.problems()).put("networkTrial", NetworkPolicy.onTrial)
             .put("wifiRssi", getSystemService(WifiManager::class.java).connectionInfo.rssi)
             .put("storageFree", disk.availableBytes).put("storageTotal", disk.totalBytes)
             .put("ramFree", ram.availMem).put("ramTotal", ram.totalMem)
@@ -571,7 +667,7 @@ class MdmService : Service() {
 
     companion object {
         private const val TAG = "Tablora"
-        private val BACKGROUND = setOf("sync", "diagnostics", "server", "apps.list", "fs.list", "fs.mkdir", "fs.delete", "fs.rename", "fs.send", "fs.receive", "install")
+        private val BACKGROUND = setOf("sync", "diagnostics", "locate", "server", "apps.list", "apps.describe", "fs.list", "fs.mkdir", "fs.delete", "fs.rename", "fs.send", "fs.receive", "install", "attest", "clipboard.get")
         @Volatile var instance: MdmService? = null
 
         fun start(ctx: Context, restart: Boolean = false) {

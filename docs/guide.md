@@ -25,15 +25,32 @@ Back to the [README](../README.md).
 - All settings of the app are in the web UI. A **profile** applies to several tablets; settings can differ per tablet.
 - A tablet can have **several profiles**, for example one for wifi, one for the kiosk and one for extra apps. A profile only contains
   what is ticked as "Set in this profile". If two profiles set the same thing, the highest one in the list of the tablet wins. Lists
-  (apps, websites, files, wifi networks, certificates) are added together. Profiles that contradict each other, such as installing
+  (apps, websites, permissions and settings of apps, files, wifi networks, certificates) are added together. Profiles that contradict each other, such as installing
   and removing the same app, are refused.
-- **Users** get permissions per part (control, screen, files, apps, settings) and per tablet. Only administrators manage users,
+- **Users** get permissions per part (control, screen, files, apps, settings, location) and per tablet. Only administrators manage users,
   profiles, new tablets, rollouts and uploads, and only they can erase a tablet.
+- A **role** is a named set of permissions for several users, made under Users. A user has a role or own permissions, not both. Changing a
+  role applies right away to everyone who has it. Which tablets a user may see is still chosen per user.
+- **Groups** bring tablets together, for example per floor. A tablet can be in several. Under Tablets you can filter by group and then select
+  everything that is shown. A user can get access to a group instead of separate tablets: access then follows the tablets that are put
+  into the group or taken out of it, right away. That is why only administrators change groups. Settings do not come from a group, but
+  from profiles.
 - The **log** shows who did what. **Two-factor authentication** is turned on under **Account** and can be made mandatory under Settings.
-- **Languages:** English, Dutch, German, French and Spanish, chosen per user at the top of the page. The language of e-mails and of
+- **Languages:** English, Dutch, German, French and Spanish, chosen per user at the top of the page. The language of alerts and of
   names in Home Assistant is set under Settings. Texts on the tablet itself follow the language of Android.
   The texts are in `server/public/i18n/`; the English text is the key. A new file there needs an entry in `LANGUAGES` in
   `web/src/i18n.js`.
+
+## Several tablets at once
+
+Tick tablets on the **Tablets** page and choose an action. You only see actions that you have permission for.
+
+- **Rename:** `{n}` becomes a number, in the order shown. You see the new names before you save them.
+- **Install app** offers the newest version of every uploaded app that is not held back. Installing and uninstalling wait for a tablet that
+  is offline. An app that is in a profile under Apps comes back after uninstalling.
+- **Send file** only works for tablets that are online, and overwrites a file with the same name. To keep a file on tablets, put it in a
+  profile.
+- Afterwards you see for each tablet what was done, or why it failed.
 
 ## Apps, files, wifi and certificates per profile
 
@@ -43,6 +60,27 @@ Back to the [README](../README.md).
   hours. What you take off the list is removed again, except a wifi network that is in use. The server stores wifi passwords
   readable and sends them to the tablets, so use https and encrypt your backups.
 
+## App permissions and app settings
+
+In a profile, or for one tablet, under **App permissions and app settings**. If a tablet with the current version of the app is online, you can
+choose from its apps and from what an app asks for. Otherwise type the names, such as `com.example.app` and `android.permission.CAMERA`.
+
+- **Permissions per app:** allow, refuse, or let the user decide. With the first two, nobody can change it on the tablet. This also works for an
+  app that is installed or updated later.
+- **When an app asks for a permission:** ask the user, or always allow or refuse. This only counts for apps without a rule, and answers that were
+  given earlier stay, also when you change this back.
+- **What Android refuses** is shown with the tablet, and counts for compliance. Since Android 12 it can refuse to allow the location, camera,
+  microphone, physical activity and body sensors, depending on how the tablet was set up. Refusing them is possible, except for some apps that came with the tablet. For the location in
+  the background, also allow the location itself. The permissions of Tablora itself cannot be changed.
+- **Settings of apps** only work for apps that were made for it ("managed configurations"), such as many browsers and business apps. Settings that
+  consist of several parts are not possible.
+- **Secrets:** the values are readable for everyone who may change settings, and they are in backups, so encrypt those. They are not in the
+  log, reports or diagnostics.
+- **Several profiles** are added together. If two have a rule for the same permission or the same setting of an app, the highest profile wins. If you
+  change the list for one tablet, that tablet has its own list from then on.
+- **Taking a rule away** gives the choice back to the user; the app keeps the permission until somebody changes it. A setting of an app is
+  cleared.
+
 ## Updates
 
 Build with a higher `-VersionCode`, always with the same signing key, and upload the APK under **Updates & apps**. Three ways to install it:
@@ -51,6 +89,25 @@ Build with a higher `-VersionCode`, always with the same signing key, and upload
 - **By hand:** per tablet or on all tablets.
 - **Staged:** upload with **Hold back for a staged rollout** and create a rollout. Test tablets go first; the next stage starts after
   the waiting time. Failures, or a tablet that stays silent for 30 minutes, pause the rollout.
+  - **Start later:** fill in a start time to schedule the rollout. Until then the version is held back, and tablets that you add in the
+    meantime take part too. If the server is off at that time, the rollout starts once the server is back. If you cancel it, the version
+    stays held back until you release it.
+  - **Daily times:** new installations and stages only begin between these times, for example at night, in the time zone of the browser
+    that you set them with. An installation that has already begun is finished.
+  - **Backup:** a scheduled rollout from a backup only stays if it is still scheduled on the server at that moment. Otherwise it is
+    stopped and mentioned in the log, so an old plan never starts unexpectedly.
+
+### If Play Protect blocks an update
+
+On tablets with the Google Play Store, Play Protect can stop an app that it does not know. That includes Tablora, because everybody signs it with a key of
+their own. In a locked kiosk the warning is not visible, so the installation fails after about a minute with `INSTALL_FAILED_VERIFICATION_FAILURE`. This can
+happen again with every update. To install it anyway, somebody has to be at the tablet:
+
+1. Unlock the kiosk, with the PIN or on the page of the tablet.
+2. Start the installation again, under Updates & apps.
+3. Tap **More details** and then **Install anyway** on the tablet. Play Protect ignores taps from the remote screen.
+
+Or connect the tablet over USB with USB debugging on, and run `adb install -r dist/tablora.apk`. So try an update on one tablet first, before you roll it out.
 
 Android's own updates are planned in the profile, under Android updates: a time window, postponing, and a yearly period without updates.
 
@@ -60,24 +117,303 @@ Set **Kiosk shows** to **Menu with several apps**, in the profile under Kiosk, a
 Returning from an app after inactivity needs the permission for the remote screen, because that is how Tablora sees whether someone is
 still using the app.
 
+**Look of the menu**, in the same profile, sets the colours, a background image, a logo, a text, a clock and the size of the icons. Upload images under
+**Updates & apps** first. The tablet downloads them by itself, and needs the permission for file management for that. It scales large photos down. As
+long as an image is missing, you see the background colour.
+
+## Browser rules
+
+These settings are in the profile under **Browser rules**. They need a recent version of the app; the settings page tells you if a tablet is too old.
+
+- **Writing an address:** `example.com` is the website with all its subdomains, `example.com/shop` only that part of it, and `example.com:8123` only
+  that port. Capitals make no difference. What comes after a `?` or `#` cannot be used.
+- **Blocking always wins.** If something is allowed, in **Allowed web addresses** or in **Allowed websites**, nothing else opens. The latter takes exact
+  names only, without subdomains. The websites of the start page and of the pages in the menu are always allowed. If you allow only a part of such a
+  website, that limit counts, and besides it only the page itself opens.
+- **What is checked:** every page that opens in the browser, by a link, a redirect, a form, going back or forward, a new window (which opens in the same
+  screen) or a script that changes the address. With only **Allowed websites** filled in, just links and redirects are checked, as before.
+- **What is not checked:** images, scripts, videos and frames inside an allowed page, and other apps in the menu. A page that an administrator opens
+  from the server is shown as well, but its links are checked. Websites decide themselves what an address does, so to keep people out of a part,
+  use the permissions of that website too.
+- **Never possible** in the browser: links to other apps, such as `tel:` or `market:`, downloads, choosing files, and opening a page with an invalid
+  certificate.
+- **Clearing browsing data** removes cookies, logins, storage, cache and history of the browser in Tablora, not of other apps. If the tablet is off at
+  the daily time, it happens a day later. Start pages that need a login, such as Home Assistant, then ask for it again.
+
+## Restrictions
+
+Under **Restrictions** in a profile you block parts of the tablet, such as USB, Bluetooth, the hotspot, the microphone or uninstalling apps.
+An older version of the app on the tablet ignores restrictions that it does not know, so update the app first.
+
+- **Do not cut the tablet off:** blocking VPN connections also stops a VPN that is in use, and blocking roaming stops mobile data abroad.
+  If the tablet reaches the server that way, you can only undo it after giving it another connection, such as wifi. The VPN app that you
+  choose under [Network](#network) keeps working when VPN connections are blocked.
+- **Apps from the profile** are still installed and removed when doing that by hand is blocked.
+- **Turning a restriction off** gives the choice back to the user of the tablet. What Android turned off because of it, such as Bluetooth,
+  roaming or a VPN, may have to be turned on again by hand.
+
+## Network
+
+Under **Network** in a profile, or for one tablet, you choose a VPN, a proxy, rules for wifi and private DNS. The tablet needs Device Owner and a
+version of the app that knows these settings; compliance tells you if the app is too old.
+
+- **VPN that is always on:** Android starts the VPN app by itself, also after a restart. Install the app through the profile and set up the VPN in
+  it. If the app is not on the tablet yet, the setting waits for it. Not every VPN app supports this; compliance shows it if Android refuses the app.
+- **No network without the VPN:** nothing gets through as long as the VPN is not connected, except the system and Tablora itself, so you can still
+  manage the tablet. The web pages in the kiosk are part of Tablora, so they also work without the VPN. When the VPN is connected, Tablora uses it
+  like all other apps, so the server has to be reachable through the VPN.
+- **Proxy:** a recommendation of Android. The start page and most apps follow it, but an app may ignore it, so it is not a way to block anything.
+  Tablora connects to its own server directly, and only tries the proxy if that fails. A wrong proxy therefore does not make the tablet
+  unmanageable, but it does stop web pages. A proxy that asks for a password is not supported.
+- **Wifi rules** also apply to the networks in the profiles. Networks that do not fit are refused when you save, also the one in a QR code. The
+  lists of several profiles are added together. The server does not know which network a tablet uses now, so check that it is allowed.
+- **Private DNS:** a server of your own must answer before Android accepts it. If it does not know the names in your network, local names such as
+  `homeassistant.local` may stop working. Without this setting again, private DNS becomes automatic, as on a new tablet.
+
+### If a network setting cuts off the tablet
+
+The tablet tries out every change in these settings, also turning something off:
+
+1. It only applies a change while it is connected to the server.
+2. If it reaches the server for a minute with everything in effect, the change is final. From then on, being offline changes nothing.
+3. If it cannot reach the server for about 3 minutes, it goes back to the previous network settings.
+4. That could also be because the server was down. So once the server answers again, the tablet tries the change a second time. If that also
+   fails, it keeps the previous settings and compliance shows the problem. In total this takes about 7 minutes.
+
+- A restart does not end the trial; the 3 minutes then start again.
+- As long as the VPN app is missing, or the VPN is not connected, the trial stays open. The page of the tablet then shows **Being tried out**.
+- **Trying refused settings again:** change them, save, wait until the tablet has them, and change them back.
+- All network settings are tried and put back together. The [restrictions](#restrictions) are not part of this.
+- What breaks after the trial, for example because the VPN server changes, is not undone.
+- Giving up Device Owner clears all these settings.
+
+## Lost or stolen tablet
+
+Administrators can turn on **Lost mode** on the page of a tablet, with a message, a phone number and an alarm if you like. The tablet
+then shows only that, also after a restart. The PIN and earlier unlocks do not work, and it also locks if kiosk mode is off. Ending
+lost mode brings back the previous situation. Remote screen, restart and factory reset keep working.
+
+- **A tablet only locks, changes or unlocks once it has a connection to the server.** The request does not expire. The page shows whether
+  the tablet has confirmed it. Keep the tablet reachable: outside your network it needs a way to your server, such as a VPN.
+- **Location:** as long as it is lost, the tablet reports its location at least every 15 minutes, also if that is off in its settings. See
+  [Location](#location).
+- It needs Device Owner, and a version of the app that knows lost mode; the page tells you if the app is too old.
+- It does not protect against a reset through the recovery menu of Android, or against someone who already has access over USB debugging.
+  To erase the data, use **Factory reset**.
+- Restoring a backup also restores which tablets are lost. Check this afterwards.
+- End lost mode, and wait for the tablet to follow, before you delete a tablet from Tablora. Otherwise it stays locked and has to be reset.
+
+## Location
+
+Tablets do not report their location unless you turn that on in the profile or for one tablet, under **Location**. The page of the tablet then
+shows the last position and the history. The notification of the app says that the organization can see where the tablet is.
+
+- **Who sees it:** administrators, and users with the permission **See where tablets are and were**. Nobody else gets that permission by itself.
+  Locations do not go to Home Assistant. They are part of backups, so encrypt those.
+- **Interval:** every 15 minutes by default. Android moves it a little to save battery, more so when the tablet sleeps. In between, the app does
+  not listen to the location. Without a connection the tablet keeps the last 1000 positions and sends them later.
+- **Android:** the app gives itself the permission for this, as Device Owner, and turns on location. If location was off before, the app
+  turns it off again when reporting stops. Google Play Services are not needed. Indoors, a tablet without them often finds no position; the
+  diagnostics show the reason.
+- **Locate now** asks for the position once, also if reporting is off. It needs the permission to control, and an online tablet.
+- **When you turn it off,** the server refuses positions right away, also from a tablet that has not heard about it yet. The history stays until
+  it is too old. Only administrators can delete it earlier, and the log mentions that.
+- **Settings > Location:** positions are kept for 30 days, unless you choose another number.
+- **Map:** off by default. If you turn it on under Settings, the browser gets the map from openstreetmap.org. That organization then sees the
+  IP address of the browser, the address of this server and which part of the map is shown, so roughly where your tablets are. Without the
+  map nothing is requested; a link opens a position in OpenStreetMap only when you click it.
+
+## Areas
+
+An area is a circle around a place. Administrators make them under **Areas**, for all tablets or for groups, and choose the centre by typing
+coordinates, taking the last position of a tablet, or clicking on the map if that is on. A [workflow](#workflows) can then do something when a
+tablet enters or leaves the area.
+
+- **Only for tablets that report their location.** The interval under **Location** decides how quickly a change is noticed. If reporting is turned
+  off, the server no longer knows whether the tablet is inside, and nothing happens.
+- **Accuracy:** a tablet is inside when its position is in the circle with its whole margin of error, and outside when it is at least 25 metres
+  past the edge in the same way. Anything in between changes nothing. Positions indoors are often not accurate, so take 200 metres or more.
+- **Not a crossing:** the first position that is known, and a new or moved area.
+- **Without a connection** a tablet sends its positions later. A crossing from more than half an hour ago then only corrects what the page shows and
+  starts no workflow. Keep this in mind for tablets that lose their wifi when they leave the building.
+- **Who sees it:** administrators, and users with the permission to see the location of that tablet, on its **Location** page. Messages and
+  commands of such a workflow show "Tablora" as the sender instead of the name of the workflow. Do not write the place in the text of a message if
+  others may not know it.
+- **Deleting** an area is only possible when no workflow uses it, and deleting a group when no area uses it.
+- **Backup:** restoring one does not change where the tablets are, so it causes no crossings.
+
+## Remote screen
+
+Open the **Screen** tab of a tablet to see and operate its screen. This needs the permission for the remote screen, both for the user and on the tablet.
+
+**Black screen** covers the tablet while you work, so nobody there sees what you do or gets in the way. The tablet then only shows that an administrator is
+working on it, and does not react to touch. Its power and volume buttons keep working. You still see the apps, but without the wallpaper, and only a
+dialog itself instead of also what is behind it.
+
+- It ends by itself when nobody has the Screen tab open, when the connection is lost, after 15 minutes without input from you, and when lost mode begins.
+- It needs Android 14 or newer. Older versions cannot show you what is behind it.
+- It is a screen cover, not a lock: a restart of the tablet ends it.
+
+**Clipboard**, below the screen, puts a text on the clipboard of the tablet or fetches the text that is on it. This is off by default, because people often copy
+passwords and private texts. Turn it on in the profile or the tablet, under Remote management.
+
+- It only works while you have the Screen tab open. The log says who used it, but never contains the text.
+- A text that an app marked as secret, such as a password from a password manager, cannot be fetched. The same goes for texts that you sent yourself.
+- Only text, no images or files. Use the Files tab for those.
+- Fetching takes the focus away from the app in front for a moment. The keyboard on the tablet can close because of that.
+
+## Messages
+
+A message to a tablet is a normal Android notification that opens the full text. In a locked kiosk notifications are not visible, so there
+the message appears on top of the screen. Choose **Show on top of everything** to get that on other tablets too. Messages from Home
+Assistant always appear on top.
+
+- The page of the tablet shows the last 20 messages, to users who may control it: waiting, delivered, read, or closed without confirming.
+- **Read** means that somebody opened the notification or pressed OK. Without a network the tablet reports that later.
+- Unread messages come back after a restart. A tablet in lost mode refuses messages.
+- An older version of the app shows every message on top, and does not report whether it was read.
+
+## Workflows
+
+A workflow does something by itself: when a problem begins or is over on a tablet, when it enters or leaves an [area](#areas), or at a fixed
+time on the days that you choose. Administrators make them under **Workflows**, for all tablets or for groups.
+
+- **Problems** are the same as those under Alerts in the profile, with the same limits. What is turned off there does not start a workflow either;
+  the form tells you for which tablets. E-mail and the webhook do not have to be on.
+- **Only once:** a workflow runs once per problem, and not for a problem that was already there when you made, changed or switched on the
+  workflow. After running it leaves that tablet alone during the **rest period**. If the problem comes back in the meantime, the workflow waits,
+  and runs afterwards if the problem is still there.
+- **Fixed time:** in the time zone of the browser that you set it with. If the server is off at that time, it is caught up for 10 minutes at most.
+  A time that is skipped when daylight saving time begins is skipped by the workflow too.
+- **Offline tablets:** a message, the volume and the brightness wait in the queue, for 7 days at most. Profiles and lost mode apply once the tablet
+  connects. Speaking, the screen, reloading and restarting do not wait, and are shown as failed.
+- **Not possible:** a factory reset, removing tablets or apps, changing groups, unlocking the kiosk and ending lost mode. Those stay the decision of
+  a person.
+- **Undoing something:** a workflow does not turn anything back. Make a second one for that, for example one that removes the profile when the tablet
+  charges again.
+- **Result:** the page shows when each workflow last ran and what went wrong. Every action is in the log, with the name of the workflow.
+- **Groups and profiles** that a workflow uses cannot be deleted until you change or delete the workflow.
+- **Backup:** after restoring one, a workflow is only on if exactly the same workflow is on in the server at that moment. The others are switched off
+  and mentioned in the log.
+
 ## Offline tablets, diagnostics and compliance
 
 - **Queue:** commands for an offline tablet wait at most 7 days and run once it connects. They can be cancelled on its page.
+- **Factory reset of an offline tablet:** this one never expires. It runs before all other commands as soon as the tablet connects, and is
+  repeated until the tablet confirms it. An administrator can cancel it. A tablet that is set up again is a new one and is not erased.
+- **Did the factory reset succeed?** The tablet can only confirm that it starts, so the reset stays on its page afterwards. An erased tablet
+  cannot connect any more. If it still does after 3 minutes, erasing failed: you get a warning in the log and by e-mail, and it is tried
+  again. If you hear nothing more from the tablet, it was erased or it is off; Tablora cannot see the difference. Remove it from Tablora
+  once you know that it was erased.
+- **While a reset is waiting,** do not remove the tablet from Tablora, because it can then no longer connect. After restoring a backup only a
+  reset that was waiting on the server at that moment remains; one that is only in the backup may have been cancelled, so it is left out,
+  and the log mentions that.
 - **Diagnostics:** a report with checks, network details and the log of the app, and charts of the past week.
-- **Compliance:** turn it on in the profile. Problems show up on the Compliance page, in Home Assistant and, if you like, by e-mail.
+- **Compliance:** turn it on in the profile. Problems show up on the Compliance page, in Home Assistant and, if you like, as an alert.
 
-## Motion, e-mail and backup
+## Authenticity
+
+What the app reports about a tablet can be wrong if somebody modified Android. That is why the server also asks the security hardware of the
+tablet (Android key attestation). The result is on the page of the tablet, under **Authenticity**, and in the compliance report. The check runs after setting up,
+after an update of Android or the app, and every week. Users who may change settings can also click **Check now**.
+
+| Result | Meaning |
+|---|---|
+| Proven unmodified | The bootloader is locked and Android is the one of the manufacturer. |
+| Locked, with its own system | The bootloader is locked, but the system has another key, such as GrapheneOS. Compare the fingerprint with the one that its maker publishes. |
+| Modified or unlocked | The hardware says that the bootloader is unlocked or that Android was changed. |
+| Cannot be proven | The tablet has no hardware that Google vouches for, or only proves it with software. Common with older or cheaper tablets, and always so on an emulator. |
+| Check failed | The answer was wrong, or there was none yet. It is tried again after 1, 6 and then every 24 hours. |
+
+- **Compliance:** the rule "Tablet must be proven unmodified" is off by default. Only "Proven unmodified" passes, and the proof may be at most
+  30 days old. A system with its own key does not pass, because anybody can make such a key; leave the rule off for those tablets.
+- **Difference:** you get a warning if the app reports another version of Android or another security patch than the hardware.
+- **Internet:** newer tablets do not get their certificate in the factory. Android itself fetches it from Google, also without Google Play Services.
+  Without internet access the check can then fail. Neither the app nor, by default, the server sends anything to Google for this.
+- **Revoked keys:** sometimes a key leaks, and then others can forge the proof with it. Google keeps a public list of those keys. Under **Settings** an
+  administrator can let the server fetch it once a day; this is off by default. Google then sees the IP address of the server, but nothing about your
+  tablets. Without the list the result says that revoked keys were not checked.
+- **What is stored:** the result, the versions and the time, but no serial numbers or keys of the tablet. Only for a system with its own key the
+  fingerprint is kept, which is the same on every tablet with that system.
+
+**What this does not prove:**
+
+- That there is no malicious app on the tablet, or that Android has no leaks. It is about the system as it was started.
+- That the key of the tablet never leaked. New leaks are only on the list after a while, and only if you use the list.
+- **That the answer came from this very tablet.** The question is random, works once, for a minute, and only counts on the connection of the
+  tablet that it was sent to. The answer also has to come from this app, signed with the same key as the APK on the server. But the hardware does not say
+  which tablet it is in. Somebody who controls a modified tablet and also has a genuine one with the same app could pass the question on.
+- Anything bad about a tablet that "cannot be proven". A modified tablet can pretend that as well, so use the compliance rule if you want certainty.
+
+## Reports
+
+Under **Reports** you choose a report and, where it applies, a period of up to 90 days and a group. You only see tablets that you have access to.
+**Download CSV** gives the same rows as the page.
+
+- **Availability and battery:** the percentage of the measurements, one per 15 minutes, in which the tablet was connected, with the lowest and
+  average battery, the highest temperature and the lowest free storage. While the server is off there are no measurements, so that time does not count.
+- **Apps** needs the permission for apps. Apps that came with the tablet are only included if they were updated or are in a profile. A tablet
+  reports the version code; the name of the version is known if that APK was uploaded.
+- **Log** is for administrators. The server keeps the last 1000 lines, so a long period can be incomplete.
+- **All measurements** gives every measurement of the tablets that you tick, only as CSV.
+- **The CSV file** is UTF-8 with commas, a point in decimal numbers and times in UTC. If Excel puts everything in one column, open the file through
+  **Data > From Text/CSV**. An apostrophe is put before text that a spreadsheet would run as a formula, such as `=1+1`.
+
+## Motion, alerts and backup
 
 - **Screen on with motion:** turn this on in the profile, under Motion and proximity. The tablet compares camera images itself; nothing
   is stored or sent. By default it only works on the charger. The web app and the detection cannot use the camera at the same time.
 - **Screen on by proximity:** uses the proximity sensor and reacts to a hand right in front of the screen. It uses less power than the
   camera and works in the dark, but many tablets lack the sensor; the page of the tablet shows whether it is there.
-- **E-mail alerts:** set up the mail server (SMTP) under Settings, and the limits per profile or tablet under E-mail alerts.
+- **E-mail alerts:** set up the mail server (SMTP) under Settings, and the limits per profile or tablet under Alerts.
+- **Alerts to a webhook:** see [below](#alerts-to-a-webhook). E-mail and the webhook work independently of each other.
 - **Backup:** every day in `BACKUP_PATH` (see `.env.example`). Put that folder on another disk. Set a passphrase to encrypt backups and keep it somewhere
-  else. They contain all data, APKs, files and the certificate; after restoring on a new server with the same address the tablets
-  connect by themselves. The signing key of the app is not in it.
+  else. They contain all data, measurements, locations, APKs, files and the certificate; after restoring on a new server with the same address the tablets
+  connect by themselves. The signing key of the app is not in it. A backup cannot be restored on a server with an older version.
+- **Measurements:** battery, temperature, wifi, storage and memory are saved every quarter of an hour and kept for 90 days, in
+  `metrics.db` in the data folder.
 
-## Unlocking the kiosk without a connection
+## Alerts to a webhook
 
-Tap the top left corner 7 times (adjustable), enter the PIN and choose **Unlock kiosk**. The PIN is on the tablet itself, so this also
+Tablora can send every alert with `POST` to an address that you fill in under **Settings**, besides or instead of e-mail. If that fails, it
+tries again for a day at most.
+
+- **ntfy:** choose the format ntfy and fill in the address of your topic, such as `https://ntfy.example.com/my-tablets`. If the topic is
+  protected, fill in an access token. Choose a name that is hard to guess on a public server: whoever knows it can read along.
+- **Home Assistant:** choose JSON and fill in `http://homeassistant.example:8123/api/webhook/a-long-secret-id`. No token is needed. For example:
+  ```yaml
+  triggers:
+    - trigger: webhook
+      webhook_id: a-long-secret-id
+      allowed_methods: [POST]
+      local_only: true
+  actions:
+    - action: persistent_notification.create
+      data:
+        title: Tablora
+        message: "{{ trigger.json.text }}"
+  ```
+
+The fields in JSON:
+
+| Field | Contents |
+|---|---|
+| `time` | When it happened, in UTC, such as `2026-01-31T12:00:00.000Z` |
+| `event` | `offline`, `compliance`, `battery`, `temp`, `storage`, `unplugged`, `unlocked`, `update`, `rollout`, `wipe`, `backup`, `certificate`, `workflow`, `test` or `other` |
+| `recovery` | `true` if the problem is over |
+| `tablet` | Name of the tablet, or `null` if it is about the server |
+| `message` | What happened, in the language of the server |
+| `text` | The same, with the name of the tablet in front |
+
+- **Addresses in your own network are allowed** on purpose, because Home Assistant and ntfy often run there. Only administrators can set the
+  address. Redirects are not followed.
+- The token is not shown again after saving. The address is visible to administrators. Backups contain both, so encrypt them.
+
+## Unlocking the kiosk
+
+**Remotely:** choose a time on the page of the tablet, under Kiosk. The kiosk locks again when that time is over, also without a network.
+This needs the permission to change settings. It does not wait in the queue for an offline tablet and is not available through Home
+Assistant. A restart locks the kiosk right away; with **Stay unlocked after a restart** on, the chosen time still counts.
+
+**Without a connection:** tap the top left corner 7 times (adjustable), enter the PIN and choose **Unlock kiosk**. The PIN is on the tablet itself, so this also
 works without a network. After a restart the kiosk is locked again, unless you choose otherwise in the settings.

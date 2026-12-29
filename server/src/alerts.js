@@ -1,3 +1,5 @@
+import http from 'node:http';
+import https from 'node:https';
 import nodemailer from 'nodemailer';
 import { translate } from './i18n.js';
 import { AGENT_PACKAGE } from './devices.js';
@@ -5,17 +7,83 @@ import { AGENT_PACKAGE } from './devices.js';
 const MIN = 60_000;
 const RETRY = [1, 5, 15, 60].map((m) => m * MIN);
 const KEEP = 24 * 60 * MIN;
+const LATE = 5 * MIN;
+const WEBHOOK_WAIT = 15_000;
 const NON_COMPLIANT_AFTER = 10 * MIN;
 
-/** Sends alerts by e-mail. Messages are kept until they are sent, for a day at most. */
-export class Mailer {
-  constructor(store, settings, delay = 15_000) {
-    Object.assign(this, { store, settings, delay, tries: 0, lastError: '', lastSent: null });
+/** The kinds of problems, with the setting of the tablet that turns each of them on. */
+export const PROBLEMS = {
+  offline: 'alertOfflineMin', battery: 'alertBatteryLow', unplugged: 'alertUnpluggedMin', temp: 'alertBatteryTemp', storage: 'alertStorageFree',
+  compliance: 'alertCompliance', unlocked: 'alertUnlocked', update: 'alertUpdateFailed',
+};
+
+/** One way to send alerts, with a queue of its own. Messages are kept until they are sent, for a day at most. */
+class Channel {
+  /** `name` is the group in the settings, `box` the place of the queue in the database. */
+  constructor(store, settings, name, box, delay = 15_000) {
+    Object.assign(this, { store, settings, name, box, delay, tries: 0, lastError: '', lastSent: null });
     if (this.queue.length) this.plan(delay);
   }
 
   get queue() {
-    return (this.store.data.outbox ||= []);
+    return (this.store.data[this.box] ||= []);
+  }
+
+  get config() {
+    return this.settings.all[this.name];
+  }
+
+  get status() {
+    return { lastError: this.lastError, lastSent: this.lastSent, waiting: this.queue.length };
+  }
+
+  add(item) {
+    if (!this.config.enabled || (item.recovery && !this.config.recovery)) return;
+    this.queue.push(item);
+    if (this.queue.length > 200) this.queue.shift();
+    this.store.save();
+    if (!this.timer) this.plan(this.delay); // waiting a moment bundles alerts that arrive together
+  }
+
+  plan(ms) {
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => this.flush(), ms);
+    this.timer.unref();
+  }
+
+  time(at) {
+    const { language } = this.settings.all;
+    return new Date(at).toLocaleString(language === 'en' ? 'en-GB' : language, { dateStyle: 'short', timeStyle: 'short' });
+  }
+
+  async flush() {
+    this.timer = null;
+    const s = this.config;
+    this.store.data[this.box] = this.queue.filter((m) => Date.now() - m.at < KEEP);
+    const batch = [...this.queue];
+    if (!s.enabled || !batch.length) return;
+    this.timer = setTimeout(() => {}, 0); // busy: new alerts wait for the next round
+    try {
+      await this.send(s, batch, (sent) => { this.store.data[this.box] = this.queue.filter((m) => !sent.includes(m)); });
+      Object.assign(this, { tries: 0, lastError: '', lastSent: Date.now(), timer: null });
+      if (this.queue.length) this.plan(this.delay);
+    } catch (e) {
+      this.lastError = e.message;
+      console.warn(`Sending alerts failed (${this.name}): ${e.message}`);
+      this.plan(RETRY[Math.min(this.tries++, RETRY.length - 1)]);
+    }
+    this.store.save();
+  }
+
+  close() {
+    clearTimeout(this.timer);
+  }
+}
+
+/** Sends alerts by e-mail, several in one message. */
+export class Mailer extends Channel {
+  constructor(store, settings, delay) {
+    super(store, settings, 'smtp', 'outbox', delay);
   }
 
   transport(s) {
@@ -36,51 +104,62 @@ export class Mailer {
     }
   }
 
-  add(text) {
-    if (!this.settings.all.smtp.enabled) return;
-    this.queue.push({ at: Date.now(), text });
-    if (this.queue.length > 200) this.queue.shift();
-    this.store.save();
-    if (!this.timer) this.plan(this.delay); // waiting a moment bundles alerts that arrive together
+  async send(s, batch, done) {
+    const subject = `Tablora: ${batch.length === 1 ? batch[0].text : translate(this.settings.all.language, '{count} alerts', { count: batch.length })}`;
+    await this.deliver(s, subject, `${batch.map((m) => `${this.time(m.at)}  ${m.text}`).join('\n')}\n`);
+    done(batch);
+  }
+}
+
+/** Sends every alert to an address of the administrator, as JSON or in the way ntfy expects. */
+export class Webhook extends Channel {
+  constructor(store, settings, delay) {
+    super(store, settings, 'webhook', 'webhookBox', delay);
   }
 
-  plan(ms) {
-    clearTimeout(this.timer);
-    this.timer = setTimeout(() => this.flush(), ms);
-    this.timer.unref();
-  }
-
-  async flush() {
-    this.timer = null;
-    const { smtp: s, language } = this.settings.all;
-    this.store.data.outbox = this.queue.filter((m) => Date.now() - m.at < KEEP);
-    const batch = [...this.queue];
-    if (!s.enabled || !batch.length) return;
-    const time = (t) => new Date(t).toLocaleString(language === 'en' ? 'en-GB' : language, { dateStyle: 'short', timeStyle: 'short' });
-    this.timer = setTimeout(() => {}, 0); // busy: new alerts wait for the next round
-    try {
-      const subject = `Tablora: ${batch.length === 1 ? batch[0].text : translate(language, '{count} alerts', { count: batch.length })}`;
-      await this.deliver(s, subject, `${batch.map((m) => `${time(m.at)}  ${m.text}`).join('\n')}\n`);
-      this.store.data.outbox = this.queue.filter((m) => !batch.includes(m));
-      Object.assign(this, { tries: 0, lastError: '', lastSent: Date.now(), timer: null });
-      if (this.queue.length) this.plan(this.delay);
-    } catch (e) {
-      this.lastError = e.message;
-      console.warn(`Sending e-mail failed: ${e.message}`);
-      this.plan(RETRY[Math.min(this.tries++, RETRY.length - 1)]);
+  request(s, m) {
+    if (s.format === 'json') {
+      const { at, event, recovery, tablet, message, text } = m;
+      return ['application/json', JSON.stringify({ time: new Date(at).toISOString(), event, recovery, tablet, message, text })];
     }
-    this.store.save();
+    // Encoded, because a header can only hold ASCII. A message that arrives late says when it happened.
+    const title = `=?UTF-8?B?${Buffer.from(`Tablora${m.tablet ? `: ${m.tablet}` : ''}`).toString('base64')}?=`;
+    const text = `${m.message}${Date.now() - m.at > LATE ? ` (${this.time(m.at)})` : ''}`;
+    return ['text/plain; charset=utf-8', text, { Title: title, Tags: m.recovery ? 'white_check_mark' : 'warning' }];
   }
 
-  close() {
-    clearTimeout(this.timer);
+  /** Follows no redirects, so the token only goes to this address. Errors never contain the address, because it can hold a secret too. */
+  deliver(s, m) {
+    const [type, text, extra] = this.request(s, m);
+    const body = Buffer.from(text);
+    const headers = { 'Content-Type': type, 'Content-Length': body.length, ...extra, ...(s.token && { Authorization: `Bearer ${s.token}` }) };
+    return new Promise((resolve, reject) => {
+      const signal = AbortSignal.timeout(WEBHOOK_WAIT);
+      const req = (/^https:/i.test(s.url) ? https : http).request(s.url, { method: 'POST', headers, signal, agent: false, rejectUnauthorized: !s.insecure }, (res) => {
+        const { statusCode: code } = res;
+        if (code >= 200 && code < 300) resolve();
+        else reject(new Error(`HTTP ${code}`));
+        res.on('error', () => {});
+        res.destroy(); // the content does not matter
+      });
+      req.on('error', (e) => reject(new Error(signal.aborted ? 'ETIMEDOUT' : e.code || 'ECONNRESET')));
+      req.end(body);
+    });
+  }
+
+  /** One by one, and each leaves the queue right away, so a failure halfway repeats nothing. */
+  async send(s, batch, done) {
+    for (const m of batch) {
+      await this.deliver(s, m);
+      done([m]);
+    }
   }
 }
 
 /** Watches the tablets and reports every problem once, and once more when it is over. */
 export class Alerts {
-  constructor(store, devices, mailer, settings) {
-    Object.assign(this, { store, devices, mailer, settings, started: Date.now(), unplugged: new Map(), failing: new Map() });
+  constructor(store, devices, channels, settings) {
+    Object.assign(this, { store, devices, channels, settings, started: Date.now(), unplugged: new Map(), failing: new Map() });
     devices.on('change', (id) => this.check(id));
     devices.on('removed', (id) => delete this.active[id]);
     devices.on('installFailed', (id, pkg, reason) => {
@@ -100,16 +179,21 @@ export class Alerts {
     for (const id of Object.keys(this.store.data.devices)) this.check(id);
   }
 
-  /** Alerts are stored as template with parameters; the e-mail uses the language of the server. */
-  event(msg, params, name) {
+  /**
+   * Alerts are stored as template with parameters; messages use the language of the server. `event` is the fixed name of the kind of
+   * alert for programs that receive the webhook.
+   */
+  event(msg, params, name, { event = 'other', recovery = false } = {}) {
     this.store.audit('Tablora', msg, name, params);
-    this.mailer.add((name ? `${name}: ` : '') + translate(this.settings.all.language, msg, params));
+    const message = translate(this.settings.all.language, msg, params);
+    for (const c of this.channels) c.add({ at: Date.now(), event, recovery, tablet: name ?? null, message, text: (name ? `${name}: ` : '') + message });
   }
 
   clear(id, key) {
     delete this.active[id]?.[key];
     this.store.save();
     this.devices.emit('alerts', id);
+    this.devices.emit('problem', id, key);
   }
 
   set(id, key, on, msg, params) {
@@ -118,13 +202,14 @@ export class Alerts {
     const { name } = this.store.data.devices[id];
     if (on) {
       a[key] = { at: Date.now(), msg, params };
-      this.event(msg, params, name);
+      this.event(msg, params, name, { event: key });
     } else {
       delete a[key];
-      if (msg && this.settings.all.smtp.recovery) this.event(msg, params, name);
+      if (msg) this.event(msg, params, name, { event: key, recovery: true });
     }
     this.store.save();
     this.devices.emit('alerts', id);
+    this.devices.emit('problem', id, key);
   }
 
   check(id, now = Date.now()) {
@@ -160,7 +245,7 @@ export class Alerts {
     if (s.charging) this.unplugged.delete(id);
     else if (!this.unplugged.has(id)) this.unplugged.set(id, now);
     rule('unplugged', c.alertUnpluggedMin, !s.charging && now - this.unplugged.get(id) >= c.alertUnpluggedMin * MIN, s.charging, 'not charging for {minutes} minutes', 'charging again', { minutes: c.alertUnpluggedMin });
-    rule('unlocked', c.alertUnlocked, s.unlocked === true, !s.unlocked, 'kiosk unlocked with the PIN', 'kiosk locked again');
+    rule('unlocked', c.alertUnlocked, s.unlocked === true && !s.unlockedRemotely, !s.unlocked, 'kiosk unlocked with the PIN', 'kiosk locked again');
     if (a.update) {
       const agent = a.update.params?.package === AGENT_PACKAGE;
       if (!c.alertUpdateFailed || (agent ? !this.devices.view(id).update : now - a.update.at > KEEP)) delete a.update;
@@ -169,6 +254,6 @@ export class Alerts {
 
   close() {
     clearInterval(this.timer);
-    this.mailer.close();
+    for (const c of this.channels) c.close();
   }
 }

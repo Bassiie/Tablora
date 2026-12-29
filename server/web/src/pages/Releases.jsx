@@ -7,22 +7,47 @@ import { Check, DataTable, Dim, Field, Fields, FileButton, Form, IconAction, Pag
 import { msg, size, t, when } from '../i18n.js';
 import { byName, useDb } from '../store.js';
 
-const STATUS = { running: msg('In progress'), paused: msg('Paused'), done: msg('Finished'), stopped: msg('Stopped') };
+const STATUS = { scheduled: msg('Scheduled'), running: msg('In progress'), paused: msg('Paused'), done: msg('Finished'), stopped: msg('Stopped') };
 const TABLET = { waiting: msg('Waiting'), sent: msg('Installing'), ok: msg('Installed'), failed: msg('Failed') };
+
+/** Value for a field with date and time, which works in local time. */
+const local = (at) => new Date(at - new Date(at).getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+/** When a rollout starts, and at what times of the day it installs. */
+const TimeFields = ({ r }) => (
+  <Fields>
+    <Field label={t('Start at')} name="start" type="datetime-local" required={!!r} defaultValue={r ? local(r.startAt) : ''} help={r ? undefined : t('Empty starts right away')} />
+    <Field label={t('Install daily from')} name="from" type="time" defaultValue={r?.window?.from ?? ''} help={t('Fill in both times, or leave them empty for the whole day. Time zone: {zone}.', { zone })} />
+    <Field label={t('Install daily until')} name="until" type="time" defaultValue={r?.window?.until ?? ''} />
+  </Fields>
+);
+const times = (f) => ({ startAt: f.get('start') ? new Date(f.get('start')).getTime() : null, window: { from: f.get('from'), until: f.get('until'), zone } });
 
 function Rollout({ r, devices }) {
   const all = r.order.map((id) => r.tablets[id]);
   const n = (s) => all.filter((x) => x.state === s).length;
-  const open = r.status === 'running' || r.status === 'paused';
-  const command = (action) => async () => { await api('POST', `rollouts/${r.id}/${action}`); await reload(); };
+  const scheduled = r.status === 'scheduled';
+  const open = scheduled || r.status === 'running' || r.status === 'paused';
+  const command = (action, body) => async () => { await api('POST', `rollouts/${r.id}/${action}`, body); await reload(); };
   const state = ({ state: s, reason }) => <Typography variant="body2" color={s === 'failed' ? 'error' : undefined}>{t(TABLET[s])}{reason && s !== 'ok' ? `: ${t(reason)}` : ''}</Typography>;
   return (
     <Collapsible title={`${r.package} ${r.versionName}: ${t(STATUS[r.status])}`} open={open}>
       <Typography>
-        {t('Stage {stage} of {stages}: {active} of {total} tablets. Installed: {ok}, failed: {failed}.', { stage: r.stage + 1, stages: r.stages.length, active: r.stages[r.stage], total: r.order.length, ok: n('ok'), failed: n('failed') })}
+        {scheduled ? t('Starts at {time}. The tablets are chosen at that moment; now there would be {count}.', { time: when(r.startAt), count: r.order.length }) : t('Stage {stage} of {stages}: {active} of {total} tablets. Installed: {ok}, failed: {failed}.', { stage: r.stage + 1, stages: r.stages.length, active: r.stages[r.stage], total: r.order.length, ok: n('ok'), failed: n('failed') })}
         {r.status === 'running' && r.nextAt ? ` ${t('Next stage: {time}.', { time: when(r.nextAt) })}` : ''}
+        {open && r.window ? ` ${t('New installations only between {from} and {until} ({zone}).', r.window)}` : ''}
       </Typography>
-      {open && (
+      {scheduled && (
+        <Form key={JSON.stringify([r.startAt, r.window])} onSend={(f) => command('schedule', times(f))()} ok={t('Saved')}>
+          {(busy) => <Page><TimeFields r={r} /><Row>
+            <Submit busy={busy}>{t('Change times')}</Submit>
+            <RunButton confirm={t('Start this rollout now?')} onRun={command('start')}>{t('Start now')}</RunButton>
+            <RunButton danger confirm={t('Cancel this rollout? The version stays held back until you release it.')} onRun={command('stop')}>{t('Cancel rollout')}</RunButton>
+          </Row></Page>}
+        </Form>
+      )}
+      {open && !scheduled && (
         <Row>
           {r.status === 'running' ? <RunButton onRun={command('pause')}>{t('Pause')}</RunButton> : <RunButton onRun={command('resume')}>{t('Resume and retry')}</RunButton>}
           {r.stage < r.stages.length - 1 && <RunButton onRun={command('next')}>{t('Start next stage now')}</RunButton>}
@@ -39,14 +64,14 @@ function NewRollout({ releases, onDone }) {
   const start = async (f) => {
     await api('POST', 'rollouts', {
       releaseId: f.get('release'), profileId: f.get('profile') || null, percents: f.get('percents').split(/[\s,%]+/).filter(Boolean).map(Number),
-      waitHours: Number(f.get('wait')), maxFailures: Number(f.get('fail')), first: f.getAll('first'),
+      waitHours: Number(f.get('wait')), maxFailures: Number(f.get('fail')), first: f.getAll('first'), ...times(f),
     });
     await reload();
     onDone();
   };
   return (
     <Collapsible title={t('New rollout')}>
-      <Form onSend={start} ok={t('Rollout started')}>
+      <Form onSend={start} ok={t('Rollout created')}>
         {(busy) => (
           <Page>
             <Fields>
@@ -56,12 +81,13 @@ function NewRollout({ releases, onDone }) {
               <Field label={t('Wait between stages (hours)')} name="wait" type="number" defaultValue="24" required htmlInput={{ min: 0, max: 720 }} />
               <Field label={t('Pause after more than this many failures')} name="fail" type="number" defaultValue="0" required htmlInput={{ min: 0, max: 500 }} />
             </Fields>
+            <TimeFields />
             <FormControl component="fieldset">
               <FormLabel component="legend">{t('Test tablets that go first (optional)')}</FormLabel>
               <FormGroup row>{byName(db.devices).map((d) => <Check key={d.id} name="first" value={d.id} label={d.name} />)}</FormGroup>
             </FormControl>
             <Dim small>{t('The next stage starts when at least one tablet runs the new version, none is busy and the waiting time is over. A tablet that does not come back within 30 minutes counts as failed.')}</Dim>
-            <Box><Submit busy={busy}>{t('Start rollout')}</Submit></Box>
+            <Box><Submit busy={busy}>{t('Create rollout')}</Submit></Box>
           </Page>
         )}
       </Form>
@@ -102,7 +128,8 @@ export function Releases() {
       {admin && <IconAction icon={Delete} danger label={t('Delete')} confirm={t('Delete this APK from the server?')} onRun={async () => { await api('DELETE', `releases/${r.id}`); await reload(); }} />}
     </Row>
   );
-  const usedBy = (f) => db.profiles.filter((p) => p.files?.some((x) => x.fileId === f.id)).map((p) => p.name).join(', ');
+  const shows = (config, f) => db.schema.some((s) => s.type === 'image' && config?.[s.key] === f.id);
+  const usedBy = (f) => [...db.profiles.filter((p) => p.files?.some((x) => x.fileId === f.id) || shows(p.config, f)), ...db.devices.filter((d) => shows(d.overrides, f))].map((x) => x.name).join(', ');
 
   return (
     <Page>
@@ -131,7 +158,7 @@ export function Releases() {
       {admin && (
         <Section title={t('Files for profiles')} action={<FileButton multiple loading={uploading} onFiles={addFiles}>{t('Upload file')}</FileButton>}>
           {db.files.length ? (
-            <DataTable head={[t('Name'), t('Size'), t('Uploaded'), t('Profiles'), '']} rows={byName(db.files).map((f) => ({
+            <DataTable head={[t('Name'), t('Size'), t('Uploaded'), t('Used by'), '']} rows={byName(db.files).map((f) => ({
               key: f.id,
               cells: [f.name, size(f.size), when(f.uploadedAt), usedBy(f),
                 <IconAction icon={Delete} danger label={t('Delete')} confirm={t('Delete this file from the server?')} onRun={async () => { await api('DELETE', `files/${f.id}`); await reload(); }} />],

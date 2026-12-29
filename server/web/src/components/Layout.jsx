@@ -2,13 +2,17 @@ import { useState } from 'react';
 import { AppBar, Box, Button, Drawer, IconButton, List, ListItem, ListItemButton, ListItemIcon, ListItemText, Menu, MenuItem, Toolbar, Tooltip, Typography } from '@mui/material';
 import AccountCircle from '@mui/icons-material/AccountCircle';
 import Add from '@mui/icons-material/AddCircleOutlined';
+import Assessment from '@mui/icons-material/Assessment';
+import Bolt from '@mui/icons-material/BoltOutlined';
 import Apps from '@mui/icons-material/SystemUpdate';
 import Fact from '@mui/icons-material/FactCheck';
+import Folder from '@mui/icons-material/FolderOutlined';
 import History from '@mui/icons-material/History';
 import Layers from '@mui/icons-material/Layers';
 import Logout from '@mui/icons-material/Logout';
 import MenuIcon from '@mui/icons-material/Menu';
 import People from '@mui/icons-material/People';
+import Place from '@mui/icons-material/PlaceOutlined';
 import SettingsIcon from '@mui/icons-material/Settings';
 import TabletIcon from '@mui/icons-material/TabletAndroid';
 import Translate from '@mui/icons-material/Translate';
@@ -64,8 +68,12 @@ function Navigation({ onClick }) {
   const items = [
     ['', t('Tablets'), TabletIcon, true],
     ['compliance', t('Compliance'), Fact, true],
+    ['reports', t('Reports'), Assessment, true],
     ['apps', t('Updates & apps'), Apps, may(db, 'apps')],
     ['profiles', t('Profiles'), Layers, admin],
+    ['groups', t('Groups'), Folder, admin],
+    ['areas', t('Areas'), Place, admin],
+    ['workflows', t('Workflows'), Bolt, admin],
     ['add', t('Add tablet'), Add, admin],
     ['users', t('Users'), People, admin],
     ['log', t('Log'), History, admin],

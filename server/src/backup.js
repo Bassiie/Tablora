@@ -6,6 +6,11 @@ import { promisify } from 'node:util';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { randomToken } from './store.js';
+import { intact } from './database.js';
+import { keepWipes } from './queue.js';
+import { keepScheduled } from './rollouts.js';
+import { keepWorkflows } from './workflows.js';
+import { keepAreas } from './areas.js';
 import { HttpError } from './errors.js';
 
 const scrypt = promisify(crypto.scrypt);
@@ -13,7 +18,7 @@ const MAGIC = 'TABLORA-BACKUP 1';
 /** Backups from before the new name of the product stay usable. */
 const HEADER = /^(?:TABLORA|HOMEMDM)-BACKUP 1 (.+)$/;
 const TAG = 16;
-const ENTRY = /^(db\.json|tls\/(ca|server|custom)\.(key|crt)|apks\/[\w-]{1,40}\.apk|files\/[\w-]{1,40})$/;
+const ENTRY = /^(db\.json|metrics\.db|tls\/(ca|server|custom)\.(key|crt)|apks\/[\w-]{1,40}\.apk|files\/[\w-]{1,40})$/;
 const FILE = /^(?:tablora|homemdm)-[\w-]+\.backup$/;
 const NO_WRITE = 'The server cannot write to the backup folder. In Docker: give the folder on the host to user 1000 (chown 1000 backups)';
 const BAD = 'This is not a valid backup, or the file is damaged';
@@ -23,8 +28,8 @@ const BAD = 'This is not a valid backup, or the file is damaged';
  * With a passphrase everything after the header is encrypted with AES-256-GCM.
  */
 export class Backups {
-  constructor(store, settings, tls, dir) {
-    Object.assign(this, { store, settings, tls, dir, busy: false });
+  constructor(store, database, settings, tls, dir) {
+    Object.assign(this, { store, database, settings, tls, dir, busy: false });
     fs.mkdirSync(dir, { recursive: true });
     for (const f of fs.readdirSync(dir)) if (/^(?:tablora|homemdm)-.*\.backup\.part$/.test(f)) fs.rmSync(path.join(dir, f));
     fs.rmSync(this.tmp, { recursive: true, force: true });
@@ -76,10 +81,11 @@ export class Backups {
     const apks = this.store.data.releases.map((r) => [`apks/${r.id}.apk`, this.store.apkPath(r)]);
     const files = this.store.data.files.map((f) => [`files/${f.id}`, this.store.filePath(f)]);
     const certs = this.tls ? ['ca.key', 'ca.crt', 'server.key', 'server.crt', 'custom.key', 'custom.crt'].map((f) => [`tls/${f}`, this.tls.path(f)]).filter(([, p]) => fs.existsSync(p)) : [];
+    const metrics = path.join(this.store.dir, 'metrics-copy.db');
     async function* records() {
       yield Buffer.from(`${JSON.stringify({ name: 'db.json', size: db.length })}\n`);
       yield db;
-      for (const [n, p] of [...certs, ...apks, ...files]) {
+      for (const [n, p] of [['metrics.db', metrics], ...certs, ...apks, ...files]) {
         yield Buffer.from(`${JSON.stringify({ name: n, size: fs.statSync(p).size })}\n`);
         yield* fs.createReadStream(p);
       }
@@ -102,6 +108,7 @@ export class Backups {
     }
     const part = `${file}.part`;
     try {
+      this.database.snapshot(metrics);
       const out = fs.createWriteStream(part, { mode: 0o600 });
       out.write(`${MAGIC} ${JSON.stringify(head)}\n`);
       await pipeline(records, ...steps, out);
@@ -111,6 +118,8 @@ export class Backups {
       if (e.code === 'EACCES' || e.code === 'EPERM' || e.code === 'EROFS') throw new HttpError(500, NO_WRITE, { shown: true });
       if (e.code === 'ENOSPC') throw new HttpError(507, 'The disk for backups is full');
       throw e;
+    } finally {
+      fs.rmSync(metrics, { force: true });
     }
     return name;
   }
@@ -189,6 +198,7 @@ export class Backups {
       if (!db.devices || !Array.isArray(db.releases) || !Array.isArray(db.profiles) || !db.profiles.length || !db.users?.some((u) => u.admin && u.password)) throw new Error('content');
       if (!db.releases.every((r) => names.has(`apks/${r.id}.apk`))) throw new Error('missing apk');
       if (!(db.files || []).every((f) => names.has(`files/${f.id}`))) throw new Error('missing file');
+      if (names.has('metrics.db') && !intact(path.join(this.tmp, 'metrics.db'))) throw new Error('measurements');
       return { db, names };
     } catch (e) {
       out?.destroy();
@@ -212,7 +222,16 @@ export class Backups {
           this.tls.setCustom(null);
           for (const n of names) if (n.startsWith('tls/')) move(n, this.tls.path(path.basename(n)));
         }
+        const dropped = keepWipes(db, this.store.data);
+        const unscheduled = keepScheduled(db, this.store.data);
+        const off = keepWorkflows(db, this.store.data);
+        keepAreas(db, this.store.data);
         this.store.replace(db);
+        // Backups from before 0.9 have no measurements; then the current ones stay.
+        this.database.restore(names.has('metrics.db') ? path.join(this.tmp, 'metrics.db') : null, Object.keys(this.store.data.devices));
+        for (const name of unscheduled) this.store.audit('Tablora', 'Scheduled rollout was not restored from the backup', name);
+        for (const name of off) this.store.audit('Tablora', 'Workflow was switched off after restoring the backup', name);
+        for (const name of dropped) this.store.audit('Tablora', 'Waiting factory reset was not restored from the backup', name);
         const keep = new Set(db.releases.map((r) => `${r.id}.apk`));
         for (const f of fs.readdirSync(this.store.apkDir)) if (!keep.has(f)) fs.rmSync(path.join(this.store.apkDir, f));
         const keepFiles = new Set(this.store.data.files.map((f) => f.id));

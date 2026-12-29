@@ -4,6 +4,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { randomToken, sha256 } from './store.js';
 import { HttpError } from './errors.js';
+import { checkGroups } from './groups.js';
 import { checkTotp, newSecret } from './totp.js';
 
 const scrypt = promisify(crypto.scrypt);
@@ -19,6 +20,7 @@ export const PERMISSIONS = {
   files: 'Manage files',
   apps: 'Open, install and uninstall apps',
   config: 'Change settings, including the PIN, and run diagnostics',
+  location: 'See where tablets are and were',
 };
 
 export async function hash(password, salt = crypto.randomBytes(16).toString('base64url')) {
@@ -29,11 +31,8 @@ async function verify(password, stored) {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
-export function can(user, deviceId, permission) {
-  if (user.admin) return true;
-  if (user.devices !== 'all' && !user.devices.includes(deviceId)) return false;
-  return !permission || user.permissions.includes(permission);
-}
+/** What a user may do, apart from administrators: the role decides if there is one. A role that no longer exists grants nothing. */
+export const permissionsOf = (user, roles) => (user.role ? roles.find((r) => r.id === user.role)?.permissions || [] : user.permissions);
 
 export class Auth {
   constructor(store) {
@@ -45,6 +44,15 @@ export class Auth {
 
   get users() {
     return this.store.data.users;
+  }
+
+  get roles() {
+    return this.store.data.roles;
+  }
+
+  /** For parts that do not belong to one tablet. */
+  has(user, permission) {
+    return user.admin || permissionsOf(user, this.roles).includes(permission);
   }
 
   /** `password` creates the account "admin" right away and skips the setup page; meant for tests. */
@@ -72,6 +80,14 @@ export class Auth {
     console.log(user ? `The password of "${username}" was reset` : `Password reset: there is no user "${username}"`);
   }
 
+  /** Looks up the groups of the tablet every time, so moving a tablet changes access right away. */
+  can(user, deviceId, permission) {
+    if (user.admin) return true;
+    const inGroup = () => this.store.data.devices[deviceId]?.groups.some((g) => user.groups?.includes(g));
+    if (user.devices !== 'all' && !user.devices.includes(deviceId) && !inGroup()) return false;
+    return !permission || this.has(user, permission);
+  }
+
   get needsSetup() {
     return !this.users.length;
   }
@@ -88,7 +104,7 @@ export class Auth {
   }
 
   view({ password, totp, ...u }) {
-    return { ...u, twofa: !!totp };
+    return { ...u, permissions: permissionsOf(u, this.roles), twofa: !!totp };
   }
 
   async login(ip, username, password, code) {
@@ -192,27 +208,68 @@ export class Auth {
     this.store.flush();
   }
 
-  fields({ admin, permissions, devices }) {
+  permissionList(list) {
+    if (!Array.isArray(list) || !list.every((p) => Object.hasOwn(PERMISSIONS, p))) throw new HttpError(400, 'Unknown permission');
+    return [...new Set(list)];
+  }
+
+  getRole(id) {
+    const r = this.roles.find((x) => x.id === id);
+    if (!r) throw new HttpError(404, 'Role not found');
+    return r;
+  }
+
+  saveRole(id, { name, permissions }) {
+    const r = id ? this.getRole(id) : { id: randomToken(6), permissions: [] };
+    const next = { ...r, ...(permissions !== undefined && { permissions: this.permissionList(permissions) }) };
+    if (name !== undefined || !id) {
+      next.name = typeof name === 'string' ? name.trim() : '';
+      if (!next.name) throw new HttpError(400, 'The name cannot be empty');
+      if (next.name.length > 60) throw new HttpError(400, 'The name can be at most 60 characters');
+      if (this.roles.some((x) => x !== r && x.name.toLowerCase() === next.name.toLowerCase())) throw new HttpError(409, 'This name already exists');
+    }
+    Object.assign(r, next);
+    if (!id) this.roles.push(r);
+    this.store.flush();
+    return r;
+  }
+
+  removeRole(id) {
+    const r = this.getRole(id);
+    const users = this.users.filter((u) => u.role === id);
+    if (users.length) throw new HttpError(409, 'Still in use by {names}', { params: { names: users.map((u) => u.username).join(', ') } });
+    this.store.data.roles = this.roles.filter((x) => x !== r);
+    this.store.flush();
+    return r;
+  }
+
+  fields({ admin, role, permissions, devices, groups }) {
     const out = {};
     if (admin !== undefined) {
       if (typeof admin !== 'boolean') throw new HttpError(400, 'Invalid role');
       out.admin = admin;
     }
     if (permissions !== undefined) {
-      if (!Array.isArray(permissions) || !permissions.every((p) => Object.hasOwn(PERMISSIONS, p))) throw new HttpError(400, 'Unknown permission');
-      out.permissions = [...new Set(permissions)];
+      out.permissions = this.permissionList(permissions);
+      out.role = undefined;
+    }
+    // A user has a role or own permissions, never both, so nothing old is left when the role changes or goes.
+    if (role !== undefined) {
+      out.role = role === null ? undefined : this.getRole(role).id;
+      if (out.role || !out.permissions) out.permissions = [];
     }
     if (devices !== undefined) {
       if (devices !== 'all' && !(Array.isArray(devices) && devices.every((d) => Object.hasOwn(this.store.data.devices, d)))) throw new HttpError(400, 'Unknown tablet');
       out.devices = devices;
     }
+    if (groups !== undefined) out.groups = checkGroups(this.store, groups);
     return out;
   }
 
   async create(body) {
     const username = String(body.username || '').trim().toLowerCase();
     if (!/^[a-z0-9._-]{2,40}$/.test(username)) throw new HttpError(400, 'User name: 2 to 40 letters, digits, dots or dashes');
-    const user = { id: randomToken(9), username, admin: false, permissions: [], devices: [], ...this.fields(body), password: await this.newPassword(body.password) };
+    const user = { id: randomToken(9), username, admin: false, permissions: [], devices: [], groups: [], ...this.fields(body), password: await this.newPassword(body.password) };
     if (this.users.some((u) => u.username === username)) throw new HttpError(409, 'This user name already exists');
     this.users.push(user);
     this.store.flush();

@@ -5,20 +5,24 @@ import { DialogHost, ToastHost, UploadHost } from './components/Hosts.jsx';
 import { may, useRoute, useStore } from './store.js';
 import { Account } from './pages/Account.jsx';
 import { AddTablet } from './pages/AddTablet.jsx';
+import { Areas } from './pages/Areas.jsx';
 import { AuditLog } from './pages/AuditLog.jsx';
 import { Compliance } from './pages/Compliance.jsx';
 import { Device } from './pages/device/Device.jsx';
+import { Groups } from './pages/Groups.jsx';
 import { Login } from './pages/Login.jsx';
 import { Profiles } from './pages/Profiles.jsx';
 import { Releases } from './pages/Releases.jsx';
+import { Reports } from './pages/Reports.jsx';
 import { Settings } from './pages/Settings.jsx';
 import { SetupAccount, SetupSteps } from './pages/Setup.jsx';
 import { Tablets } from './pages/Tablets.jsx';
 import { TwoFactor } from './pages/TwoFactor.jsx';
 import { Users } from './pages/Users.jsx';
+import { Workflows } from './pages/Workflows.jsx';
 
-const PAGES = { device: Device, account: Account, compliance: Compliance };
-const ADMIN_PAGES = { add: AddTablet, profiles: Profiles, users: Users, log: AuditLog, settings: Settings };
+const PAGES = { device: Device, account: Account, compliance: Compliance, reports: Reports };
+const ADMIN_PAGES = { add: AddTablet, profiles: Profiles, groups: Groups, areas: Areas, workflows: Workflows, users: Users, log: AuditLog, settings: Settings };
 
 function Page() {
   const { db } = useStore();

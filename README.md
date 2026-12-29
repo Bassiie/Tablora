@@ -10,26 +10,51 @@ One server in Docker, one app on the tablets, no cloud and no accounts elsewhere
 
 ## Features
 
+**On the tablet**
+
 - **Kiosk:** one web page, or a menu with several apps and pages. A PIN unlocks the tablet, also without a network.
-- **Remote control:** watch and operate the screen, show or speak a message, restart, and manage files.
-- **Profiles:** combine several per tablet, for example one for wifi, one for the kiosk and one for apps.
-- **Apps and updates:** install, update, hide and remove apps silently. Update the app itself over the air, in stages if you like, and
-  plan the updates of Android.
+- **Your own look and browser rules:** a background, logo and clock for the menu, allowed and blocked web addresses, and clearing browsing data.
 - **Wake up:** turn on the screen when the camera sees motion or something comes near.
-- **Home Assistant:** every tablet appears by itself as a device, through MQTT.
+- **Messages:** show or speak a text, and see whether it was read.
+
+**Managing tablets**
+
 - **Set up with a QR code** after a factory reset; no Google account needed.
-- **Keep an eye on things:** compliance rules, diagnostics, charts, a log and alerts by e-mail.
-- **Access:** user accounts with permissions per tablet, two-factor authentication and encrypted backups.
+- **Profiles:** combine several per tablet, for example one for wifi, one for the kiosk and one for apps.
+- **Groups and several tablets at once:** rename, install apps or send files for a whole selection.
+- **Apps and updates:** install, update, hide and remove apps silently. Update the app itself over the air (see [limitations](#limitations)), in stages or at a planned time, and plan the
+  updates of Android.
+- **App permissions and settings:** allow or refuse the permissions of apps, such as the camera, and fill in their settings from a distance.
+- **Restrictions and network:** turn off parts of Android, and set a VPN that is always on, a proxy, allowed wifi networks and private DNS. A tablet that
+  loses the server because of a network setting goes back by itself.
+- **Remote control:** watch and operate the screen, share the clipboard, restart, and manage files. Cover the tablet with a black screen while you work.
+
+**Keeping an eye on things**
+
+- **Compliance, diagnostics and alerts:** rules that tablets have to follow, a log, and alerts by e-mail or webhook, such as [ntfy](https://ntfy.sh).
+- **Authenticity:** the security hardware of a tablet proves that Android was not modified and the bootloader is locked. Without Google Play Services.
+- **Reports:** tablets, availability and battery, apps, compliance and the log, per group and period, also as CSV.
+- **Lost mode:** lock a lost tablet with a message, a phone number and an alarm, or erase it.
+- **Location, if you want it:** the last position of a tablet and its history. Off by default, and only for users with permission.
+
+**Automation and access**
+
+- **Workflows:** let something happen by itself, such as a message when the battery is almost empty or another profile at night.
+- **Areas:** start a workflow when a tablet enters or leaves a place, such as a building.
+- **Home Assistant:** every tablet appears by itself as a device, through MQTT.
+- **Users:** roles and permissions per tablet or group, two-factor authentication and encrypted backups.
 - **Languages:** English, Dutch, German, French and Spanish.
 
 | Control a tablet | Combine profiles |
 |---|---|
 | ![Page of a tablet](docs/images/tablet.png) | ![Profiles of a tablet](docs/images/profiles.png) |
+| **Automate with workflows** | **Reports** |
+| ![Workflows](docs/images/workflows.png) | ![Report about the tablets](docs/images/reports.png) |
 
 ## What you need
 
 - A computer, NAS or server that is always on, with Docker.
-- Tablets with Android 13 or newer that you may **reset to factory settings**. Android only gives an app full control during setup.
+- Tablets with Android 13 or newer (14 for the black screen) that you may **reset to factory settings**. Android only gives an app full control during setup.
 - To build the app: [Android Studio](https://developer.android.com/studio) and Windows with PowerShell. On Linux or macOS you can build
   with Gradle directly.
 - For Home Assistant: an MQTT broker, such as the Mosquitto add-on.
@@ -65,13 +90,17 @@ docker compose pull
 docker compose up -d
 ```
 
+Then build the app again, as described below, and install it on the tablets: many new features only work once a tablet has the new app.
+A backup of a newer server cannot be restored on an older one, so keep the backup that you made before updating. The
+[releases page](https://github.com/Bassiie/Tablora/releases) tells what changed.
+
 ### 2. Build the app
 
 Android only accepts updates that are signed with the same key, so you create your own key once:
 
 ```powershell
 .\scripts\create-key.ps1
-.\scripts\build.ps1 -VersionCode 1 -VersionName 1.0.0
+.\scripts\build.ps1 -VersionCode 1 -VersionName 0.9.0
 ```
 
 **Keep a copy of `android/release.jks` and `android/keystore.properties` somewhere safe, and never publish them.** Without this key you
@@ -85,7 +114,7 @@ Upload `dist/tablora.apk` in the web UI under **Updates & apps**. For every new 
 cd android
 keytool -genkeypair -keystore release.jks -storetype PKCS12 -alias tablora -keyalg RSA -keysize 4096 -validity 10000
 printf 'storeFile=release.jks\nstorePassword=YOUR_PASSWORD\nkeyAlias=tablora\n' > keystore.properties
-ANDROID_HOME=~/Android/Sdk ./gradlew assembleRelease -PversionCode=1 -PversionName=1.0.0
+ANDROID_HOME=~/Android/Sdk ./gradlew assembleRelease -PversionCode=1 -PversionName=0.9.0
 ```
 
 The APK ends up in `app/build/outputs/apk/release/`. This route has not been tested yet.
@@ -108,8 +137,7 @@ brightness, volume, start page, kiosk mode, reload, restart, speak, message, mot
 
 ## Documentation
 
-The [guide](docs/guide.md) covers certificates, reverse proxies, profiles, updates, the kiosk menu, compliance, alerts, backups and a
-lost password.
+The [guide](docs/guide.md) covers every feature in detail, and also certificates, reverse proxies, backups and a lost password.
 
 ## Security
 
@@ -127,6 +155,10 @@ Found a vulnerability? Please report it privately to the maintainer instead of o
 ## Limitations
 
 - Remote control gets about 3 images per second (a limit of Android) and carries no sound.
+- Location only comes from what the tablet itself can measure; many wall tablets have no GPS.
+- The authenticity check needs security hardware that Google vouches for. An emulator or a very cheap tablet does not have it.
+- On tablets with the Google Play Store, Play Protect can block an update of the app until somebody at the tablet allows it. See the
+  [guide](docs/guide.md#if-play-protect-blocks-an-update).
 - File management sees the shared storage, not the private data of other apps.
 - Camera and microphone in the web app only work if it runs over https (a browser requirement).
 - Wifi with a user name (802.1X) and client certificates are not supported.
@@ -136,7 +168,7 @@ Found a vulnerability? Please report it privately to the maintainer instead of o
 | Folder | Contents |
 |---|---|
 | `android/` | Kotlin app (Device Owner): kiosk, browser, remote control, files, updates |
-| `server/` | Node server with MQTT and a JSON file as database |
+| `server/` | Node server with MQTT and a JSON file as database, and SQLite for measurements and locations |
 | `server/web/` | Web UI, made with React and [Material UI](https://mui.com/material-ui/) and built with Vite |
 | `scripts/` | Create a key, build the app, set up a tablet over USB |
 
@@ -151,7 +183,7 @@ npm start      # https://localhost:8443, data in server/data
 To work on the web UI, keep the server running and start `npm run dev` in a second terminal. That page updates by itself after every change
 and passes requests on to the server; set `TABLORA_URL` if that is not `https://localhost:8443`.
 
-A tag such as `v0.8.5` on `main`, equal to the version in `server/package.json`, makes GitHub test, build and publish the image
+A tag such as `v0.9.0` on `main`, equal to the version in `server/package.json`, makes GitHub test, build and publish the image
 `ghcr.io/bassiie/tablora`. Changes on `develop` are tested and built, but not published.
 
 Texts of the web UI are in `server/public/i18n/`, with the English text as key; the tests check that no translation is missing. Texts of

@@ -8,7 +8,7 @@ import express from 'express';
 import QRCode from 'qrcode';
 import { WebSocketServer } from 'ws';
 import { Store, randomToken } from './store.js';
-import { Auth, PERMISSIONS, can } from './auth.js';
+import { Auth, PERMISSIONS } from './auth.js';
 import { AGENT_PACKAGE, Devices } from './devices.js';
 import { Enrollments } from './enrollment.js';
 import { HttpError } from './errors.js';
@@ -17,13 +17,20 @@ import { SCHEMA } from './schema.js';
 import { Settings } from './settings.js';
 import { Tls } from './tls.js';
 import { Backups } from './backup.js';
-import { Alerts, Mailer } from './alerts.js';
+import { Database } from './database.js';
+import { Alerts, Mailer, Webhook } from './alerts.js';
 import { QUIET, actionArgs, actionPermission, runAction } from './actions.js';
 import { ONCE, QUEUEABLE, Queue } from './queue.js';
 import { Rollouts } from './rollouts.js';
 import { Software } from './software.js';
 import { Resources } from './resources.js';
 import { History } from './history.js';
+import { Locations } from './locations.js';
+import { Groups } from './groups.js';
+import { Reports } from './reports.js';
+import { Workflows } from './workflows.js';
+import { Areas } from './areas.js';
+import { Attestation } from './attestation.js';
 import { LANGUAGES, translate } from './i18n.js';
 import { HomeAssistant, testMqtt } from './mqtt.js';
 import { forwardedHttps, fromLocalNetwork } from './network.js';
@@ -40,6 +47,7 @@ const INPUTS = new Set(['input.tap', 'input.path', 'input.key', 'input.text']);
 export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls, httpsPort = 8443, allowHttp = !useTls, mailDelay }) {
   const store = new Store(dataDir);
   const auth = new Auth(store);
+  const can = auth.can.bind(auth);
   await auth.init(adminPassword);
   const settings = new Settings(store);
   const tls = useTls ? new Tls(dataDir) : null;
@@ -49,14 +57,21 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
   const enrollments = new Enrollments(store, trust);
   const devices = new Devices(store, enrollments);
   const mailer = new Mailer(store, settings, mailDelay);
-  const alerts = new Alerts(store, devices, mailer, settings);
-  const queue = new Queue(store, devices);
-  const rollouts = new Rollouts(store, devices, (msg, params) => alerts.event(msg, params));
+  const webhook = new Webhook(store, settings, mailDelay);
+  const alerts = new Alerts(store, devices, [mailer, webhook], settings);
+  const queue = new Queue(store, devices, (msg, params, name) => alerts.event(msg, params, name, { event: 'wipe' }));
+  const rollouts = new Rollouts(store, devices, (msg, params) => alerts.event(msg, params, undefined, { event: 'rollout' }));
   const software = new Software(store, devices, rollouts);
   const { resources } = devices;
+  const groups = new Groups(store, devices);
+  const workflows = new Workflows(store, devices, queue, alerts);
   const homeAssistant = new HomeAssistant(devices, store, settings);
-  const history = new History(dataDir, devices);
-  const backups = new Backups(store, settings, tls, backupDir || path.join(dataDir, 'backups'));
+  const database = new Database(dataDir);
+  const history = new History(database, devices, dataDir);
+  const locations = new Locations(database, devices, settings);
+  const areas = new Areas(store, devices, locations, workflows);
+  const attestation = new Attestation(store, devices, settings, dataDir);
+  const backups = new Backups(store, database, settings, tls, backupDir || path.join(dataDir, 'backups'));
   const transfers = new Map();
   const app = express();
   app.disable('x-powered-by');
@@ -64,6 +79,8 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
   const applySettings = async () => {
     app.set('trust proxy', settings.all.trustProxy ? 1 : false);
     await tls?.load(settings.certNames());
+    locations.last = 0; // the number of days can be different
+    attestation.refresh();
     homeAssistant.apply().catch((e) => console.error('MQTT', e));
   };
   await applySettings();
@@ -85,7 +102,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     const host = req.hostname?.includes(':') && !req.hostname.startsWith('[') ? `[${req.hostname}]` : req.hostname;
     res.redirect(302, `https://${host}:${httpsPort}${req.originalUrl}`);
   });
-  app.use(webui());
+  app.use(webui(() => settings.all.location.map));
   const json = express.json({ limit: '256kb' });
 
   // ---------- tablet side ----------
@@ -204,14 +221,18 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
   /** The configuration contains the PIN, so it only goes to people who may change it. */
   const deviceView = (user, id) => {
     const v = devices.view(id);
+    const known = groups.visible(user);
+    v.groups = v.groups.filter((g) => known.some((x) => x.id === g));
     if (!can(user, id, 'config')) {
       delete v.config;
       delete v.overrides;
       delete v.base;
       delete v.from;
     }
+    if (!can(user, id, 'control')) delete v.messages;
     return v;
   };
+  const reports = new Reports(store, auth, groups, database, deviceView);
 
   app.post('/api/logout', (req, res) => {
     const sid = auth.sid(req);
@@ -249,14 +270,17 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     res.json({
       me: auth.view(user),
       devices: Object.keys(store.data.devices).filter((id) => can(user, id)).map((id) => deviceView(user, id)),
-      profiles: store.data.profiles.map((p) => (admin || user.permissions.includes('config') ? Resources.view(p) : { id: p.id, name: p.name })),
-      releases: admin || user.permissions.includes('apps') ? store.data.releases : [],
+      profiles: store.data.profiles.map((p) => (auth.has(user, 'config') ? Resources.view(p) : { id: p.id, name: p.name })),
+      groups: groups.visible(user),
+      releases: auth.has(user, 'apps') ? store.data.releases : [],
+      images: auth.has(user, 'config') ? resources.images() : [],
       schema: SCHEMA,
       permissions: PERMISSIONS,
       agentPackage: AGENT_PACKAGE,
       httpsUrl: settings.all.httpsUrl,
+      map: settings.all.location.map,
       ...(admin && store.data.setup && { setup: true }),
-      ...(admin && { users: auth.users.map(auth.view), enrollments: enrollments.views(), rollouts: store.data.rollouts, files: store.data.files }),
+      ...(admin && { users: auth.users.map((u) => auth.view(u)), roles: auth.roles, enrollments: enrollments.views(), rollouts: store.data.rollouts, workflows: workflows.view(), areas: areas.list, files: store.data.files }),
     });
   });
 
@@ -271,8 +295,8 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     ...settings.view(),
     tls: tls && { own: ownCert(), ca: ownCert() && !!tls.ca, custom: tls.custom && { subject: tls.custom.subject, names: tls.custom.names, validTo: tls.custom.validTo } },
     homeAssistant: homeAssistant.view(),
-    mail: { lastError: mailer.lastError, lastSent: mailer.lastSent, waiting: mailer.queue.length },
-    backupStatus: backups.status, backups: backups.list(),
+    mail: mailer.status, webhookStatus: webhook.status,
+    attestationStatus: attestation.status, backupStatus: backups.status, backups: backups.list(),
   });
   app.get('/api/settings', adminOnly, (req, res) => res.json(settingsView()));
   app.patch('/api/settings', adminOnly, json, async (req, res) => {
@@ -284,11 +308,12 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
       if (certificate) tls.checkNew(certificate, next.httpsUrl && new URL(next.httpsUrl).hostname.replace(/^\[|\]$/g, ''));
       tls.setCustom(certificate);
     }
+    const { map } = settings.all.location;
     settings.save(patch);
     await applySettings();
     log(req, 'Changed server settings', Object.keys(req.body || {}).join(', '));
     if (patch.language) devices.emit('reset'); // names in Home Assistant
-    kick((c) => mustSetup(auth.get(c.userId)));
+    kick((c) => map !== next.location.map || mustSetup(auth.get(c.userId))); // open pages fetch the overview again and follow the map
     res.json(settingsView());
   });
   app.post('/api/settings/testmail', adminOnly, json, async (req, res) => {
@@ -296,6 +321,16 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     try {
       const text = (s) => translate(settings.all.language, s);
       await mailer.deliver(smtp, `Tablora: ${text('test message')}`, `${text('The e-mail settings of Tablora work.')}\n`);
+    } catch (e) {
+      throw new HttpError(502, 'Sending failed: {reason}', { params: { reason: e.message } });
+    }
+    res.json({ ok: true });
+  });
+  app.post('/api/settings/testwebhook', adminOnly, json, async (req, res) => {
+    const next = settings.merged({ webhook: { ...req.body, enabled: true } });
+    const message = translate(settings.all.language, 'The webhook of Tablora works.');
+    try {
+      await webhook.deliver(next.webhook, { at: Date.now(), event: 'test', recovery: false, tablet: null, message, text: message });
     } catch (e) {
       throw new HttpError(502, 'Sending failed: {reason}', { params: { reason: e.message } });
     }
@@ -329,6 +364,8 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
   const restore = async (req, res, file, passphrase, source) => {
     const { username } = req.user;
     const safety = await backups.restore(file, passphrase);
+    workflows.load();
+    areas.load();
     await applySettings();
     auth.sessions.clear();
     auth.pending.clear();
@@ -374,6 +411,21 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     kick((c) => c.userId === u.id);
     res.json({ ok: true });
   });
+  app.post('/api/roles', adminOnly, json, (req, res) => {
+    const r = auth.saveRole(null, req.body || {});
+    log(req, 'Created role', r.name);
+    res.json(r);
+  });
+  app.patch('/api/roles/:id', adminOnly, json, (req, res) => {
+    const r = auth.saveRole(req.params.id, req.body || {});
+    log(req, 'Changed role', r.name);
+    kick((c) => auth.users.find((u) => u.id === c.userId)?.role === r.id);
+    res.json(r);
+  });
+  app.delete('/api/roles/:id', adminOnly, (req, res) => {
+    log(req, 'Deleted role', auth.removeRole(req.params.id).name);
+    res.json({ ok: true });
+  });
   app.post('/api/enrollments', adminOnly, json, async (req, res) => {
     const e = await enrollments.create(req.body || {}, req.user.username);
     log(req, 'Created enrollment code', e.name);
@@ -396,11 +448,84 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     res.json(Resources.view(p));
   });
   app.delete('/api/profiles/:id', adminOnly, (req, res) => {
+    workflows.checkUnused({ profile: req.params.id });
     log(req, 'Deleted profile', devices.removeProfile(req.params.id).name);
     res.json({ ok: true });
   });
 
+  /** Changing groups can take away access: those screens connect again, so the tablets disappear and watching stops. */
+  const regroup = (change) => {
+    const access = () => new Map([...uiClients].map(([ws, { sid }]) => {
+      const user = auth.user(sid);
+      return [ws, Object.keys(store.data.devices).filter((id) => user && can(user, id))];
+    }));
+    const before = access();
+    const result = change();
+    const after = access();
+    for (const [ws, ids] of before) if (ids.some((id) => !after.get(ws).includes(id))) ws.close(4003, 'permissions changed');
+    broadcast((u) => ({ type: 'groups', groups: groups.visible(u) }));
+    return result;
+  };
+  app.post('/api/groups', adminOnly, json, (req, res) => {
+    const g = regroup(() => groups.save(null, req.body || {}));
+    log(req, 'Created group', g.name);
+    res.json(g);
+  });
+  app.patch('/api/groups/:id', adminOnly, json, (req, res) => {
+    const g = regroup(() => groups.save(req.params.id, req.body || {}));
+    log(req, 'Changed group', g.name);
+    res.json(g);
+  });
+  app.delete('/api/groups/:id', adminOnly, (req, res) => {
+    workflows.checkUnused({ group: req.params.id });
+    areas.checkUnused(req.params.id);
+    log(req, 'Deleted group', regroup(() => groups.remove(req.params.id)).name);
+    res.json({ ok: true });
+  });
+
+  app.post('/api/workflows', adminOnly, json, (req, res) => {
+    const w = workflows.save(null, req.body || {}, req.user.username);
+    log(req, 'Created workflow', w.name);
+    res.json({ id: w.id });
+  });
+  app.patch('/api/workflows/:id', adminOnly, json, (req, res) => {
+    const before = workflows.get(req.params.id).enabled;
+    const w = workflows.save(req.params.id, req.body || {}, req.user.username);
+    if (before === w.enabled) log(req, 'Changed workflow', w.name);
+    else if (w.enabled) log(req, 'Switched on workflow', w.name);
+    else log(req, 'Switched off workflow', w.name);
+    res.json({ id: w.id });
+  });
+  app.delete('/api/workflows/:id', adminOnly, (req, res) => {
+    log(req, 'Deleted workflow', workflows.remove(req.params.id).name);
+    res.json({ ok: true });
+  });
+
+  /** Which tablets are in which area. Not in the overview, because this is location data. */
+  app.get('/api/areas', adminOnly, (req, res) => res.set('Cache-Control', 'no-store').json(areas.tablets()));
+  app.post('/api/areas', adminOnly, json, (req, res) => {
+    const a = areas.save(null, req.body || {});
+    log(req, 'Created area', a.name);
+    res.json(a);
+  });
+  app.patch('/api/areas/:id', adminOnly, json, (req, res) => {
+    const a = areas.save(req.params.id, req.body || {});
+    log(req, 'Changed area', a.name);
+    res.json(a);
+  });
+  app.delete('/api/areas/:id', adminOnly, (req, res) => {
+    log(req, 'Deleted area', areas.remove(req.params.id).name);
+    res.json({ ok: true });
+  });
+
   // ---------- tablets ----------
+  /** Only administrators, because a group can give users access to the tablet. */
+  app.put('/api/devices/:id/groups', adminOnly, json, (req, res) => {
+    const d = devices.get(req.params.id);
+    regroup(() => groups.assign(d.id, req.body?.groups));
+    log(req, 'Changed groups of tablet', [d.name, ...d.groups.map((g) => groups.get(g).name)].join(', '));
+    res.json(deviceView(req.user, d.id));
+  });
   app.patch('/api/devices/:id', json, (req, res) => {
     const d = allow(req, 'config');
     const { name, config, profileIds } = req.body || {};
@@ -410,9 +535,28 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     res.json(deviceView(req.user, d.id));
   });
   app.delete('/api/devices/:id', adminOnly, (req, res) => {
-    log(req, 'Deleted tablet', devices.get(req.params.id).name);
+    const d = devices.get(req.params.id);
+    // Without its enrollment the tablet would never hear that it may unlock.
+    if (d.lost) throw new HttpError(409, 'End lost mode first');
+    log(req, 'Deleted tablet', d.name);
     devices.remove(req.params.id);
     res.json({ ok: true });
+  });
+  app.put('/api/devices/:id/lost', adminOnly, json, (req, res) => {
+    const d = devices.get(req.params.id);
+    const before = d.lost;
+    devices.setLost(d.id, req.body || {}, req.user.username);
+    if (before) log(req, 'Changed lost mode', d.name);
+    else log(req, 'Turned on lost mode', d.name);
+    res.json(deviceView(req.user, d.id));
+  });
+  app.delete('/api/devices/:id/lost', adminOnly, (req, res) => {
+    const d = devices.get(req.params.id);
+    if (d.lost) {
+      devices.setLost(d.id, null);
+      log(req, 'Ended lost mode', d.name);
+    }
+    res.json(deviceView(req.user, d.id));
   });
   /** Moves a tablet to the https address; it tests the address first and otherwise stays on the old one. */
   app.post('/api/devices/:id/move', adminOnly, async (req, res) => {
@@ -428,20 +572,35 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     const permission = actionPermission(action);
     const d = allow(req, permission === 'admin' ? undefined : permission);
     if (permission === 'admin' && !req.user.admin) throw new HttpError(403, 'Administrators only');
-    const target = [d.name, req.body?.path || req.body?.package].filter(Boolean).join(', ');
+    if (action === 'releaseOwner' && d.lost) throw new HttpError(409, 'End lost mode first');
+    const duration = action === 'unlock' && Number.isInteger(req.body?.minutes) && `${req.body.minutes} min`;
+    const target = [d.name, req.body?.path || req.body?.package || duration].filter(Boolean).join(', ');
+    const message = action === 'message' && devices.messages.add(d.id, actionArgs(action, req.body), req.user.username);
     const offline = () => req.query.queue && QUEUEABLE.has(action) && !devices.conns.has(d.id);
     const enqueue = () => {
-      queue.add(d.id, action, actionArgs(action, req.body), req.user.username);
+      queue.add(d.id, action, message || actionArgs(action, req.body), req.user.username);
       log(req, 'Command queued: {command}', target, { command: action });
       res.json({ queued: true });
     };
-    if (offline()) return enqueue();
+    try {
+      if (offline()) return enqueue();
+    } catch (e) {
+      if (message) devices.messages.failed(d.id, message.id, e.message);
+      throw e;
+    }
     if (!QUIET.has(action)) log(req, 'Command: {command}', target, { command: action });
     try {
-      res.json({ data: await runAction(devices, d.id, action, req.body) });
+      const data = message ? (await devices.messages.deliver(d.id, message)) ?? null : await runAction(devices, d.id, action, req.body);
+      if (action === 'wipe') queue.confirmed(d.id, req.user.username);
+      res.json({ data });
     } catch (e) {
+      // Without confirmation a factory reset stays in the queue, even if the tablet seems connected; repeating it is safe.
+      if (action === 'wipe' && req.query.queue && (e.status === 504 || e.status === 409) && store.data.devices[d.id]) return enqueue();
       // It takes a while to notice that a tablet is gone; the command may then be lost halfway.
-      if (e.status !== 504 || ONCE.has(action) || !store.data.devices[d.id] || !offline()) throw e;
+      if (e.status !== 504 || ONCE.has(action) || !store.data.devices[d.id] || !offline()) {
+        if (message) devices.messages.failed(d.id, message.id, e.message);
+        throw e;
+      }
       enqueue();
     }
   });
@@ -543,11 +702,12 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
 
   app.post('/api/rollouts', adminOnly, json, (req, res) => {
     const r = rollouts.create(req.body || {}, req.user.username);
-    log(req, 'Started rollout', `${r.package} ${r.versionName}`);
+    if (r.status === 'scheduled') log(req, 'Scheduled rollout', `${r.package} ${r.versionName}`);
+    else log(req, 'Started rollout', `${r.package} ${r.versionName}`);
     res.json(r);
   });
-  app.post('/api/rollouts/:id/:action', adminOnly, (req, res) => {
-    const r = rollouts.control(req.params.id, req.params.action);
+  app.post('/api/rollouts/:id/:action', adminOnly, json, (req, res) => {
+    const r = rollouts.control(req.params.id, req.params.action, req.body);
     log(req, 'Rollout: {command}', `${r.package} ${r.versionName}`, { command: req.params.action });
     res.json(r);
   });
@@ -571,6 +731,29 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
   });
 
   app.get('/api/devices/:id/history', allowed(), (req, res) => res.json(history.get(req.params.id)));
+  app.get('/api/reports/:report', async (req, res) => res.json(await reports.table(req.user, req.params.report, req.query)));
+  app.get('/api/reports/:report/csv', async (req, res) => {
+    const { report } = req.params;
+    const language = LANGUAGES.includes(req.query.language) ? req.query.language : req.user.language;
+    const opened = reports.open(req.user, report, req.query);
+    log(req, 'Downloaded report', report);
+    res.set('Cache-Control', 'no-store').attachment(`tablora-${report}-${new Date().toISOString().slice(0, 10)}.csv`);
+    await pipeline(reports.csv(opened, language), res).catch((e) => {
+      if (e.code !== 'ERR_STREAM_PREMATURE_CLOSE') throw e; // the browser cancelled the download
+    });
+  });
+  app.get('/api/devices/:id/location', allowed('location'), (req, res) => {
+    const [from, to] = [req.query.from, req.query.to].map(Number);
+    if (!Number.isFinite(from) || !Number.isFinite(to)) throw new HttpError(400, 'Choose a period');
+    res.set('Cache-Control', 'no-store').json({ ...locations.view(req.params.id, from, to), areas: areas.of(req.params.id) });
+  });
+  app.delete('/api/devices/:id/location', adminOnly, (req, res) => {
+    const d = devices.get(req.params.id);
+    areas.forget(d.id);
+    locations.clear(d.id);
+    log(req, 'Deleted location history', d.name);
+    res.json({ ok: true });
+  });
   app.delete('/api/devices/:id/queue/:item', (req, res) => {
     const d = allow(req);
     const q = queue.list(d.id).find((x) => x.id === req.params.item);
@@ -585,6 +768,13 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     software.tries.clear();
     software.sync(d.id);
     await resources.sync(d.id);
+    res.json({ ok: true });
+  });
+
+  app.post('/api/devices/:id/attestation', async (req, res) => {
+    const d = allow(req, 'config');
+    await attestation.check(d.id);
+    log(req, 'Checked authenticity', d.name);
     res.json({ ok: true });
   });
 
@@ -661,7 +851,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
           watching = m.device;
           await devices.watch(m.device, ws);
         } else if (m.type === 'unwatch') stop();
-        else if (watching && INPUTS.has(m.type)) devices.cast(watching, m.type, m.args);
+        else if (watching && INPUTS.has(m.type) && can(user, watching, 'remote')) devices.cast(watching, m.type, m.args);
       } catch (e) {
         if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ type: 'error', message: e.template || e.message, params: e.params }));
       }
@@ -677,8 +867,11 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
   };
   devices.on('change', (id) => broadcast((u) => can(u, id) && { type: 'device', device: deviceView(u, id) }));
   devices.on('alerts', (id) => broadcast((u) => can(u, id) && { type: 'device', device: deviceView(u, id) }));
+  // Without the position itself: the page fetches that.
+  devices.on('located', (id) => broadcast((u) => can(u, id, 'location') && { type: 'located', tablet: id }));
   devices.on('removed', (id) => broadcast(() => ({ type: 'removed', id })));
   devices.on('rollouts', () => broadcast((u) => u.admin && { type: 'rollouts', rollouts: store.data.rollouts }));
+  devices.on('workflows', () => broadcast((u) => u.admin && { type: 'workflows', workflows: workflows.view() }));
   devices.on('frame', (id, frame) => {
     for (const v of devices.viewers.get(id) || []) {
       // Slow viewers skip images instead of falling behind.
@@ -691,26 +884,36 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
   }, 25000);
   const minute = setInterval(async () => {
     enrollments.purge();
-    history.tick();
+    try {
+      history.tick();
+      locations.tick();
+    } catch (e) {
+      console.error('Saving measurements failed', e); // a full disk, for example; the rest has to go on
+    }
+    workflows.tick();
     rollouts.tick();
+    queue.tick();
     software.syncAll();
     resources.syncAll();
+    attestation.tick();
     const r = await backups.tick();
-    if (r?.error) alerts.event('daily backup failed: {reason}', { reason: r.error });
+    if (r?.error) alerts.event('daily backup failed: {reason}', { reason: r.error }, undefined, { event: 'backup' });
   }, 60_000);
   const daily = setInterval(() => {
     tls?.load(settings.certNames()).catch((e) => console.error('Renewing the certificate failed', e));
     const days = tls?.custom && !settings.all.trustProxy && Math.floor((tls.custom.validTo - Date.now()) / 86400_000);
-    if (typeof days === 'number' && days < 14) alerts.event('the certificate of the server expires in {days} day(s)', { days: Math.max(0, days) });
+    if (typeof days === 'number' && days < 14) alerts.event('the certificate of the server expires in {days} day(s)', { days: Math.max(0, days) }, undefined, { event: 'certificate' });
   }, 24 * 3600_000);
   server.on('close', () => {
     [beat, minute, daily].forEach(clearInterval);
     alerts.close();
+    workflows.close();
     homeAssistant.close();
     httpsServer?.close();
     httpsServer?.closeAllConnections();
     wss.clients.forEach((c) => c.terminate());
     store.close();
+    database.close();
   });
-  return { server, httpsServer, store, devices, auth, enrollments, settings, mailer, alerts, backups, tls, queue, rollouts, software, resources, history, homeAssistant, applySettings };
+  return { server, httpsServer, store, database, devices, auth, enrollments, settings, mailer, webhook, alerts, backups, tls, queue, rollouts, software, resources, history, locations, workflows, areas, attestation, homeAssistant, applySettings };
 }

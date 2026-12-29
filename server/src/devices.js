@@ -1,24 +1,31 @@
 import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { isDeepStrictEqual } from 'node:util';
+import { AGENT_PACKAGE } from './appPolicy.js';
 import { randomToken, safeEqual, sha256 } from './store.js';
 import { HttpError } from './errors.js';
 import { DEFAULTS, validateCombination, validateConfig } from './schema.js';
 import { compliance } from './compliance.js';
+import { Messages } from './messages.js';
 import { Resources } from './resources.js';
+import { waiting } from './queue.js';
 import { checkIds, checkTogether, merge } from './profiles.js';
 
-export const AGENT_PACKAGE = 'nl.tablora.agent';
+export { AGENT_PACKAGE };
 const INSTALL_TIMEOUT = 15 * 60_000; // includes the download by the tablet
 const INSTALLED_SHOWN = 10 * 60_000;
 
-/** Keeps track of tablet connections and sends commands. Events: change, removed, frame, hello, applied, installFailed, installed. */
+/**
+ * Keeps track of tablet connections and sends commands. Events: change, removed, frame, hello, applied, installFailed, installed, problem,
+ * points (as sent by the tablet), location (one stored point: { at, lat, lon, accuracy }) and located (the stored points changed).
+ */
 export class Devices extends EventEmitter {
   constructor(store, enrollments) {
     super();
     this.store = store;
     this.enrollments = enrollments;
     this.resources = new Resources(store, this);
+    this.messages = new Messages(store, this);
     this.conns = new Map(); // deviceId -> { ws, pending }
     this.viewers = new Map(); // deviceId -> Set<ws>
     this.installs = new Map(); // deviceId -> { at, msg, params, ok }
@@ -68,8 +75,11 @@ export class Devices extends EventEmitter {
       config: this.config(this.get(id)),
       online: this.conns.has(id),
       secure: this.conns.has(id) ? d.secure : null,
+      lost: this.lostView(d),
+      lostEnding: !d.lost && !!d.state.lostAt,
       alerts: Object.values(this.store.data.alerts?.[id] || {}),
-      queue: queue.filter((q) => q.expiresAt > Date.now()).map(({ args, ...q }) => ({ ...q, package: args.package })),
+      messages: this.messages.view(id, queue.filter(waiting)),
+      queue: queue.filter(waiting).map(({ args, ...q }) => ({ ...q, package: args.package })),
       compliance: this.compliance(id),
       install: install && !(install.ok && Date.now() - install.at > INSTALLED_SHOWN) ? { msg: install.msg, params: install.params } : null,
       update: latest && latest.versionCode > (d.info?.versionCode || 0) ? latest : null,
@@ -97,6 +107,7 @@ export class Devices extends EventEmitter {
       info: {},
       state: {},
       profileIds: known.length ? known : ['default'],
+      groups: [...(e.groups || [])],
       overrides: {},
     };
     this.ensurePin(d);
@@ -166,12 +177,51 @@ export class Devices extends EventEmitter {
       if (before && before !== d.info.versionCode) this.installs.delete(id);
     } else if (m.type === 'state') {
       d.state = m.state || {};
+      this.syncLost(id);
     } else if (m.type === 'install') {
       this.onInstall(id, m);
+    } else if (m.type === 'message') {
+      this.messages.report(id, m);
+    } else if (m.type === 'location') {
+      this.touch(id);
+      return this.emit('points', id, m); // nothing of this shows in the view of the tablet
     } else return;
     this.touch(id);
     this.emit('change', id);
     if (m.type === 'hello') this.emit('hello', id);
+  }
+
+  /**
+   * Marks a tablet as lost, or ends that with null. This is kept as a wish instead of a command in the queue, so it never expires:
+   * the tablet reports which version it has, and gets the right one if that differs.
+   */
+  setLost(id, info, by) {
+    const d = this.get(id);
+    if (!info) delete d.lost;
+    else {
+      const { message = '', phone = '', alarm = false } = info;
+      if (typeof message !== 'string' || message.length > 1000) throw new HttpError(400, 'The message can be at most 1000 characters');
+      if (typeof phone !== 'string' || phone.length > 40 || /[\r\n]/.test(phone)) throw new HttpError(400, 'The phone number can be at most 40 characters');
+      if (typeof alarm !== 'boolean') throw new HttpError(400, 'Invalid settings');
+      const at = Math.max(Date.now(), (d.lost?.at || 0) + 1);
+      d.lost = { at, since: d.lost?.since || at, by, message: message.trim(), phone: phone.trim(), alarm };
+    }
+    this.store.flush();
+    this.syncLost(id);
+    this.emit('change', id);
+  }
+
+  syncLost(id) {
+    const { info, state, lost } = this.get(id);
+    if (!this.conns.has(id) || !info.features?.includes('lost') || (state.lostAt || 0) === (lost?.at || 0)) return;
+    const args = lost ? { on: true, at: lost.at, message: lost.message, phone: lost.phone, alarm: lost.alarm } : { on: false };
+    this.send(id, 'lost', args).catch((e) => console.warn(`[${id}] lost mode: ${e.message}`));
+  }
+
+  /** `supported` is null as long as the tablet was never connected; `confirmed` is what the tablet reported last. */
+  lostView({ lost, info, state }) {
+    if (!lost) return null;
+    return { ...lost, supported: info.versionCode ? !!info.features?.includes('lost') : null, confirmed: state.lostAt === lost.at };
   }
 
   /** Result of installing or uninstalling an app, reported by the tablet. */
@@ -221,6 +271,7 @@ export class Devices extends EventEmitter {
   setConfig(id, patch, profileIds) {
     const d = this.get(id);
     validateConfig(patch || {});
+    this.resources.checkImages(patch);
     const ids = checkIds(this.store, profileIds ?? d.profileIds);
     const profiles = ids.map((x) => this.profile(x));
     const base = { ...DEFAULTS, ...merge(profiles).config };
@@ -247,10 +298,11 @@ export class Devices extends EventEmitter {
     if (!clean) throw new HttpError(400, 'The name cannot be empty');
     const patch = Object.entries(config || {});
     validateConfig(Object.fromEntries(patch.filter(([, v]) => v !== null)));
+    this.resources.checkImages(config);
     const p = id ? this.profile(id) : { id: randomToken(6), config: {} };
     const next = Object.fromEntries(Object.entries({ ...p.config, ...config }).filter(([k, v]) => Object.hasOwn(DEFAULTS, k) && v !== null));
-    validateCombination({ ...DEFAULTS, ...next });
     const draft = { ...p, name: clean, config: next, ...this.resources.read(resources, p) };
+    validateCombination({ ...DEFAULTS, ...next }, draft.wifi);
     const users = id ? Object.values(this.store.data.devices).filter((d) => d.profileIds.includes(id)) : [];
     for (const x of [...users, ...this.enrollments.views().filter((e) => e.profileIds.includes(id))]) {
       const profiles = x.profileIds.flatMap((i) => (i === id ? draft : this.store.data.profiles.find((q) => q.id === i) || []));

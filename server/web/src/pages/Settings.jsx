@@ -19,7 +19,7 @@ function General({ s, save }) {
       <Form ok={t('Saved')} onSend={(f) => save({ language: f.get('language'), require2fa: f.has('require2fa') })}>
         {(busy) => (
           <Page>
-            <Fields><Field label={t('Language of e-mails and names in Home Assistant')} name="language" defaultValue={s.language} options={Object.entries(LANGUAGES)} /></Fields>
+            <Fields><Field label={t('Language of alerts and names in Home Assistant')} name="language" defaultValue={s.language} options={Object.entries(LANGUAGES)} /></Fields>
             <Check label={t('Two-factor authentication mandatory for all users')} name="require2fa" defaultChecked={s.require2fa} />
             <Row><Submit busy={busy}>{t('Save')}</Submit><Button href="#/setup">{t('Open the setup again')}</Button></Row>
           </Page>
@@ -59,8 +59,82 @@ function Mail({ s, save }) {
               <Submit busy={busy}>{t('Save')}</Submit>
               <RunButton ok={t('Test message sent')} onRun={() => api('POST', 'settings/testmail', read(new FormData(form.current)))}>{t('Send test message')}</RunButton>
             </Row>
-            <Dim small>{t('What you get alerts about is set per profile or tablet, under E-mail alerts.')}{s.mail.lastSent ? ` ${t('Last sent: {time}.', { time: when(s.mail.lastSent) })}` : ''}</Dim>
+            <Dim small>{t('What you get alerts about is set per profile or tablet, under Alerts.')}{s.mail.lastSent ? ` ${t('Last sent: {time}.', { time: when(s.mail.lastSent) })}` : ''}</Dim>
             {s.mail.lastError && <Note severity="error">{t('Sending failed: {reason}', { reason: s.mail.lastError })}. {t('{count} message(s) wait for another attempt.', { count: s.mail.waiting })}</Note>}
+          </Page>
+        )}
+      </Form>
+    </Section>
+  );
+}
+
+function Webhook({ s, save }) {
+  const w = s.webhook, st = s.webhookStatus;
+  const form = useRef(null);
+  const read = (f) => ({
+    url: f.get('url').trim(), format: f.get('format'), insecure: f.has('insecure'), recovery: f.has('recovery'),
+    ...(f.has('clear') ? { token: '' } : f.get('token') && { token: f.get('token').trim() }),
+  });
+  return (
+    <Section title={t('Alerts to a webhook')}>
+      <Form ref={form} ok={t('Saved')} onSend={(f) => save({ webhook: { enabled: f.has('enabled'), ...read(f) } })}>
+        {(busy) => (
+          <Page>
+            <Check label={t('Webhook on')} name="enabled" defaultChecked={w.enabled} />
+            <Fields>
+              <Field label={t('Address of the webhook')} name="url" type="url" defaultValue={w.url} placeholder="https://ntfy.example.com/topic" autoComplete="off" htmlInput={{ maxLength: 2000 }} help={t('Every alert is sent here with POST. An address in your own network works too.')} />
+              <Field label={t('Format')} name="format" defaultValue={w.format} options={[['json', t('JSON, for example for Home Assistant')], ['ntfy', 'ntfy']]} />
+              <Field label={t('Token')} name="token" type="password" autoComplete="new-password" placeholder={w.tokenSet ? kept() : ''} help={t('Only if the receiver asks for a token (Authorization: Bearer)')} />
+            </Fields>
+            <div>
+              <Check label={t('Also send a message when a problem is over')} name="recovery" defaultChecked={w.recovery} />
+              <Check label={t('Do not check the certificate of the receiver')} name="insecure" defaultChecked={w.insecure} />
+              {w.tokenSet && <Check label={t('Remove the token')} name="clear" />}
+            </div>
+            <Row>
+              <Submit busy={busy}>{t('Save')}</Submit>
+              <RunButton ok={t('Test message sent')} onRun={() => api('POST', 'settings/testwebhook', read(new FormData(form.current)))}>{t('Send test message')}</RunButton>
+            </Row>
+            <Dim small>{t('What you get alerts about is set per profile or tablet, under Alerts.')}{st.lastSent ? ` ${t('Last sent: {time}.', { time: when(st.lastSent) })}` : ''}</Dim>
+            {st.lastError && <Note severity="error">{t('Sending failed: {reason}', { reason: st.lastError })}. {t('{count} message(s) wait for another attempt.', { count: st.waiting })}</Note>}
+          </Page>
+        )}
+      </Form>
+    </Section>
+  );
+}
+
+function Location({ s, save }) {
+  const l = s.location;
+  return (
+    <Section title={t('Location')}>
+      <Form ok={t('Saved')} onSend={async (f) => {
+        await save({ location: { days: Number(f.get('days')), map: f.has('map') } });
+        if (f.has('map') !== l.map) window.location.reload(); // the browser only allows the map in a page that was loaded with it
+      }}>
+        {(busy) => (
+          <Page>
+            <Fields><Field label={t('Keep locations for (days)')} name="days" type="number" defaultValue={l.days} required help={t('Older locations are deleted, also after lowering this.')} htmlInput={{ min: 1, max: 3650 }} /></Fields>
+            <Check label={t('Show locations on a map')} name="map" defaultChecked={l.map} help={t('The browser then gets the map from openstreetmap.org. That organization sees the IP address of the browser, the address of this server and which part of the map is shown, so roughly where your tablets are. Without the map nothing is requested.')} />
+            <div><Submit busy={busy}>{t('Save')}</Submit></div>
+          </Page>
+        )}
+      </Form>
+    </Section>
+  );
+}
+
+function Authenticity({ s, save }) {
+  const { revocation } = s.attestation, st = s.attestationStatus;
+  return (
+    <Section title={t('Authenticity')}>
+      <Form ok={t('Saved')} onSend={(f) => save({ attestation: { revocation: f.has('revocation') } })}>
+        {(busy) => (
+          <Page>
+            <Check label={t('Check for revoked keys')} name="revocation" defaultChecked={revocation} help={t('Tablets prove with a secret key that they are unmodified. If such a key leaks, others can forge that proof, and Google puts the key on a public list. With this on, the server fetches that list from Google (android.googleapis.com) once a day. Google then sees the IP address of the server, but nothing about your tablets. With this off, a proof with a leaked key is accepted.')} />
+            {revocation && <Dim small>{st.at ? t('List of {time}, with {count} keys.', { time: when(st.at), count: st.count }) : t('The list has not been fetched yet.')}</Dim>}
+            {revocation && st.error && <Note severity="warning">{t('Fetching the list failed: {reason}', { reason: st.error })}. {st.at ? t('The older list stays in use.') : t('Until then revoked keys are not noticed.')}</Note>}
+            <div><Submit busy={busy}>{t('Save')}</Submit></div>
           </Page>
         )}
       </Form>
@@ -149,6 +223,9 @@ export function Settings() {
       <ServerPanel key={key('server')} s={s} done={done('server')} />
       <HomeAssistantPanel key={key('ha')} s={s} done={done('ha')} />
       <Mail key={key('mail')} s={s} save={save('mail')} />
+      <Webhook key={key('webhook')} s={s} save={save('webhook')} />
+      <Location key={key('location')} s={s} save={save('location')} />
+      <Authenticity key={key('attestation')} s={s} save={save('attestation')} />
       <Section title={t('Backup')}>
         <Backup key={key('backup')} s={s} save={save('backup')} />
         <BackupList s={s} refresh={refresh} />

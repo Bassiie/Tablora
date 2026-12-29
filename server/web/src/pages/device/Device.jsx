@@ -7,6 +7,8 @@ import { Apps } from './Apps.jsx';
 import { Config } from './Config.jsx';
 import { Diagnostics } from './Diagnostics.jsx';
 import { Files } from './Files.jsx';
+import { Location } from './Location.jsx';
+import { LostNotes } from './Lost.jsx';
 import { Overview } from './Overview.jsx';
 import { Screen } from './Screen.jsx';
 
@@ -28,6 +30,7 @@ function Head({ d }) {
         <Typography variant="h5" component="h1" sx={{ display: 'flex', alignItems: 'center', overflowWrap: 'anywhere' }}><Dot on={up} />{d.name}</Typography>
         <Dim>{up ? t('Online') : t('Offline, last seen {time}', { time: when(d.lastSeen) })}</Dim>
       </Row>
+      <LostNotes d={d} />
       {d.install && <Note>{t(d.install.msg, d.install.params)}</Note>}
       {d.alerts.map((a, i) => <Note key={i} severity="error">{t(a.msg ?? a.text, a.params)} ({t('since {time}', { time: when(a.at) })})</Note>)}
       {d.compliance?.length > 0 && (
@@ -36,8 +39,11 @@ function Head({ d }) {
         </Note>
       )}
       {d.queue.map((q) => (
-        <Note key={q.id} action={<NoteButton ok={t('Cancelled')} onRun={() => api('DELETE', `devices/${d.id}/queue/${q.id}`)}>{t('Cancel')}</NoteButton>}>
-          {t('In the queue:')} {t(COMMANDS[q.action] || q.action)}{q.package ? ` ${q.package}` : ''}, {q.by}, {when(q.at)}
+        <Note key={q.id} severity={q.action === 'wipe' ? 'warning' : undefined} action={(q.action !== 'wipe' || db.me.admin) && <NoteButton ok={t('Cancelled')} confirm={q.action === 'wipe' && (q.confirmedAt ? t('{name} has already confirmed the factory reset, so it may no longer be possible to stop it. Take it off the list and no longer check whether it succeeded?', { name: d.name }) : t('Cancel the factory reset of {name}? The tablet will then not be erased.', { name: d.name }))} onRun={() => api('DELETE', `devices/${d.id}/queue/${q.id}`)}>{t('Cancel')}</NoteButton>}>
+          {q.confirmedAt
+            ? t('The tablet confirmed the factory reset at {time}. If it connects again after this, it was not erased; you then get a warning and it is tried again.', { time: when(q.confirmedAt) })
+            : <>{t('In the queue:')} {t(COMMANDS[q.action] || q.action)}{q.package ? ` ${q.package}` : ''}, {q.by}, {when(q.at)}</>}
+          {q.action === 'wipe' && !q.confirmedAt && `. ${t('Waits without an end date until the tablet is erased.')}`}{q.error && ` ${t('Last attempt failed: {reason}', { reason: t(q.error) })}`}
         </Note>
       ))}
       {up && d.state.motionError && <Note severity="warning">{t('Motion detection does not work:')} {t(d.state.motionError)}</Note>}
@@ -49,7 +55,10 @@ function Head({ d }) {
       {up && !d.info.remote && <Note severity="warning">{t('The accessibility service is off, so the remote screen does not work. Turn it on in the Android settings under Accessibility, or from the admin menu after unlocking.')}</Note>}
       {up && d.state.setupDone === false && <Note severity="warning">{t('Permissions still have to be granted on the tablet. Kiosk mode starts after that.')}</Note>}
       {up && d.state.unlocked && (
-        <Note severity="warning" action={config && <NoteButton ok={t('Locked')} onRun={() => act(d.id, 'relock')}>{t('Lock again')}</NoteButton>}>{t('The kiosk was unlocked on the tablet with the PIN.')}</Note>
+        <Note severity="warning" action={config && <NoteButton ok={t('Locked')} onRun={() => act(d.id, 'relock')}>{t('Lock again')}</NoteButton>}>
+          {d.state.unlockedRemotely ? t('The kiosk was unlocked remotely.') : t('The kiosk was unlocked on the tablet with the PIN.')}
+          {d.state.relockAt > 0 && ` ${t('It locks again at {time}.', { time: when(d.state.relockAt) })}`}
+        </Note>
       )}
     </Stack>
   );
@@ -62,7 +71,7 @@ export function Device() {
   if (!d) return <Page><Typography>{t('This tablet no longer exists.')}</Typography><Box><Button href="#/">{t('Tablets')}</Button></Box></Page>;
   const tabs = [
     ['overview', t('Overview'), null, Overview], ['screen', t('Screen'), 'remote', Screen], ['files', t('Files'), 'files', Files],
-    ['apps', t('Apps'), 'apps', Apps], ['diagnostics', t('Diagnostics'), null, Diagnostics], ['settings', t('Settings'), 'config', Config],
+    ['apps', t('Apps'), 'apps', Apps], ['location', t('Location'), 'location', Location], ['diagnostics', t('Diagnostics'), null, Diagnostics], ['settings', t('Settings'), 'config', Config],
   ].filter(([, , need]) => !need || may(db, need));
   const [tab, , , Shown] = tabs.find(([k]) => k === wanted) || tabs[0];
   return (

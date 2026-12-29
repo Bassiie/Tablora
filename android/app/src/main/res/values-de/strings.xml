@@ -4,7 +4,9 @@
     <string name="channel">Verwaltung</string>
     <string name="active">Tablora ist aktiv</string>
     <string name="motion_active">Bewegungserkennung ist aktiv</string>
+    <string name="location_active">Ihre Organisation kann sehen, wo dieses Tablet ist</string>
     <string name="being_watched">Ein Administrator sieht diesen Bildschirm</string>
+    <string name="black_screen">Ein Administrator arbeitet an diesem Tablet</string>
     <string name="step_remote">Fernzugriff: \"Tablora Fernzugriff\" einschalten</string>
     <string name="step_files">Dateiverwaltung erlauben</string>
     <string name="step_orientation">Feste Ausrichtung erlauben</string>
@@ -27,10 +29,16 @@
     <string name="cancel">Abbrechen</string>
     <string name="close">Schließen</string>
     <string name="reload">Seite neu laden</string>
+    <string name="back">Zurück</string>
+    <string name="forward">Vorwärts</string>
     <string name="to_start">Zum Startbildschirm</string>
     <string name="unlock">Kiosk entsperren</string>
     <string name="relock">Kiosk wieder sperren</string>
     <string name="android_settings">Android-Einstellungen</string>
     <string name="start_page">Startseite</string>
     <string name="launcher_empty">Für dieses Menü wurden noch keine Apps gewählt.</string>
+    <string name="lost_title">Dieses Tablet wurde verloren</string>
+    <string name="lost_call">Bitte rufen Sie %1$s an</string>
+    <string name="messages">Nachrichten</string>
+    <string name="message_title">Nachricht vom Administrator</string>
 </resources>

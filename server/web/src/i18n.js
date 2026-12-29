@@ -13,14 +13,16 @@ export async function setLanguage(code) {
 }
 
 const look = (s) => (Object.hasOwn(words, s) ? words[s] : s);
-/** Translates and fills in {name}; {$name} is itself translated first. */
-export const t = (text, params = {}) => look(String(text ?? '')).replace(/\{(\$?\w+)\}/g, (all, k) => (params[k] === undefined ? all : k[0] === '$' ? look(String(params[k])) : String(params[k])));
+/** Translates and fills in {name}; {$name} is itself translated first, and can use the other parameters. */
+export const t = (text, params = {}) => look(String(text ?? '')).replace(/\{(\$?\w+)\}/g, (all, k) => (params[k] === undefined ? all : k[0] === '$' ? t(params[k], { ...params, [k]: undefined }) : String(params[k])));
 /** Marks a text that is translated later with t(), so that the tests find it. */
 export const msg = (text) => text;
 
 const locale = () => { const { language } = getState(); return language === 'en' ? 'en-GB' : language; };
 export const when = (at) => (at ? new Date(at).toLocaleString(locale(), { dateStyle: 'short', timeStyle: 'short' }) : t('never'));
 export const day = (at) => new Date(at).toLocaleDateString(locale(), { weekday: 'short', day: 'numeric' });
+/** Name of a day of the week; 1 is Monday. */
+export const weekday = (n, style = 'long') => new Date(2024, 0, n).toLocaleDateString(locale(), { weekday: style });
 export const size = (n) => {
   if (n == null) return '';
   const u = ['B', 'kB', 'MB', 'GB', 'TB'];

@@ -6,16 +6,21 @@ const DEFAULTS = {
   language: 'en', httpsUrl: '', httpUrl: '', names: [], require2fa: false, trustProxy: false,
   mqtt: { enabled: false, host: '', port: 1883, tls: false, insecure: false, user: '', password: '' },
   smtp: { enabled: false, host: '', port: 587, security: 'starttls', insecure: false, user: '', password: '', from: '', to: [], recovery: true },
+  webhook: { enabled: false, url: '', format: 'json', token: '', insecure: false, recovery: true },
   backup: { enabled: true, time: '03:30', keep: 14, passphrase: '' },
+  location: { days: 30, map: false },
+  attestation: { revocation: false },
 };
-const GROUPS = ['mqtt', 'smtp', 'backup'];
-const SECRETS = [['mqtt', 'password'], ['smtp', 'password'], ['backup', 'passphrase']];
+const GROUPS = ['mqtt', 'smtp', 'webhook', 'backup', 'location', 'attestation'];
+const SECRETS = [['mqtt', 'password'], ['smtp', 'password'], ['webhook', 'token'], ['backup', 'passphrase']];
 
 const text = (max) => (v) => typeof v === 'string' && v.length <= max && !/[\r\n]/.test(v);
 const bool = (v) => typeof v === 'boolean';
 const int = (a, b) => (v) => Number.isInteger(v) && v >= a && v <= b;
 const mail = (v) => typeof v === 'string' && /^[^\s@<>,;"]+@[^\s@<>,;"]+$/.test(v) && v.length < 255;
 const origin = (scheme) => (v) => v === '' || (typeof v === 'string' && new RegExp(`^${scheme}://[^\\s'"/?#@]+$`).test(v) && URL.canParse(v));
+/** Without a name and password in it: those belong in the token, which is kept secret. */
+const webAddress = (v) => v === '' || (typeof v === 'string' && v.length <= 2000 && /^https?:\/\/[^\s]+$/i.test(v) && URL.canParse(v) && !new URL(v).username && !new URL(v).password);
 const RULES = {
   language: [(v) => LANGUAGES.includes(v), 'Language'],
   httpsUrl: [origin('https'), 'Address with https, for example https://192.168.1.10:8443'],
@@ -34,10 +39,16 @@ const RULES = {
     user: [text(255), 'User name'], password: [text(500), 'Password'], from: [(v) => v === '' || mail(v), 'Sender'],
     to: [(v) => Array.isArray(v) && v.length <= 20 && v.every(mail), 'Recipients'], recovery: [bool, 'Recovery messages'],
   },
+  webhook: {
+    enabled: [bool, 'Webhook on'], url: [webAddress, 'Address of the webhook'], format: [(v) => ['json', 'ntfy'].includes(v), 'Format'],
+    token: [(v) => typeof v === 'string' && /^[\x21-\x7e]{0,500}$/.test(v), 'Token'], insecure: [bool, 'Certificate check'], recovery: [bool, 'Recovery messages'],
+  },
   backup: {
     enabled: [bool, 'Daily backup'], time: [(v) => /^([01]\d|2[0-3]):[0-5]\d$/.test(v), 'Time'],
     keep: [int(1, 365), 'Number to keep'], passphrase: [(v) => v === '' || (text(200)(v) && v.length >= 8), 'Passphrase of at least 8 characters'],
   },
+  location: { days: [int(1, 3650), 'Keep locations for (days)'], map: [bool, 'Show locations on a map'] },
+  attestation: { revocation: [bool, 'Check for revoked keys'] },
 };
 
 function check(rules, patch) {
@@ -79,6 +90,9 @@ export class Settings {
     // Otherwise someone could have the stored password sent to a server of their own.
     if (moved('smtp')) throw new HttpError(400, 'Enter the SMTP password again for a different server');
     if (moved('mqtt')) throw new HttpError(400, 'Enter the MQTT password again for a different broker');
+    const site = (x) => x.webhook.url && new URL(x.webhook.url).origin;
+    if (patch.webhook && patch.webhook.token === undefined && s.webhook.token && site(next) !== site(s)) throw new HttpError(400, 'Enter the token of the webhook again for a different address');
+    if (next.webhook.enabled && !next.webhook.url) throw new HttpError(400, 'Fill in the address of the webhook');
     if (next.mqtt.enabled && !next.mqtt.host) throw new HttpError(400, 'Fill in the address of the MQTT broker');
     if (next.smtp.enabled && !(next.smtp.host && next.smtp.from && next.smtp.to.length)) throw new HttpError(400, 'Fill in the server, the sender and at least one recipient');
     return next;
