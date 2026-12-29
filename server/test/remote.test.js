@@ -61,3 +61,22 @@ test('black screen: only with the permission for the remote screen, and never qu
   assert.equal((await watcher('POST', `${url}?queue=1`, { on: true })).status, 409);
   await s.stop();
 });
+
+test('clipboard: needs the permission, checks the text and keeps it out of everything that is stored', async () => {
+  const s = await start((m) => (m.cmd === 'clipboard.get' ? { ok: true, data: 'from-tablet-secret' } : { ok: true }));
+  const url = `devices/${s.id}/actions/clipboard`;
+  const watcher = await s.user('watcher', ['remote']);
+  const other = await s.user('other', ['control', 'config', 'files']);
+  assert.equal((await other('POST', `${url}.get`)).status, 403);
+  assert.equal((await other('POST', `${url}.set`, { text: 'x' })).status, 403);
+  for (const text of [undefined, '', 5, 'x'.repeat(50_001)]) assert.equal((await watcher('POST', `${url}.set`, { text })).status, 400);
+  const text = `  to-tablet-secret\nén 😀 ${'€'.repeat(40_000)}`;
+  assert.equal((await watcher('POST', `${url}.set`, { text })).status, 200);
+  assert.deepEqual(s.got.filter((m) => m.cmd === 'clipboard.set').map((m) => m.args), [{ text }], 'exactly as typed');
+  assert.deepEqual((await watcher('POST', `${url}.get`)).body, { data: 'from-tablet-secret' });
+  const stored = JSON.stringify(s.store.data) + JSON.stringify((await s.admin('GET', 'overview')).body);
+  assert.ok(!/(from|to)-tablet-secret/.test(stored));
+  assert.ok(stored.includes('clipboard.get') && stored.includes('watcher'), 'the use itself is in the log');
+  assert.equal((await s.admin('GET', 'overview')).body.devices[0].config.remoteClipboard, false, 'off by default');
+  await s.stop();
+});

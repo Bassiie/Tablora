@@ -18,6 +18,10 @@ const pkg = (v) => {
   if (!/^[\w.]+$/.test(v || '')) throw new HttpError(400, 'Invalid package name');
   return v;
 };
+const clip = (v) => {
+  if (typeof v !== 'string' || !v || v.length > 50_000) throw new HttpError(400, 'Enter a text of at most {max} characters', { params: { max: 50000 } });
+  return v;
+};
 const httpUrl = (v) => {
   if (!/^https?:\/\/\S+$/i.test(v || '')) throw new HttpError(400, 'Only http(s) addresses are allowed');
   return v;
@@ -30,6 +34,8 @@ export const ACTIONS = {
   home: ['control', none],
   screen: ['control', (a) => ({ on: a.on === true })],
   'screen.black': ['remote', (a) => ({ on: a.on === true })], // only while someone is watching
+  'clipboard.get': ['remote', none],
+  'clipboard.set': ['remote', (a) => ({ text: clip(a.text) })],
   brightness: ['control', (a) => ({ value: pct(a.value) })],
   volume: ['control', (a) => ({ value: pct(a.value) })],
   speak: ['control', (a) => ({ text: text(a.text) })],
