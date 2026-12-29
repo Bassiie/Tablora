@@ -9,7 +9,7 @@ import { compliance } from './compliance.js';
 import { Messages } from './messages.js';
 import { Resources } from './resources.js';
 import { waiting } from './queue.js';
-import { activeIds, checkIds, checkTogether, merge } from './profiles.js';
+import { activeIds, checkIds, checkTogether, fallbackIds, merge } from './profiles.js';
 import { checkGroups } from './groups.js';
 import { cleanInfo, cleanState } from './tabletData.js';
 import { TabletKeys } from './tabletKeys.js';
@@ -148,7 +148,7 @@ export class Devices extends EventEmitter {
       lastSeen: null,
       info: {},
       state: {},
-      profileIds: known.length ? known : ['default'],
+      profileIds: known.length ? known : fallbackIds(this.store),
       groups: [...(e.groups || [])],
       overrides: {},
     };
@@ -359,7 +359,7 @@ export class Devices extends EventEmitter {
       for (const d of Object.values(data.devices)) {
         if (!tablets || tablets.includes(d.id) === d.profileIds.includes(draft.id)) continue;
         const rest = d.profileIds.filter((x) => x !== draft.id);
-        if (!tablets.includes(d.id)) d.profileIds = rest.length ? rest : ['default'];
+        if (!tablets.includes(d.id)) d.profileIds = rest.length ? rest : fallbackIds(this.store);
         else d.profileIds = draft.id === 'default' ? [...rest, 'default'] : [draft.id, ...rest];
       }
       return draft;
@@ -374,11 +374,24 @@ export class Devices extends EventEmitter {
   }
 
   removeProfile(id) {
-    if (id === 'default') throw new HttpError(409, 'The default profile cannot be removed');
     const p = this.profile(id);
+    if (id === 'default') return this.removeDefault(p);
     const users = [...this.store.data.groups.filter((g) => p.groups?.includes(g.id)), ...Object.values(this.store.data.devices).filter((d) => d.profileIds.includes(id))];
     if (users.length) throw new HttpError(409, 'Still in use by {names}', { params: { names: users.map((d) => d.name).join(', ') } });
     this.store.data.profiles = this.store.data.profiles.filter((x) => x !== p);
+    this.store.flush();
+    return p;
+  }
+
+  /** Tablets get the default profile by themselves, so it is also taken off them. A tablet without any profile follows the standard settings. */
+  removeDefault(p) {
+    const without = (ids) => ids.filter((x) => x !== p.id);
+    this.reassign(() => {
+      const { data } = this.store;
+      data.profiles = data.profiles.filter((x) => x !== p);
+      for (const d of Object.values(data.devices)) d.profileIds = without(d.profileIds);
+    });
+    for (const e of this.enrollments.list) e.profileIds = without(e.profileIds);
     this.store.flush();
     return p;
   }

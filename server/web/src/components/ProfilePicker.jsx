@@ -26,6 +26,7 @@ export function ProfilePicker({ ids, onChange, d }) {
   return (
     <Box ref={box}>
       <Typography variant="body2" color="textSecondary">{t('Profiles')}</Typography>
+      {!ids.length && !through.length && <Dim small>{t('No profile: the standard settings apply.')}</Dim>}
       <List dense disablePadding sx={{ mb: 1 }}>
         {ids.map((id, i) => {
           const name = db.profiles.find((p) => p.id === id)?.name || '';
@@ -34,7 +35,7 @@ export function ProfilePicker({ ids, onChange, d }) {
               <ListItemText primary={db.me.admin ? <Link href={`#/profiles/${id}`}>{name}</Link> : name} />
               <IconAction icon={ArrowUpward} label={t('Move {name} up', { name })} disabled={!i} onClick={() => move(id, -1)} />
               <IconAction icon={ArrowDownward} label={t('Move {name} down', { name })} disabled={i === ids.length - 1} onClick={() => move(id, 1)} />
-              <IconAction icon={Close} label={t('Remove {name}', { name })} disabled={ids.length === 1} onClick={() => onChange(ids.filter((x) => x !== id))} />
+              <IconAction icon={Close} label={t('Remove {name}', { name })} disabled={ids.length === 1 && db.profiles.some((p) => p.id === 'default')} onClick={() => onChange(ids.filter((x) => x !== id))} />
             </ListItem>
           );
         })}

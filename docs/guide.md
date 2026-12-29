@@ -85,6 +85,8 @@ forged afterwards, so recording them now is of no use.
   change is refused.
 - **Which one wins:** first the profiles of the tablet itself, then those of its groups in the order of the list under Profiles, and the default profile
   last. If you move the default profile up in the list of a tablet, the groups come after it.
+- **Deleting the default profile** also takes it off the tablets and the open codes that have it. After that a tablet can be without a profile; the
+  standard settings then apply, and it keeps a PIN. The default profile does not come back by itself, and a new profile with that name is an ordinary one.
 - **Groups** bring tablets together, for example per floor. A tablet can be in several. Under Tablets you can filter by group and then select
   everything that is shown. A user can get access to a group instead of separate tablets: access then follows the tablets that are put
   into the group or taken out of it, right away. That is why only administrators change groups. Settings come

@@ -1,5 +1,6 @@
-import { Suspense, lazy, useEffect } from 'react';
+import { Suspense, lazy, useEffect, useRef } from 'react';
 import { Box, CircularProgress } from '@mui/material';
+import { reload } from './api.js';
 import { Layout } from './components/Layout.jsx';
 import { DialogHost, ToastHost, UploadHost } from './components/Hosts.jsx';
 import { may, useRoute, useStore } from './store.js';
@@ -39,6 +40,13 @@ function Page() {
   const { db } = useStore();
   const [name = '', part] = useRoute();
   useEffect(() => { window.scrollTo(0, 0); }, [name, name === 'device' || part]);
+  // Changes come in by themselves, but not if a proxy blocks that connection.
+  const last = useRef(name);
+  useEffect(() => {
+    if (last.current === name) return;
+    last.current = name;
+    reload().catch(() => {});
+  }, [name]);
   const Shown = PAGES[name] || (name === 'apps' && may(db, 'apps') && Releases) || (db.me.admin && ADMIN_PAGES[name]) || Tablets;
   return <Suspense fallback={<Loading />}><Shown /></Suspense>;
 }
