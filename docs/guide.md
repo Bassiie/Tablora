@@ -30,7 +30,7 @@ Back to the [README](../README.md).
 - **Users** get permissions per part (control, screen, files, apps, settings) and per tablet. Only administrators manage users,
   profiles, new tablets, rollouts and uploads, and only they can erase a tablet.
 - The **log** shows who did what. **Two-factor authentication** is turned on under **Account** and can be made mandatory under Settings.
-- **Languages:** English, Dutch, German, French and Spanish, chosen per user at the top of the page. The language of e-mails and of
+- **Languages:** English, Dutch, German, French and Spanish, chosen per user at the top of the page. The language of alerts and of
   names in Home Assistant is set under Settings. Texts on the tablet itself follow the language of Android.
   The texts are in `server/public/i18n/`; the English text is the key. A new file there needs an entry in `LANGUAGES` in
   `web/src/i18n.js`.
@@ -94,18 +94,55 @@ lost mode brings back the previous situation. Remote screen, restart and factory
   while the reset is waiting, because it can then no longer connect. After restoring a backup only a reset that was waiting on the server at
   that moment remains; one that is only in the backup may have been cancelled, so it is left out, and the log mentions that.
 - **Diagnostics:** a report with checks, network details and the log of the app, and charts of the past week.
-- **Compliance:** turn it on in the profile. Problems show up on the Compliance page, in Home Assistant and, if you like, by e-mail.
+- **Compliance:** turn it on in the profile. Problems show up on the Compliance page, in Home Assistant and, if you like, as an alert.
 
-## Motion, e-mail and backup
+## Motion, alerts and backup
 
 - **Screen on with motion:** turn this on in the profile, under Motion and proximity. The tablet compares camera images itself; nothing
   is stored or sent. By default it only works on the charger. The web app and the detection cannot use the camera at the same time.
 - **Screen on by proximity:** uses the proximity sensor and reacts to a hand right in front of the screen. It uses less power than the
   camera and works in the dark, but many tablets lack the sensor; the page of the tablet shows whether it is there.
-- **E-mail alerts:** set up the mail server (SMTP) under Settings, and the limits per profile or tablet under E-mail alerts.
+- **E-mail alerts:** set up the mail server (SMTP) under Settings, and the limits per profile or tablet under Alerts.
+- **Alerts to a webhook:** see [below](#alerts-to-a-webhook). E-mail and the webhook work independently of each other.
 - **Backup:** every day in `BACKUP_PATH` (see `.env.example`). Put that folder on another disk. Set a passphrase to encrypt backups and keep it somewhere
   else. They contain all data, APKs, files and the certificate; after restoring on a new server with the same address the tablets
   connect by themselves. The signing key of the app is not in it.
+
+## Alerts to a webhook
+
+Tablora can send every alert with `POST` to an address that you fill in under **Settings**, besides or instead of e-mail. If that fails, it
+tries again for a day at most.
+
+- **ntfy:** choose the format ntfy and fill in the address of your topic, such as `https://ntfy.example.com/my-tablets`. If the topic is
+  protected, fill in an access token. Choose a name that is hard to guess on a public server: whoever knows it can read along.
+- **Home Assistant:** choose JSON and fill in `http://homeassistant.example:8123/api/webhook/a-long-secret-id`. No token is needed. For example:
+  ```yaml
+  triggers:
+    - trigger: webhook
+      webhook_id: a-long-secret-id
+      allowed_methods: [POST]
+      local_only: true
+  actions:
+    - action: persistent_notification.create
+      data:
+        title: Tablora
+        message: "{{ trigger.json.text }}"
+  ```
+
+The fields in JSON:
+
+| Field | Contents |
+|---|---|
+| `time` | When it happened, in UTC, such as `2026-01-31T12:00:00.000Z` |
+| `event` | `offline`, `compliance`, `battery`, `temp`, `storage`, `unplugged`, `unlocked`, `update`, `rollout`, `backup`, `certificate`, `test` or `other` |
+| `recovery` | `true` if the problem is over |
+| `tablet` | Name of the tablet, or `null` if it is about the server |
+| `message` | What happened, in the language of the server |
+| `text` | The same, with the name of the tablet in front |
+
+- **Addresses in your own network are allowed** on purpose, because Home Assistant and ntfy often run there. Only administrators can set the
+  address. Redirects are not followed.
+- The token is not shown again after saving. The address is visible to administrators. Backups contain both, so encrypt them.
 
 ## Unlocking the kiosk
 
