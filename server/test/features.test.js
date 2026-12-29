@@ -523,10 +523,32 @@ test('queue: a factory reset waits without an end date and goes first', async ()
 
   delete t.on.wipe;
   s.queue.tick();
-  await until(() => !queue().length, 'erased');
-  assert.equal(log('Queued command executed: {command}'), 1);
+  await until(() => queue()[0].confirmedAt, 'confirmed');
+  assert.equal(queue()[0].error, undefined);
   s.queue.tick();
-  assert.equal(wipes(), 4, 'not again after the confirmation');
+  await t.close();
+  await t.connect();
+  assert.equal(wipes(), 4, 'time to erase, also with a short interruption');
+
+  // Still there afterwards, so it was not erased. One warning, and it is tried again.
+  const warnings = () => s.store.data.audit.filter((a) => /^the factory reset did not succeed/.test(a.action)).length;
+  for (const n of [5, 6]) {
+    s.devices.get(t.id).queue[0].confirmedAt -= HOUR;
+    s.queue.tick();
+    await until(() => wipes() === n && queue()[0].confirmedAt && !s.queue.busy.size, 'tried again');
+    assert.equal(warnings(), 1);
+  }
+  // Gone for good: it stays confirmed.
+  await t.close();
+  s.devices.get(t.id).queue[0].confirmedAt -= HOUR;
+  s.queue.tick();
+  assert.ok(queue()[0].confirmedAt);
+
+  // Erasing a tablet that is online is followed in the same way.
+  assert.equal((await s.api('DELETE', `devices/${t.id}/queue/${queue()[0].id}`)).status, 200);
+  await t.connect();
+  assert.deepEqual((await act('wipe')).body, { data: null });
+  assert.ok(queue()[0].confirmedAt);
 
   // The tablet seems connected but does not confirm.
   t.on.wipe = () => new Promise(() => t.ws.terminate());
