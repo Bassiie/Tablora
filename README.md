@@ -137,7 +137,7 @@ Found a vulnerability? Please report it privately to the maintainer instead of o
 | Folder | Contents |
 |---|---|
 | `android/` | Kotlin app (Device Owner): kiosk, browser, remote control, files, updates |
-| `server/` | Node server with MQTT and a JSON file as database |
+| `server/` | Node server with MQTT and a JSON file as database, and SQLite for measurements |
 | `server/web/` | Web UI, made with React and [Material UI](https://mui.com/material-ui/) and built with Vite |
 | `scripts/` | Create a key, build the app, set up a tablet over USB |
 
