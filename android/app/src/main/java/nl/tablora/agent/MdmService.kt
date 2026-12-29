@@ -264,7 +264,19 @@ class MdmService : Service() {
             pool.execute { enroll(gen) }
             return
         }
-        val request = Request.Builder().url("${Prefs.server}/device/ws").header("Authorization", Prefs.credentials).build()
+        val client = http
+        pool.execute {
+            try {
+                val credentials = TabletKey.credentials(client)
+                post(gen) { listen(gen, credentials) }
+            } catch (e: Exception) {
+                post(gen) { lost("logging in failed: ${e.message}") }
+            }
+        }
+    }
+
+    private fun listen(gen: Int, credentials: String) {
+        val request = Request.Builder().url("${Prefs.server}/device/ws").header("Authorization", credentials).build()
         socket = http.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) = post(gen) {
                 open = true
@@ -279,7 +291,10 @@ class MdmService : Service() {
             override fun onMessage(webSocket: WebSocket, text: String) = post(gen) { onCommand(JSONObject(text)) }
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) { webSocket.close(1000, null) }
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = post(gen) { lost("closed: $reason") }
-            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) = post(gen) { lost("${t.message}") }
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                if (response?.code == 401) TabletKey.forget()
+                post(gen) { lost("${t.message}") }
+            }
         })
     }
 
@@ -299,6 +314,7 @@ class MdmService : Service() {
             http.newCall(req).execute().use { r ->
                 check(r.isSuccessful) { "server answers ${r.code}" }
                 val j = JSONObject(r.body!!.string())
+                TabletKey.reset()
                 Prefs.enrolled(j.getString("deviceId"), j.getString("deviceToken"))
             }
             Log.i(TAG, "Enrolled as ${Prefs.deviceId}")
@@ -366,7 +382,9 @@ class MdmService : Service() {
         when (cmd) {
             "config" -> {
                 val wasKiosk = Prefs.kioskWanted
+                val pin = Prefs.pin
                 Prefs.config = a
+                if (Prefs.pin != pin) Prefs.rightPin() // whoever changed it has to be able to use it
                 if (!wasKiosk && Prefs.kioskWanted) Prefs.unlocked = false
                 try {
                     Policy.apply(this)
@@ -512,7 +530,7 @@ class MdmService : Service() {
 
     /** Only switch when the server answers on the new address and knows this tablet. */
     private fun moveServer(url: String, pin: String) {
-        Net.ping(url, pin)
+        Net.ping(url, pin, TabletKey.credentials(http))
         Prefs.move(url, pin)
         main.postDelayed({ newClients(); backoffMs = 1000; reconnect(0) }, 1000)
     }
@@ -559,7 +577,7 @@ class MdmService : Service() {
 
     private fun activity() = KioskActivity.instance ?: run { KioskActivity.show(this); error("The browser is starting, try again") }
 
-    private fun request(path: String) = Request.Builder().url("${Prefs.server}/device/$path").header("Authorization", Prefs.credentials)
+    private fun request(path: String) = Request.Builder().url("${Prefs.server}/device/$path").header("Authorization", TabletKey.credentials(http))
 
     private fun call(req: Request, block: (Response) -> Unit) = transferHttp.newCall(req).execute().use { r ->
         check(r.isSuccessful) { "The server answers ${r.code}" }
@@ -610,9 +628,9 @@ class MdmService : Service() {
         .put("webview", WebView.getCurrentWebViewPackage()?.versionName)
         .put("deviceOwner", Policy.isOwner(this)).put("remote", RemoteService.instance != null)
         .put("files", Environment.isExternalStorageManager()).put("proximity", presence.hasSensor)
-        .put("sdk", Build.VERSION.SDK_INT).put("patch", Build.VERSION.SECURITY_PATCH)
+        .put("keyLevel", TabletKey.level).put("sdk", Build.VERSION.SDK_INT).put("patch", Build.VERSION.SECURITY_PATCH)
         .put("adb", Settings.Global.getInt(contentResolver, Settings.Global.ADB_ENABLED, 0) == 1)
-        .put("features", JSONArray(listOf("sync", "lost", "messages", "location", "appPolicy", "attestation", "network", "look", "clipboard", "scripts", "androidSettings") + if (Build.VERSION.SDK_INT >= 34) listOf("blackScreen") else emptyList())).put("packages", packages())
+        .put("features", JSONArray(listOf("sync", "lost", "messages", "location", "appPolicy", "attestation", "network", "look", "clipboard", "scripts", "androidSettings", "pinLimit") + if (Build.VERSION.SDK_INT >= 34) listOf("blackScreen") else emptyList())).put("packages", packages())
 
     /** Version per app, without the apps that came with the tablet unless they are updated or required. */
     private fun packages() = JSONObject().also { o ->
@@ -640,6 +658,7 @@ class MdmService : Service() {
             .put("brightness", (Settings.System.getInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS, 0) / 2.55).roundToInt())
             .put("volume", am.getStreamVolume(AudioManager.STREAM_MUSIC) * 100 / am.getStreamMaxVolume(AudioManager.STREAM_MUSIC))
             .put("locked", getSystemService(ActivityManager::class.java).lockTaskModeState == ActivityManager.LOCK_TASK_MODE_LOCKED)
+            .put("pinFails", Prefs.pinFails).put("pinBlockedUntil", if (Prefs.pinWait > 0) System.currentTimeMillis() + Prefs.pinWait else 0)
             .put("lostAt", Prefs.lost?.at ?: 0).put("lostAlarm", LostAlarm.playing)
             .put("unlocked", Prefs.kioskWanted && Prefs.unlocked)
             .put("unlockedRemotely", Prefs.unlockedRemotely).put("relockAt", Prefs.relockAt).put("setupDone", Prefs.setupDone)

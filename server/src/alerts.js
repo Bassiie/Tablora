@@ -9,12 +9,13 @@ const RETRY = [1, 5, 15, 60].map((m) => m * MIN);
 const KEEP = 24 * 60 * MIN;
 const LATE = 5 * MIN;
 const WEBHOOK_WAIT = 15_000;
+const PIN_FAILS = 5;
 const NON_COMPLIANT_AFTER = 10 * MIN;
 
 /** The kinds of problems, with the setting of the tablet that turns each of them on. */
 export const PROBLEMS = {
   offline: 'alertOfflineMin', battery: 'alertBatteryLow', unplugged: 'alertUnpluggedMin', temp: 'alertBatteryTemp', storage: 'alertStorageFree',
-  compliance: 'alertCompliance', unlocked: 'alertUnlocked', update: 'alertUpdateFailed',
+  compliance: 'alertCompliance', unlocked: 'alertUnlocked', pin: 'alertPinFails', update: 'alertUpdateFailed',
 };
 
 /** One way to send alerts, with a queue of its own. Messages are kept until they are sent, for a day at most. */
@@ -176,7 +177,13 @@ export class Alerts {
   }
 
   checkAll() {
-    for (const id of Object.keys(this.store.data.devices)) this.check(id);
+    for (const id of Object.keys(this.store.data.devices)) {
+      try {
+        this.check(id);
+      } catch (e) {
+        console.error(`[${id}] checking for alerts failed`, e); // the other tablets still have to be watched
+      }
+    }
   }
 
   /**
@@ -246,6 +253,7 @@ export class Alerts {
     else if (!this.unplugged.has(id)) this.unplugged.set(id, now);
     rule('unplugged', c.alertUnpluggedMin, !s.charging && now - this.unplugged.get(id) >= c.alertUnpluggedMin * MIN, s.charging, 'not charging for {minutes} minutes', 'charging again', { minutes: c.alertUnpluggedMin });
     rule('unlocked', c.alertUnlocked, s.unlocked === true && !s.unlockedRemotely, !s.unlocked, 'kiosk unlocked with the PIN', 'kiosk locked again');
+    rule('pin', c.alertPinFails, s.pinFails >= PIN_FAILS, !s.pinFails, 'wrong PIN entered {count} times', 'the right PIN was entered', { count: s.pinFails });
     if (a.update) {
       const agent = a.update.params?.package === AGENT_PACKAGE;
       if (!c.alertUpdateFailed || (agent ? !this.devices.view(id).update : now - a.update.at > KEEP)) delete a.update;

@@ -1,6 +1,7 @@
 name: Container
 
 # Tests every change on its way to a release. Only a version tag publishes an image.
+# Actions are pinned to a commit, because a tag can be moved to other code.
 on:
   push:
     branches: [develop, main]
@@ -15,8 +16,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: npm
@@ -32,7 +33,8 @@ jobs:
         run: docker build -t tablora:test server
       - name: The container starts and serves the web UI
         run: |
-          docker run -d --name tablora -p 8443:8443 tablora:test
+          # With the same limits as in docker-compose.yml.
+          docker run -d --name tablora -p 8443:8443 --read-only --tmpfs /tmp --tmpfs /backups:uid=1000 --cap-drop ALL --security-opt no-new-privileges:true tablora:test
           for i in $(seq 30); do
             if curl -skf https://localhost:8443/ | grep -q '/assets/'; then exit 0; fi
             sleep 1
@@ -49,23 +51,23 @@ jobs:
       contents: read
       packages: write
     steps:
-      - uses: actions/checkout@v7
-      - uses: docker/setup-qemu-action@v4
-      - uses: docker/setup-buildx-action@v4
-      - uses: docker/login-action@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - id: meta
-        uses: docker/metadata-action@v6
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ghcr.io/${{ github.repository }}
           # Also adds "latest", except for versions such as 1.0.0-beta.1.
           tags: |
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
-      - uses: docker/build-push-action@v7
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: server
           platforms: linux/amd64,linux/arm64

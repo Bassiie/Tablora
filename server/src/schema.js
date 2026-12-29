@@ -152,6 +152,7 @@ export const SCHEMA = [
     { key: 'alertStorageFree', type: 'int', def: 5, min: 0, max: 50, label: 'Free storage below (%)' },
     { key: 'alertUnpluggedMin', type: 'int', def: 0, min: 0, max: 10080, label: 'Not charging longer than (minutes)' },
     { key: 'alertUpdateFailed', type: 'bool', def: true, label: 'Installation or update failed' },
+    { key: 'alertPinFails', type: 'bool', def: true, feature: 'pinLimit', label: 'Wrong PIN entered 5 times or more' },
     { key: 'alertUnlocked', type: 'bool', def: false, label: 'Kiosk unlocked with the PIN' },
     { key: 'alertCompliance', type: 'bool', def: false, label: 'Tablet not compliant for more than 10 minutes' },
   ]),

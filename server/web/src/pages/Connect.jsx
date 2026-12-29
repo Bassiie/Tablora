@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Box, Button, Typography } from '@mui/material';
+import { Box, Button, FormControl, FormGroup, FormLabel, Typography } from '@mui/material';
 import { api, useRun } from '../api.js';
 import { Check, Dim, Field, Fields, Form, Note, Page, Row, Section, Submit } from '../components/ui.jsx';
 import { msg, t, when } from '../i18n.js';
@@ -31,13 +31,15 @@ export function ServerPanel({ s, done, skip, label }) {
     e.preventDefault();
     const f = new FormData(e.currentTarget);
     const [crt, key] = ['crt', 'key'].map((k) => (f.get(k)?.size ? f.get(k) : null));
+    const only = f.has('httpsOnly');
+    if (only && !s.httpsOnly && s.onHttp.length && !(await ask(t('These tablets last connected over http and will lose their connection: {names}. Move them to https first, on the page of the tablet. Continue anyway?', { names: s.onHttp.join(', ') }), { danger: true }))) return;
     if (to !== mode && db.devices.length && !(await ask(t('Tablets that are already set up may lose their connection when the kind of certificate changes, and then have to be set up again. Continue?')))) return;
     await go(async () => {
       if (to === 'upload' && !(crt && key) && (crt || key || !custom)) throw new Error(t('Choose both the certificate and the key'));
       const certificate = to === 'upload' ? crt && { cert: await crt.text(), key: await key.text() } : to === 'own' && custom ? null : undefined;
       // Without a new file the certificate that is in use stays.
       const change = to === 'upload' ? !!certificate : certificate !== undefined;
-      await api('PATCH', 'settings', { httpsUrl: clean(httpsUrl), trustProxy: to === 'proxy', ...(to === 'own' && { httpUrl: clean(httpUrl), names: names(f.get('names')) }), ...(change && { certificate }) });
+      await api('PATCH', 'settings', { httpsUrl: clean(httpsUrl), trustProxy: to === 'proxy', httpsOnly: only, ...(to === 'proxy' && { proxies: names(f.get('proxies')) }), ...(to === 'own' && { httpUrl: clean(httpUrl), names: names(f.get('names')) }), ...(change && { certificate }) });
       await done();
     }, t('Saved'));
   };
@@ -70,7 +72,15 @@ export function ServerPanel({ s, done, skip, label }) {
               <Dim small>{t('Android has to trust this certificate, as with Let’s Encrypt. Upload a new one before it expires; you get an alert two weeks in advance.')}</Dim>
             </>
           )}
-          {to === 'proxy' && <Dim small>{t('For example Nginx Proxy Manager. Forward to port 8080 of this server over http, turn on websockets and allow large uploads. Only let the proxy reach port 8080.')}</Dim>}
+          {to === 'proxy' && (
+            <>
+              <Fields><Field label={t('Address of the proxy')} name="proxies" defaultValue={(s.proxies.length ? s.proxies : [s.proxySeen].filter(Boolean)).join(', ')} placeholder="192.168.1.5, 172.16.0.0/12" help={t('IP addresses or ranges, separated by commas. Only these may tell the address of a visitor. Empty trusts every device that can reach port 8080. In Docker, use 172.16.0.0/12, because the address can change.')} /></Fields>
+              {s.trustProxy && !s.proxies.length && <Note severity="warning">{t('No proxy address was saved yet. Any device that can reach port 8080 can pretend to be the proxy.')}</Note>}
+              {s.proxySeen && <Dim small>{t('You opened this page through {address}.', { address: s.proxySeen })}</Dim>}
+              <Dim small>{t('For example Nginx Proxy Manager. Forward to port 8080 of this server over http, turn on websockets and allow large uploads. Only let the proxy reach port 8080.')}</Dim>
+            </>
+          )}
+          <Check label={t('Tablets may only connect over https')} name="httpsOnly" defaultChecked={s.httpsOnly} help={t('Over http others in the network can read along. The app for a new tablet is still downloaded over http; Android checks its signature.')} />
           <Buttons busy={busy} label={label} skip={skip} />
         </Page>
       </Box>
@@ -102,7 +112,7 @@ export function HomeAssistantPanel({ s, done, skip, label }) {
   const [tls, setTls] = useState(m.tls);
   const [port, setPort] = useState(String(m.port));
   const [testing, test] = useRun();
-  const read = (f) => ({ host: f.get('host').trim(), port: Number(port), tls, insecure: f.has('insecure'), user: f.get('user').trim(), ...(f.get('password') && { password: f.get('password') }) });
+  const read = (f) => ({ host: f.get('host').trim(), port: Number(port), tls, insecure: f.has('insecure'), user: f.get('user').trim(), ...(f.get('password') && { password: f.get('password') }), commands: f.getAll('command') });
   const changeTls = (e) => {
     setTls(e.target.checked);
     if (['1883', '8883'].includes(port)) setPort(e.target.checked ? '8883' : '1883');
@@ -131,6 +141,11 @@ export function HomeAssistantPanel({ s, done, skip, label }) {
               </Fields>
               <Check label={t('Encrypted connection (usually port 8883)')} checked={tls} onChange={changeTls} />
               <Check label={t('Do not check the certificate of the broker')} name="insecure" defaultChecked={m.insecure} sx={hide(!tls)} />
+              <FormControl component="fieldset">
+                <FormLabel component="legend">{t('What Home Assistant may do')}</FormLabel>
+                <FormGroup row>{Object.entries(s.commands).map(([k, l]) => <Check key={k} name="command" value={k} label={t(l)} defaultChecked={m.commands.includes(k)} />)}</FormGroup>
+                <Dim small>{t('Everyone who can log in to the broker can do the same. Reading the state of the tablets always stays possible.')}</Dim>
+              </FormControl>
             </Page>
             {!on && m.enabled && <Dim small>{t('When this is off, the tablets are removed from Home Assistant.')}</Dim>}
             {!(skip && !m.enabled) && <HomeAssistantStatus start={s.homeAssistant} />}

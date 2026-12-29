@@ -165,7 +165,7 @@ object NetworkPolicy {
         // A connection that was already open says nothing about new ones, so ask over a new one.
         if (!connected || state.proven) judge(connected)
         else worker.execute {
-            val ok = try { Net.ping(Prefs.server, Prefs.serverPin); true } catch (e: Exception) { false }
+            val ok = try { Net.ping(Prefs.server, Prefs.serverPin, TabletKey.credentials(Net.client(Prefs.serverPin))); true } catch (e: Exception) { false }
             main.post { if (at == round) judge(ok) }
         }
     }

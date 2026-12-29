@@ -459,7 +459,7 @@ test('making a backup and restoring it on another server', async () => {
 
 test('daily backup: on time, caught up and cleaned up', async () => {
   const s = await start({ dataDir: tmp('day') });
-  s.settings.save({ backup: { keep: 2, time: '03:30' } });
+  s.settings.save({ backup: { keep: 2, time: '03:30', plain: true } });
   assert.ok((await s.backups.tick()).name, 'a missed backup is caught up');
   assert.equal(await s.backups.tick(), null, 'not twice');
   for (let i = 0; i < 3; i++) {

@@ -9,11 +9,18 @@ import { format, translate } from './i18n.js';
 const BASE = 'tablora';
 const DISCOVERY = 'homeassistant';
 
-export function discoveryPayload(d, language = 'en') {
+/** What Home Assistant can ask of a tablet. Whoever can write to the broker can do the same, so each can be turned off. */
+export const COMMANDS = {
+  screen: 'Turn the screen on and off', brightness: 'Change brightness', volume: 'Change volume', message: 'Show message', speak: 'Speak text',
+  reload: 'Reload page', url: 'Change the start page', kiosk: 'Turn kiosk mode on and off', reboot: 'Restart tablet', update: 'Update the MDM app',
+};
+
+export function discoveryPayload(d, language = 'en', allowed = Object.keys(COMMANDS)) {
   const t = `${BASE}/${d.id}`;
+  // Only a platform: that removes the entity from Home Assistant if it was there before.
   const c = (key, platform, name, extra) => [
     key,
-    { platform, name: translate(language, name), unique_id: `tablora_${d.id}_${key}`, ...extra },
+    Object.hasOwn(COMMANDS, key) && !allowed.includes(key) ? { platform } : { platform, name: translate(language, name), unique_id: `tablora_${d.id}_${key}`, ...extra },
   ];
   const sensor = (key, name, extra) => c(key, 'sensor', name, { value_template: `{{ value_json.${key} }}`, ...extra });
   const onoff = (key) => ({
@@ -197,6 +204,7 @@ export class HomeAssistant {
       if (packet.retain) return;
       this.seen = Date.now();
       const [, id, , key] = topic.split('/');
+      if (!m.commands.includes(key)) return console.warn(`MQTT ${key}: turned off in the settings`);
       handleCommand(this.devices, this.store, id, key, payload).catch((e) => console.warn(`MQTT ${key}: ${e.message}`));
     });
   }
@@ -231,7 +239,7 @@ export class HomeAssistant {
     const { client } = this;
     if (!client?.connected) return;
     const d = this.devices.view(id);
-    const discovery = JSON.stringify(discoveryPayload(d, this.settings.all.language));
+    const discovery = JSON.stringify(discoveryPayload(d, this.settings.all.language, this.settings.all.mqtt.commands));
     if (this.announced.get(id) !== discovery) {
       this.pub(client, `${DISCOVERY}/device/tablora_${id}/config`, discovery);
       this.announced.set(id, discovery);

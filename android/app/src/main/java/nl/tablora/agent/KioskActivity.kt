@@ -586,16 +586,17 @@ class KioskActivity : Activity() {
     private fun askPin() {
         if (Prefs.lost != null) return
         if (Prefs.pin.isEmpty()) return showMenu()
-        val wait = blockedUntil - SystemClock.elapsedRealtime()
+        val wait = Prefs.pinWait
         if (wait > 0) return Toast.makeText(this, getString(R.string.too_many, wait / 1000 + 1), Toast.LENGTH_LONG).show()
         val input = EditText(this).apply { inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD }
         showDialog(
             AlertDialog.Builder(this).setTitle(R.string.pin).setView(input).setNegativeButton(R.string.cancel, null)
                 .setPositiveButton("OK") { _, _ ->
-                    if (input.text.toString() == Prefs.pin) { pinFails = 0; showMenu() } else {
-                        if (++pinFails >= 5) { pinFails = 0; blockedUntil = SystemClock.elapsedRealtime() + 60_000 }
+                    if (input.text.toString() == Prefs.pin) { Prefs.rightPin(); showMenu() } else {
+                        Prefs.wrongPin()
                         Toast.makeText(this, R.string.wrong_pin, Toast.LENGTH_SHORT).show()
                     }
+                    MdmService.instance?.stateSoon()
                 },
         )
     }
@@ -642,8 +643,6 @@ class KioskActivity : Activity() {
         @SuppressLint("StaticFieldLeak")
         var instance: KioskActivity? = null
         private val VOLUME_KEYS = setOf(KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.KEYCODE_VOLUME_DOWN, KeyEvent.KEYCODE_VOLUME_MUTE)
-        private var pinFails = 0
-        private var blockedUntil = 0L
 
         fun show(ctx: Context) = ctx.startActivity(Intent(ctx, KioskActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
 

@@ -22,6 +22,7 @@ const TAG = 16;
 const ENTRY = /^(tablora\.db|db\.json|metrics\.db|tls\/(ca|server|custom)\.(key|crt)|apks\/[\w-]{1,40}\.apk|files\/[\w-]{1,40})$/;
 const FILE = /^(?:tablora|homemdm)-[\w-]+\.backup$/;
 const NO_WRITE = 'The server cannot write to the backup folder. In Docker: give the folder on the host to user 1000 (chown 1000 backups)';
+const NO_PASSPHRASE = 'Choose a passphrase for the backups first';
 const BAD = 'This is not a valid backup, or the file is damaged';
 
 /**
@@ -68,9 +69,12 @@ export class Backups {
   }
 
   create(kind = 'manual') {
+    const { passphrase, plain } = this.settings.all.backup;
+    if (!passphrase && !plain) throw new HttpError(400, NO_PASSPHRASE);
     return this.exclusive(() => this.write(kind));
   }
 
+  /** The state from before a restore is always kept, even if nobody chose a passphrase yet. */
   async write(kind) {
     const { passphrase } = this.settings.all.backup;
     const at = new Date();

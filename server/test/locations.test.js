@@ -211,6 +211,7 @@ test('locations: part of a backup', async (t) => {
   const s = await start(t);
   const v = await s.tablet({ locationEnabled: true });
   await v.report([point()]);
+  s.settings.save({ backup: { plain: true } });
   const file = s.backups.path(await s.backups.create());
   s.locations.clear(v.id);
   await s.backups.restore(file);

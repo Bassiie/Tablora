@@ -1,13 +1,15 @@
 import net from 'node:net';
 import { HttpError } from './errors.js';
 import { LANGUAGES } from './i18n.js';
+import { COMMANDS } from './mqtt.js';
+import { isRange } from './network.js';
 
 const DEFAULTS = {
-  language: 'en', httpsUrl: '', httpUrl: '', names: [], require2fa: false, trustProxy: false,
-  mqtt: { enabled: false, host: '', port: 1883, tls: false, insecure: false, user: '', password: '' },
+  language: 'en', httpsUrl: '', httpUrl: '', names: [], require2fa: false, trustProxy: false, proxies: [], httpsOnly: false,
+  mqtt: { enabled: false, host: '', port: 1883, tls: false, insecure: false, user: '', password: '', commands: Object.keys(COMMANDS) },
   smtp: { enabled: false, host: '', port: 587, security: 'starttls', insecure: false, user: '', password: '', from: '', to: [], recovery: true },
   webhook: { enabled: false, url: '', format: 'json', token: '', insecure: false, recovery: true },
-  backup: { enabled: true, time: '03:30', keep: 14, passphrase: '' },
+  backup: { enabled: true, time: '03:30', keep: 14, passphrase: '', plain: false },
   location: { days: 30, map: false },
   attestation: { revocation: false },
   log: { days: 365 },
@@ -29,7 +31,10 @@ const RULES = {
   names: [(v) => Array.isArray(v) && v.length <= 20 && v.every((x) => typeof x === 'string' && (net.isIP(x) || /^[a-z0-9]([a-z0-9.-]{0,250}[a-z0-9])?$/i.test(x))), 'Extra names'],
   require2fa: [bool, 'Two-factor authentication required'],
   trustProxy: [bool, 'Behind a reverse proxy'],
+  proxies: [(v) => Array.isArray(v) && v.length <= 20 && v.every((x) => typeof x === 'string' && isRange(x)), 'Address of the proxy'],
+  httpsOnly: [bool, 'Tablets over https only'],
   mqtt: {
+    commands: [(v) => Array.isArray(v) && v.every((x) => typeof x === 'string' && Object.hasOwn(COMMANDS, x)), 'What Home Assistant may do'],
     enabled: [bool, 'Home Assistant on'], port: [int(1, 65535), 'Port'], tls: [bool, 'Encrypted connection'], insecure: [bool, 'Certificate check'],
     host: [(v) => v === '' || (typeof v === 'string' && v.length <= 253 && (net.isIP(v) > 0 || /^[a-z0-9]([a-z0-9._-]*[a-z0-9])?$/i.test(v))), 'Address of the MQTT broker'],
     user: [text(255), 'User name'], password: [text(500), 'Password'],
@@ -46,7 +51,7 @@ const RULES = {
   },
   backup: {
     enabled: [bool, 'Daily backup'], time: [(v) => /^([01]\d|2[0-3]):[0-5]\d$/.test(v), 'Time'],
-    keep: [int(1, 365), 'Number to keep'], passphrase: [(v) => v === '' || (text(200)(v) && v.length >= 8), 'Passphrase of at least 8 characters'],
+    plain: [bool, 'Without encryption'], keep: [int(1, 365), 'Number to keep'], passphrase: [(v) => v === '' || (text(200)(v) && v.length >= 8), 'Passphrase of at least 8 characters'],
   },
   location: { days: [int(1, 3650), 'Keep locations for (days)'], map: [bool, 'Show locations on a map'] },
   attestation: { revocation: [bool, 'Check for revoked keys'] },
@@ -88,6 +93,7 @@ export class Settings {
     check(RULES, patch);
     const s = this.all;
     const next = { ...s, ...patch, ...Object.fromEntries(GROUPS.map((g) => [g, { ...s[g], ...patch[g] }])) };
+    if (patch.backup?.passphrase) next.backup.plain = false;
     const moved = (g) => patch[g] && patch[g].password === undefined && s[g].password && (next[g].host !== s[g].host || next[g].port !== s[g].port);
     // Otherwise someone could have the stored password sent to a server of their own.
     if (moved('smtp')) throw new HttpError(400, 'Enter the SMTP password again for a different server');

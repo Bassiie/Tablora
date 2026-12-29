@@ -13,6 +13,10 @@ Back to the [README](../README.md).
   `X-Forwarded-For`, and have no limit on the upload size. Nginx Proxy Manager sends these headers by itself. Open the address of the
   proxy to do the setup; Tablora then fills in the address and the certificate choice. A proxy that you add later is chosen under
   **Settings**, through `https://<ip>:8443`. Only let the proxy reach port 8080.
+  Fill in the **address of the proxy** there as well, or `172.16.0.0/12` if it runs in Docker. Only that address may then tell who the visitor is;
+  otherwise anybody who reaches port 8080 can pretend to be the proxy.
+- **Tablets over https only:** with this setting the server refuses tablets that use http. Move all tablets to https first, on the page of the tablet. The app for a
+  new tablet is still downloaded over http; Android checks its signature.
 - **Lost the password** or the phone with the authenticator app? This prints a new password and turns off two-factor authentication:
   ```powershell
   docker compose exec tablora node src/reset.js
@@ -43,6 +47,11 @@ Back to the [README](../README.md).
   everything that is shown. A user can get access to a group instead of separate tablets: access then follows the tablets that are put
   into the group or taken out of it, right away. That is why only administrators change groups. Settings come
   from profiles, which can be assigned to a group.
+- **Confirming:** ten minutes after logging in, the server asks for your password again (or a code from your authenticator app) for erasing a tablet, scripts, backups
+  and managing users. So an open browser is not enough to do the most harm.
+- **Failed logins** are in the log, and too many of them give an alert. After 8 failures an address has to wait for 5 minutes, and after 20 failures a
+  user name for 15 minutes, wherever they come from. Somebody who keeps guessing does not lock you out of a browser in which you logged in before.
+- **Users with permission to change settings** see the contents of the profiles on their own tablets only, and can assign only those.
 - The **log** shows who did what. It is kept for a year, unless you choose another number of days under **Settings > General**. **Two-factor authentication** is turned on under your user name at the top of the page, **Account**, and can be made mandatory under Settings.
 - **Languages:** English, Dutch, German, French and Spanish, chosen per user at the top of the page. The language of alerts and of
   names in Home Assistant is set under Settings. Texts on the tablet itself follow the language of Android.
@@ -191,6 +200,10 @@ These settings are in the profile under **Browser rules**. They need a recent ve
   the daily time, it happens a day later. Start pages that need a login, such as Home Assistant, then ask for it again.
 
 ## Restrictions
+
+**New secure kiosk** on the Profiles page starts a profile that locks a tablet as well as possible: kiosk mode, and no safe mode, factory reset, USB debugging, file transfer,
+SD cards or installing apps by hand. You can change everything before saving. Check that the tablet works before you hang it up, because repairing it over USB is then no
+longer possible.
 
 Under **Restrictions** in a profile you block parts of the tablet, such as USB, Bluetooth, the hotspot, the microphone or uninstalling apps.
 An older version of the app on the tablet ignores restrictions that it does not know, so update the app first.
@@ -427,13 +440,13 @@ Under **Reports** you choose a report and, where it applies, a period of up to 9
   camera and works in the dark, but many tablets lack the sensor; the page of the tablet shows whether it is there.
 - **E-mail alerts:** set up the mail server (SMTP) under Settings, and the limits per profile or tablet under Alerts.
 - **Alerts to a webhook:** see [below](#alerts-to-a-webhook). E-mail and the webhook work independently of each other.
-- **Backup:** every day in `BACKUP_PATH` (see `.env.example`). Put that folder on another disk. Set a passphrase to encrypt backups and keep it somewhere
-  else. They contain all data, measurements, locations, APKs, files and the certificate; after restoring on a new server with the same address the tablets
+- **Backup:** every day in `BACKUP_PATH` (see `.env.example`). Put that folder on another disk. No backups are made until you choose a passphrase to encrypt
+  them, or choose to make them without encryption. Keep the passphrase somewhere else. An installation that already made backups without one keeps doing so. They contain all data, measurements, locations, APKs, files and the certificate; after restoring on a new server with the same address the tablets
   connect by themselves. The signing key of the app is not in it. A backup cannot be restored on a server with an older version.
 - **Database:** everything is in one SQLite database, `tablora.db` in the data folder: tablets, profiles, users, settings, the log, measurements and
   locations. Only APKs, files and certificates are separate files. Use a backup to copy it, or stop the server first. When the server starts after an
-  update from 0.9.0 or older, it takes over the old `db.json` and `metrics.db`. The old file stays as `db.json.old`; it contains the same secrets, so delete
-  it once everything works.
+  update from 0.9.0 or older, it takes over the old `db.json` and `metrics.db`. The old file stays as `db.json.old`; it contains the same secrets, so the
+  server deletes it after 30 days.
 
 ## Measurements
 
@@ -476,7 +489,7 @@ The fields in JSON:
 | Field | Contents |
 |---|---|
 | `time` | When it happened, in UTC, such as `2026-01-31T12:00:00.000Z` |
-| `event` | `offline`, `compliance`, `battery`, `temp`, `storage`, `unplugged`, `unlocked`, `update`, `rollout`, `wipe`, `backup`, `certificate`, `workflow`, `test` or `other` |
+| `event` | `offline`, `compliance`, `battery`, `temp`, `storage`, `unplugged`, `unlocked`, `update`, `rollout`, `wipe`, `backup`, `certificate`, `workflow`, `login`, `pin`, `test` or `other` |
 | `recovery` | `true` if the problem is over |
 | `tablet` | Name of the tablet, or `null` if it is about the server |
 | `message` | What happened, in the language of the server |
@@ -494,3 +507,6 @@ Assistant. A restart locks the kiosk right away; with **Stay unlocked after a re
 
 **Without a connection:** tap the top left corner 7 times (adjustable), enter the PIN and choose **Unlock kiosk**. The PIN is on the tablet itself, so this also
 works without a network. After a restart the kiosk is locked again, unless you choose otherwise in the settings.
+
+After 5 wrong PINs the tablet waits a minute, and after every next one longer: 5, 15 and then 60 minutes. A restart does not change that. The right PIN, or a new PIN from the
+server, starts the count again. The page of the tablet shows the attempts, and you get an alert unless you turn it off under Alerts. Unlocking remotely is not affected.

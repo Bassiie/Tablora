@@ -317,6 +317,7 @@ test('workflows: after restoring a backup only what is on right now stays on', a
   const changed = await make(s, { name: 'Changed' });
   const gone = await make(s, { name: 'Gone' });
   const never = await make(s, { name: 'Never', enabled: false });
+  s.settings.save({ backup: { plain: true } });
   assert.equal((await s.api('POST', 'backups')).status, 200);
   await s.api('PATCH', `workflows/${off}`, { enabled: false });
   await s.api('PATCH', `workflows/${changed}`, { actions: [{ type: 'reload' }] });

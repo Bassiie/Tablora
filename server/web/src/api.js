@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { t } from './i18n.js';
-import { newId, setState, toast } from './store.js';
+import { askText, newId, setState, toast } from './store.js';
 
 /** Sends a file and shows how far it is; fetch cannot report that. */
 function upload(method, url, file, headers) {
@@ -25,6 +25,25 @@ function upload(method, url, file, headers) {
   });
 }
 
+let confirming = null;
+/** Asks for the password, once for everything that waits for it, and again if it was wrong. */
+const confirmIdentity = (twofa) => (confirming ??= (async () => {
+  const text = twofa ? t('Confirm that it is you with your password or a code from your authenticator app.') : t('Confirm that it is you with your password.');
+  for (let error = ''; ;) {
+    const secret = await askText(`${error}${text}`, { type: 'password', action: t('Confirm') });
+    if (!secret) throw new Error(t('Not done, because it was not confirmed'));
+    try {
+      return await api('POST', 'me/confirm', { secret });
+    } catch (e) {
+      if (!e.msg || e.msg === 'Not logged in') throw e;
+      error = `${e.message}. `;
+    }
+  }
+})().finally(() => { confirming = null; }));
+
+/** Before a download or an upload: those cannot ask halfway. */
+export const confirmFirst = () => api('GET', 'me/recent');
+
 export async function api(method, url, body, headers) {
   const raw = body instanceof Blob;
   const all = { 'X-MDM': '1', ...(body && !raw && { 'Content-Type': 'application/json' }), ...headers };
@@ -33,6 +52,10 @@ export async function api(method, url, body, headers) {
   if (res.status === 401 && url !== 'login') {
     setState({ phase: 'login', db: null });
     throw new Error(t('Log in again'));
+  }
+  if (data.needConfirm) {
+    await confirmIdentity(data.twofa);
+    return api(method, url, body, headers);
   }
   if (!res.ok) throw Object.assign(new Error(data.msg ? t(data.msg, data.params) : t('Error {status}', { status: res.status })), data);
   return data;
