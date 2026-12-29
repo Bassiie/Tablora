@@ -4,6 +4,8 @@ import { HttpError } from './errors.js';
 
 const KEEP = 7 * 24 * 3600_000;
 const MAX = 50;
+/** Android needs a moment to restart and erase. Whoever still connects with the old key after this was not erased. */
+const ERASING = 3 * 60_000;
 /** Only commands that still make sense when they arrive later. Never `unlock`: nobody expects the kiosk to open days later. */
 export const QUEUEABLE = new Set(['message', 'loadUrl', 'clearWebData', 'relock', 'volume', 'brightness', 'apps.uninstall', 'install', 'reboot', 'wipe']);
 /** Repeating this after a lost answer could restart a tablet twice. */
@@ -29,8 +31,9 @@ export function keepWipes(db, current) {
 
 /** Commands for tablets that are offline; they run as soon as the tablet connects again. */
 export class Queue {
-  constructor(store, devices) {
-    Object.assign(this, { store, devices, busy: new Set() });
+  /** `notify` reports a factory reset that did not succeed. */
+  constructor(store, devices, notify = () => {}, erasing = ERASING) {
+    Object.assign(this, { store, devices, notify, erasing, busy: new Set() });
     devices.on('hello', (id) => this.flush(id));
   }
 
@@ -67,22 +70,47 @@ export class Queue {
     return q.action === 'install' ? 'apps' : ACTIONS[q.action][0];
   }
 
+  /** The tablet says that it starts erasing. That can still fail, so the command stays in the list to see whether the tablet returns. */
+  confirmed(id, by) {
+    if (!this.store.data.devices[id]) return;
+    if (!this.list(id).some((q) => q.action === 'wipe')) this.add(id, 'wipe', {}, by);
+    const q = this.list(id).find((x) => x.action === 'wipe');
+    q.confirmedAt = Date.now();
+    delete q.error;
+    this.store.audit(q.by, 'Factory reset confirmed by the tablet', this.devices.get(id).name);
+    this.store.flush();
+    this.devices.emit('change', id);
+  }
+
+  /** Whether a confirmed factory reset may still be going on. If the tablet is still there afterwards, it goes back to waiting. */
+  erasingNow(id, q) {
+    if (!q.confirmedAt) return false;
+    if (Date.now() - q.confirmedAt < this.erasing) return true;
+    delete q.confirmedAt;
+    q.error = 'The tablet confirmed the factory reset, but was not erased';
+    if (!q.failed) this.notify('the factory reset did not succeed: the tablet confirmed it, but is still in use', {}, this.devices.get(id).name);
+    q.failed = true;
+    this.store.flush();
+    this.devices.emit('change', id);
+    return false;
+  }
+
   /** A factory reset is tried again, also when the tablet stays connected without answering. */
   tick() {
     for (const id of this.devices.conns.keys()) if (this.list(id).some((q) => q.action === 'wipe')) this.flush(id);
   }
 
   /**
-   * Erases the tablet. The command only leaves the queue once the tablet confirms it. Repeating it is safe: erasing also destroys the key
+   * Erases the tablet. The command is repeated until the tablet confirms it and stays away. Repeating it is safe: erasing also destroys the key
    * of the tablet, and setting it up again creates a new tablet with an empty queue. Returns whether the other commands may run.
    */
   async wipe(id, q) {
+    if (this.erasingNow(id, q)) return false;
     const { name } = this.devices.get(id);
     const find = () => this.store.data.devices[id]?.queue?.find((x) => x.id === q.id);
     try {
       await this.devices.send(id, 'wipe');
-      if (find()) this.remove(id, q.id);
-      this.store.audit(q.by, 'Queued command executed: {command}', name, { command: 'wipe' });
+      if (find()) this.confirmed(id, q.by);
       return false;
     } catch (e) {
       if (e.status === 504 || e.status === 409) return false;
