@@ -126,7 +126,7 @@ export class Store {
       dev.queue = dev.queue?.filter((q) => q.action !== 'wipe' || q.expiresAt === null || q.expiresAt > Date.now());
       for (const q of dev.queue || []) if (q.action === 'wipe') q.expiresAt = null;
     }
-    // Before 0.10 backups were not encrypted unless a passphrase was set. That stays as it is until an administrator chooses.
+    // Before 0.9.2 backups were not encrypted unless a passphrase was set. That stays as it is until an administrator chooses.
     if (d.version && d.version < 8 && d.users.length && !d.system?.backup?.passphrase) d.system = { ...d.system, backup: { ...d.system?.backup, plain: true } };
     d.version = 8;
     for (const r of d.releases) if (r.cert === undefined) r.cert = certChecksum(this.apkPath(r));
