@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { Box, Link, Typography } from '@mui/material';
+import { Box, FormGroup, Link, Typography } from '@mui/material';
 import { api, reload } from '../api.js';
 import { Collapsible } from '../components/Collapsible.jsx';
 import { ProfilePicker } from '../components/ProfilePicker.jsx';
 import { Check, Code, DataTable, Dim, Field, Fields, Form, Note, Page, PageTitle, Row, RunButton, Section, Submit } from '../components/ui.jsx';
 import { t, when } from '../i18n.js';
-import { profileNames, useDb } from '../store.js';
+import { byName, profileNames, useDb } from '../store.js';
 import { QrImage } from './TwoFactor.jsx';
 
 const local = /^(localhost|127\.|\[)/.test(window.location.hostname);
@@ -40,7 +40,7 @@ export function AddTablet() {
   const agent = db.releases.some((r) => r.package === db.agentPackage && r.cert && !r.held);
   const create = async (f) => {
     const r = await api('POST', 'enrollments', {
-      server: f.get('server'), name: f.get('name'), profileIds: picked, maxUses: Number(f.get('uses')), hours: Number(f.get('hours')),
+      server: f.get('server'), name: f.get('name'), profileIds: picked, groups: f.getAll('group'), maxUses: Number(f.get('uses')), hours: Number(f.get('hours')),
       wifi: { ssid: f.get('ssid'), password: f.get('wpw'), hidden: f.has('hidden'), quoted: f.has('quoted') },
     });
     await reload();
@@ -63,6 +63,7 @@ export function AddTablet() {
                 <Field label={t('Address of this server as the tablet sees it')} name="server" type="url" required defaultValue={db.httpsUrl || (local ? '' : window.location.origin)} placeholder="https://192.168.1.10:8443" help={db.httpsUrl ? undefined : t('For an encrypted connection, first fill in the addresses under Settings.')} />
                 <Field label={t('Name of the tablet')} name="name" placeholder={t('Living room')} htmlInput={{ maxLength: 50 }} />
                 <ProfilePicker ids={picked} onChange={setPicked} />
+                {db.groups.length > 0 && <Box><Dim small>{t('Groups')}</Dim><FormGroup>{byName(db.groups).map((g) => <Check key={g.id} name="group" value={g.id} label={g.name} />)}</FormGroup></Box>}
                 <Page>
                   <Field label={t('Number of tablets with this code')} name="uses" type="number" defaultValue="1" required htmlInput={{ min: 1, max: 500 }} />
                   <Field label={t('Valid for (hours)')} name="hours" type="number" defaultValue="24" required htmlInput={{ min: 1, max: 720 }} />

@@ -32,4 +32,5 @@ export const go = (to) => { window.location.hash = to; };
 
 export const may = (db, p) => db.me.admin || db.me.permissions.includes(p);
 export const profileNames = (db, ids) => ids.map((id) => db.profiles.find((p) => p.id === id)?.name).filter(Boolean).join(', ');
+export const groupNames = (db, ids = []) => byName(db.groups.filter((g) => ids.includes(g.id))).map((g) => g.name).join(', ');
 export const byName = (list) => [...list].sort((a, b) => a.name.localeCompare(b.name));
