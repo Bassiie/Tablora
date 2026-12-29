@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { AppBar, Box, Button, Drawer, IconButton, List, ListItem, ListItemButton, ListItemIcon, ListItemText, Menu, MenuItem, Toolbar, Tooltip, Typography } from '@mui/material';
 import AccountCircle from '@mui/icons-material/AccountCircle';
 import Add from '@mui/icons-material/AddCircleOutlined';
+import Assessment from '@mui/icons-material/Assessment';
 import Apps from '@mui/icons-material/SystemUpdate';
 import Fact from '@mui/icons-material/FactCheck';
 import Folder from '@mui/icons-material/FolderOutlined';
@@ -65,6 +66,7 @@ function Navigation({ onClick }) {
   const items = [
     ['', t('Tablets'), TabletIcon, true],
     ['compliance', t('Compliance'), Fact, true],
+    ['reports', t('Reports'), Assessment, true],
     ['apps', t('Updates & apps'), Apps, may(db, 'apps')],
     ['profiles', t('Profiles'), Layers, admin],
     ['groups', t('Groups'), Folder, admin],
