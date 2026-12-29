@@ -113,6 +113,73 @@ test('queue: commands for an offline tablet run later, once and in a safe order'
   await s.stop();
 });
 
+test('lost mode: reaches the tablet whenever it connects, and only administrators decide', async () => {
+  const s = await start();
+  const t = await s.tablet('Kitchen', { features: ['sync', 'lost'] });
+  const state = (extra) => t.ws.send(JSON.stringify({ type: 'state', state: { battery: 50, ...extra } }));
+  let have = 0;
+  t.on.lost = (a) => { have = a.on ? a.at : 0; setTimeout(() => state({ lostAt: have, locked: a.on }), 5); };
+  const url = `devices/${t.id}/lost`;
+  const view = () => s.devices.view(t.id);
+
+  for (const body of [{ message: 'x'.repeat(1001) }, { message: 1 }, { phone: '1'.repeat(41) }, { phone: '1\n2' }, { alarm: 'yes' }]) assert.equal((await s.api('PUT', url, body)).status, 400);
+  assert.equal(view().lost, null);
+  assert.equal((await s.api('PUT', 'devices/x/lost', {})).status, 404);
+
+  assert.equal((await s.api('PUT', url, { message: ' Please return ', phone: '+31 6 12345678', alarm: true })).status, 200);
+  await until(() => view().lost.confirmed, 'confirmed');
+  const { on, message, phone, alarm } = t.got('lost')[0].args;
+  assert.deepEqual({ on, message, phone, alarm }, { on: true, message: 'Please return', phone: '+31 6 12345678', alarm: true });
+  assert.deepEqual([view().lost.by, view().lost.supported], ['admin', true]);
+  assert.equal((await s.api('DELETE', `devices/${t.id}`)).status, 409);
+  assert.equal((await s.api('POST', `devices/${t.id}/actions/releaseOwner`)).status, 409);
+  assert.equal((await s.api('POST', `devices/${t.id}/actions/reboot`)).status, 200);
+
+  // A tablet that already has it is left alone, also after connecting again.
+  await t.close();
+  await t.connect();
+  state({ lostAt: have });
+  await sleep(50);
+  assert.equal(t.got('lost').length, 1);
+
+  // Changing and ending while offline.
+  await t.close();
+  const { since } = view().lost;
+  await s.api('PUT', url, { message: 'New' });
+  assert.deepEqual([view().lost.confirmed, view().lost.since], [false, since]);
+  await t.connect();
+  state({ lostAt: have });
+  await until(() => view().lost.confirmed, 'changed');
+  assert.equal(t.got('lost').at(-1).args.message, 'New');
+  assert.equal(t.got('lost').at(-1).args.alarm, false);
+  await t.close();
+  assert.equal((await s.api('DELETE', url)).status, 200);
+  assert.deepEqual([view().lost, view().lostEnding], [null, true]);
+  await t.connect();
+  state({ lostAt: have });
+  await until(() => !view().lostEnding, 'ended');
+  assert.deepEqual(t.got('lost').at(-1).args, { on: false });
+  const log = s.store.data.audit.map((a) => a.action);
+  for (const a of ['Turned on lost mode', 'Changed lost mode', 'Ended lost mode']) assert.equal(log.filter((x) => x === a).length, 1, a);
+
+  // An older app does not know it; after an update it follows by itself.
+  const old = await s.tablet('Hall');
+  await s.api('PUT', `devices/${old.id}/lost`, {});
+  old.ws.send(JSON.stringify({ type: 'state', state: { battery: 50 } }));
+  await until(() => s.devices.get(old.id).state.battery);
+  assert.deepEqual([s.devices.view(old.id).lost.supported, s.devices.view(old.id).lost.confirmed, old.got('lost').length], [false, false, 0]);
+  old.info.features.push('lost');
+  old.hello();
+  old.ws.send(JSON.stringify({ type: 'state', state: { battery: 50 } }));
+  await until(() => old.got('lost').length, 'after the update');
+
+  await s.api('POST', 'users', { username: 'child', password: 'password1', devices: 'all', permissions: Object.keys(PERMISSIONS) });
+  const login = await fetch(`${s.base}/api/login`, { method: 'POST', headers: { 'X-MDM': '1', 'content-type': 'application/json' }, body: JSON.stringify({ username: 'child', password: 'password1' }) });
+  const headers = { 'X-MDM': '1', cookie: login.headers.get('set-cookie').split(';')[0], 'content-type': 'application/json' };
+  for (const method of ['PUT', 'DELETE']) assert.equal((await fetch(`${s.base}/api/devices/${old.id}/lost`, { method, headers, body: '{}' })).status, 403);
+  await s.stop();
+});
+
 test('apps per profile: install, update and remove by itself, without endless retries', async () => {
   const s = await start();
   s.release('nl.radio', 1);

@@ -182,6 +182,7 @@ class MdmService : Service() {
         scheduleRelock()
         reconnect(0)
         main.postDelayed(stateTask, Prefs.stateIntervalSec * 1000)
+        if (Prefs.lost != null) KioskActivity.show(this)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -350,10 +351,11 @@ class MdmService : Service() {
                     KioskActivity.refresh()
                 }
             }
+            "lost" -> lost(a)
             "reload" -> activity().reload()
             "home" -> { KioskActivity.show(this); KioskActivity.instance?.goHome() }
             "clearWebData" -> activity().clearWebData()
-            "loadUrl" -> { KioskActivity.show(this); activity().load(a.getString("url")) }
+            "loadUrl" -> { notLost(); KioskActivity.show(this); activity().load(a.getString("url")) }
             "screen" -> setScreen(a.getBoolean("on"))
             "relock" -> relock()
             "wipe" -> {
@@ -372,13 +374,14 @@ class MdmService : Service() {
                 am.setStreamVolume(AudioManager.STREAM_MUSIC, (a.getInt("value") * max / 100.0).roundToInt(), 0)
             }
             "speak" -> tts?.setLanguage(Locale.forLanguageTag(Prefs.speechLanguage)).let { check(tts?.speak(a.getString("text"), TextToSpeech.QUEUE_ADD, null, "mdm") == TextToSpeech.SUCCESS) { "No speech engine available on the tablet" } }
-            "message" -> { wake(); KioskActivity.show(this); KioskActivity.message(a.getString("text")) }
+            "message" -> { notLost(); wake(); KioskActivity.show(this); KioskActivity.message(a.getString("text")) }
             "reboot" -> {
                 Policy.requireOwner(this)
                 main.postDelayed({ dpm.reboot(Policy.admin(this)) }, 500)
             }
             "releaseOwner" -> { Policy.release(this); KioskActivity.refresh(); onRemoteReady() }
             "apps.open" -> {
+                notLost()
                 val pkg = a.getString("package")
                 check(!Prefs.kiosk || pkg == packageName || pkg in Prefs.allowedApps) { "This app is not allowed in kiosk mode" }
                 startActivity(packageManager.getLaunchIntentForPackage(pkg)?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) ?: error("The app cannot be opened"))
@@ -397,6 +400,24 @@ class MdmService : Service() {
         }
         if (!cmd.startsWith("input.")) stateSoon()
         return Unit
+    }
+
+    private fun notLost() = check(Prefs.lost == null) { "The tablet is in lost mode" }
+
+    /** Also arrives again after a reconnect if the server missed our answer, so only a real change wakes the tablet. */
+    private fun lost(a: JSONObject) {
+        val changed = Prefs.lost?.at != if (a.getBoolean("on")) a.getLong("at") else null
+        if (changed) Prefs.setLost(a.takeIf { it.getBoolean("on") })
+        try {
+            Policy.apply(this)
+        } finally {
+            if (changed && Prefs.lost != null) wake()
+            if (Prefs.kiosk) KioskActivity.show(this)
+            // Locking takes a moment; report it as soon as it has happened.
+            main.postDelayed({ stateSoon() }, 3000)
+            // Android refuses to lock while another app is still in front; onResume does it then.
+            try { KioskActivity.refresh() } catch (e: IllegalArgumentException) { Log.i(TAG, "Locking follows later: ${e.message}") }
+        }
     }
 
     fun setScreen(on: Boolean) {
@@ -515,7 +536,7 @@ class MdmService : Service() {
         .put("files", Environment.isExternalStorageManager()).put("proximity", presence.hasSensor)
         .put("sdk", Build.VERSION.SDK_INT).put("patch", Build.VERSION.SECURITY_PATCH)
         .put("adb", Settings.Global.getInt(contentResolver, Settings.Global.ADB_ENABLED, 0) == 1)
-        .put("features", JSONArray(listOf("sync"))).put("packages", packages())
+        .put("features", JSONArray(listOf("sync", "lost"))).put("packages", packages())
 
     /** Version per app, without the apps that came with the tablet unless they are updated or required. */
     private fun packages() = JSONObject().also { o ->
@@ -542,6 +563,7 @@ class MdmService : Service() {
             .put("volume", am.getStreamVolume(AudioManager.STREAM_MUSIC) * 100 / am.getStreamMaxVolume(AudioManager.STREAM_MUSIC))
             .put("locked", getSystemService(ActivityManager::class.java).lockTaskModeState == ActivityManager.LOCK_TASK_MODE_LOCKED)
             .put("unlocked", Prefs.kioskWanted && Prefs.unlocked).put("setupDone", Prefs.setupDone)
+            .put("lostAt", Prefs.lost?.at ?: 0).put("lostAlarm", LostAlarm.playing)
             .put("motion", MotionService.motion).put("motionError", MotionService.error)
             .put("near", presence.near).put("proximityError", presence.error)
             .put("currentUrl", KioskActivity.instance?.currentUrl.orEmpty())
