@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { isSealed, unseal } from './vault.js';
 
 export const DB_FILE = 'tablora.db';
 
@@ -46,26 +47,32 @@ export function intact(file) {
 
 const logLine = ({ params, ...x }) => ({ ...x, ...(params && { params: JSON.parse(params) }) });
 
+/** Where the encrypted rows are: table, column with the id, column with the content. */
+const SEALED = [...COLLECTIONS.map((name) => [name, 'id', 'data']), ['state', 'key', 'value']];
+/** The content of a row as JSON. An encrypted row is a JSON text with the encrypted content in it. */
+const readRow = (vault, table, id, json) => (json.startsWith('"') && isSealed(JSON.parse(json)) ? unseal(vault, JSON.parse(json), `${table}:${id}`) : json);
+const writeRow = (vault, table, id, json) => (vault ? JSON.stringify(vault.seal(json, `${table}:${id}`)) : json);
+
 /** The configuration in an open database, or null if there is none in it yet. */
-function load(db) {
+function load(db, vault) {
   const tables = new Set(db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table'").all().map((t) => t.name));
   if (!tables.has('state')) return null;
-  const data = Object.fromEntries(db.prepare('SELECT key, value FROM state').all().map((r) => [r.key, JSON.parse(r.value)]));
+  const data = Object.fromEntries(db.prepare('SELECT key, value FROM state').all().map((r) => [r.key, JSON.parse(readRow(vault, 'state', r.key, r.value))]));
   if (data.version === undefined) return null;
   // A backup of an older version can lack a table.
   for (const name of COLLECTIONS.filter((x) => tables.has(x))) {
-    const rows = db.prepare(`SELECT id, data FROM ${name} ORDER BY position`).all().map((r) => [r.id, JSON.parse(r.data)]);
+    const rows = db.prepare(`SELECT id, data FROM ${name} ORDER BY position`).all().map((r) => [r.id, JSON.parse(readRow(vault, name, r.id, r.data))]);
     data[name] = name === 'devices' ? Object.fromEntries(rows) : rows.map(([, x]) => x);
   }
   return data;
 }
 
 /** Everything that a backup holds, apart from the measurements: those are taken over by `restore`. */
-export function readBackup(file) {
+export function readBackup(file, vault) {
   const db = new DatabaseSync(file, { readOnly: true });
   try {
     db.exec('PRAGMA trusted_schema = OFF; PRAGMA busy_timeout = 5000');
-    return { ...load(db), audit: db.prepare('SELECT at, user, action, target, params FROM audit ORDER BY id').all().map(logLine) };
+    return { ...load(db, vault), audit: db.prepare('SELECT at, user, action, target, params FROM audit ORDER BY id').all().map(logLine) };
   } finally {
     db.close();
   }
@@ -73,7 +80,9 @@ export function readBackup(file) {
 
 /** The SQLite database in which everything is kept, except uploaded files and certificates. */
 export class Database {
-  constructor(dir) {
+  /** `vault` encrypts the configuration; the log and the measurements stay as they are. */
+  constructor(dir, vault = null) {
+    this.vault = vault;
     this.file = path.join(dir, DB_FILE);
     if (!fs.existsSync(this.file)) this.adopt(path.join(dir, 'metrics.db'));
     // Starting with an empty one would let anybody in the network set up the server again.
@@ -82,7 +91,7 @@ export class Database {
     }
     fs.closeSync(fs.openSync(this.file, 'a', 0o600));
     this.db = new DatabaseSync(this.file);
-    this.db.exec('PRAGMA trusted_schema = OFF; PRAGMA busy_timeout = 5000'); // reset.js can be reading
+    this.db.exec('PRAGMA trusted_schema = OFF; PRAGMA busy_timeout = 5000; PRAGMA secure_delete = ON'); // reset.js can be reading
     this.transaction(() => {
       for (const sql of CONFIG) this.db.exec(sql);
       for (const [name, t] of Object.entries(TABLES)) this.db.exec(`CREATE TABLE IF NOT EXISTS ${name} (${t.sql}) WITHOUT ROWID`);
@@ -125,7 +134,17 @@ export class Database {
   }
 
   load() {
-    return load(this.db);
+    return load(this.db, this.vault);
+  }
+
+  /** Whether something is still readable although there is a key: then the key is new. */
+  get exposed() {
+    return !!this.vault && SEALED.some(([name, , column]) => this.prepare(`SELECT 1 FROM ${name} WHERE ${column} NOT LIKE '"sealed:%' LIMIT 1`).get());
+  }
+
+  /** Writes the file again, so that nothing of what was replaced can be found in it. */
+  compact() {
+    this.db.exec('VACUUM');
   }
 
   /** Writes the rows that differ from what is in the database, and new lines for the log. `fresh` clears the log first. */
@@ -134,7 +153,7 @@ export class Database {
     const next = new Map();
     const compare = (name, rows, put) => {
       const old = this.written.get(name);
-      for (const [id, row] of rows) if (old.get(id) !== row.key) jobs.push([put, row.values]);
+      for (const [id, row] of rows) if (old.get(id) !== row.key) jobs.push([put, row.values()]);
       const gone = `DELETE FROM ${name} WHERE ${name === 'state' ? 'key' : 'id'} = ?`;
       for (const id of old.keys()) if (!rows.has(id)) jobs.push([gone, [id]]);
       next.set(name, new Map([...rows].map(([id, row]) => [id, row.key])));
@@ -144,13 +163,13 @@ export class Database {
       const items = name === 'devices' ? Object.entries(list) : list.filter((x) => typeof x?.id === 'string').map((x) => [x.id, x]);
       compare(name, new Map(items.map(([id, x], i) => {
         const json = JSON.stringify(x);
-        return [id, { key: `${i} ${json}`, values: [id, i, json] }];
+        return [id, { key: `${i} ${json}`, values: () => [id, i, writeRow(this.vault, name, id, json)] }];
       })), `INSERT OR REPLACE INTO ${name} (id, position, data) VALUES (?, ?, ?)`);
     }
     const others = Object.entries(data).filter(([k, v]) => !COLLECTIONS.includes(k) && v !== undefined);
     compare('state', new Map(others.map(([k, v]) => {
       const json = JSON.stringify(v);
-      return [k, { key: json, values: [k, json] }];
+      return [k, { key: json, values: () => [k, writeRow(this.vault, 'state', k, json)] }];
     })), 'INSERT OR REPLACE INTO state (key, value) VALUES (?, ?)');
     if (!jobs.length && !lines.length && !fresh) return;
     this.transaction(() => {
@@ -175,10 +194,22 @@ export class Database {
     for (const name of Object.keys(TABLES)) this.prepare(`DELETE FROM ${name} WHERE device = ?`).run(device);
   }
 
-  /** Writes a copy for a backup. */
-  snapshot(file) {
+  /** Writes a copy for a backup. It is readable without our key, because a backup has to work on another server, unless `sealed`. */
+  snapshot(file, sealed = false) {
     fs.writeFileSync(file, '', { mode: 0o600 });
     this.prepare('VACUUM INTO ?').run(file);
+    if (!this.vault || sealed) return;
+    const db = new DatabaseSync(file);
+    try {
+      db.exec('PRAGMA trusted_schema = OFF; BEGIN');
+      for (const [name, id, column] of SEALED) {
+        const update = db.prepare(`UPDATE ${name} SET ${column} = ? WHERE ${id} = ?`);
+        for (const r of db.prepare(`SELECT ${id} AS id, ${column} AS json FROM ${name}`).all()) update.run(readRow(this.vault, name, r.id, r.json), r.id);
+      }
+      db.exec('COMMIT');
+    } finally {
+      db.close();
+    }
   }
 
   /** Takes over the measurements of a backup, or keeps the current ones without `file`; only for tablets that exist. */

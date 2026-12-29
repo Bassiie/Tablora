@@ -169,7 +169,7 @@ object Prefs {
     // ---------- wrong PINs ----------
     /** Since the last right one; also counts on after a restart, which would otherwise be a way around the waiting time. */
     val pinFails get() = sp.getInt("pinFails", 0)
-    private val pinDelay get() = PIN_DELAYS_MIN.getOrElse(pinFails - PIN_TRIES) { if (pinFails < PIN_TRIES) 0 else PIN_DELAYS_MIN.last() } * 60_000L
+    private val pinDelay get() = PinDelay.after(pinFails)
 
     /** How long nobody can try, in milliseconds. Never longer than the delay, because the clock can have been set back. */
     val pinWait get() = (sp.getLong("pinBlockedUntil", 0) - System.currentTimeMillis()).coerceIn(0, pinDelay)
@@ -180,9 +180,6 @@ object Prefs {
     }
 
     fun rightPin() { if (pinFails > 0) sp.edit().remove("pinFails").remove("pinBlockedUntil").commit() }
-
-    private const val PIN_TRIES = 5
-    private val PIN_DELAYS_MIN = listOf(1L, 5L, 15L, 60L)
 
     // ---------- settings; defaults equal to server/src/schema.js ----------
     private fun list(key: String) = config.optJSONArray(key)?.let { a -> List(a.length()) { a.getString(it) } }.orEmpty()

@@ -11,6 +11,14 @@ import { Messages } from './Messages.jsx';
 /** Where the key is with which the tablet logs in. */
 const KEYS = { strongbox: msg('Key in a separate security chip'), tee: msg('Key in the secure part of the processor'), software: msg('Key protected by Android') };
 
+/** What the security hardware says about the key, or else what the tablet says about it. */
+const loginKey = (d) => {
+  const p = d.keyProof;
+  if (p?.level) return `${t(KEYS[p.level])} (${t('proven by the hardware')})`;
+  const why = p?.status === 'failed' ? `${t('the proof was not accepted')}: ${t(p.reason?.msg)}` : t('not proven');
+  return `${t(KEYS[d.info.keyLevel] || KEYS.software)} (${why})`;
+};
+
 function Status({ d }) {
   const s = d.state, i = d.info;
   const yes = (v) => (v ? t('Yes') : t('No'));
@@ -23,7 +31,7 @@ function Status({ d }) {
     [t('Proximity'), d.config?.proximityWake && !s.proximityError && yes(s.near)],
     [t('Proximity sensor'), i.proximity != null && (i.proximity ? t('Present') : t('Not present'))],
     [t('Connection'), d.secure != null && (d.secure ? t('Encrypted (https)') : t('Unencrypted (http)'))],
-    [t('Login of the tablet'), i.versionCode && (d.ownKey ? t(KEYS[i.keyLevel] || KEYS.software) : t('Token in the storage of the app'))],
+    [t('Login of the tablet'), i.versionCode && (d.ownKey ? loginKey(d) : t('Token in the storage of the app'))],
     [t('Wrong PIN attempts'), s.pinFails && `${s.pinFails}${s.pinBlockedUntil > Date.now() ? `, ${t('blocked until {time}', { time: when(s.pinBlockedUntil) })}` : ''}`],
     [t('Page'), s.currentUrl], [t('IP address'), s.ip], [t('Wifi'), s.wifiRssi > -127 && s.wifiRssi && `${s.wifiRssi} dBm`],
     [t('Network settings'), s.networkTrial && t('Being tried out')],

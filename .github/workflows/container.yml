@@ -1,4 +1,4 @@
-name: Container
+name: Build and test
 
 # Tests every change on its way to a release. Only a version tag publishes an image.
 # Actions are pinned to a commit, because a tag can be moved to other code.
@@ -35,15 +35,30 @@ jobs:
         run: |
           # With the same limits as in docker-compose.yml.
           docker run -d --name tablora -p 8443:8443 --read-only --tmpfs /tmp --tmpfs /backups:uid=1000 --cap-drop ALL --security-opt no-new-privileges:true tablora:test
-          for i in $(seq 30); do
-            if curl -skf https://localhost:8443/ | grep -q '/assets/'; then exit 0; fi
+          for i in $(seq 60); do
+            if curl -skf https://localhost:8443/ | grep -q '/assets/' && [ "$(docker inspect -f '{{.State.Health.Status}}' tablora)" = healthy ]; then exit 0; fi
             sleep 1
           done
           docker logs tablora
           exit 1
 
+  # Tests, checks and builds the app. The APK for tablets is still made with your own key; see scripts/build.ps1.
+  app:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+      - run: ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --console=plain
+        working-directory: android
+
   publish:
-    needs: test
+    needs: [test, app]
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     timeout-minutes: 30

@@ -10,11 +10,14 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
 import org.json.JSONObject
 import java.security.KeyFactory
 import java.security.KeyPairGenerator
 import java.security.KeyStore
+import java.security.MessageDigest
 import java.security.PrivateKey
+import java.security.ProviderException
 import java.security.Signature
 import java.security.spec.ECGenParameterSpec
 import javax.crypto.Cipher
@@ -50,14 +53,14 @@ object TabletKey {
         var nonce = challenge.getString("nonce")
         if (!challenge.getBoolean("known")) {
             // A tablet whose security hardware does not work can still be managed.
-            val signed = try { sign("tablora-key", id, nonce, create = true) } catch (e: Exception) {
+            val signed = try { firstKey(id, nonce) } catch (e: Exception) {
                 Log.w(TAG, "No key from the security hardware, so the tablet keeps its token", e)
                 return token
             }
             post(http, "key", signed.put("key", encode(keys.getCertificate(ALIAS).publicKey.encoded)), token)
             nonce = post(http, "challenge", JSONObject().put("id", id), null)!!.getString("nonce")
         }
-        val r = post(http, "session", sign("tablora-session", id, nonce, create = false), null)!!
+        val r = post(http, "session", sign("tablora-session", id, nonce), null)!!
         sealToken()
         return "Bearer $id:${r.getString("token")}".also { session = Session(it, SystemClock.elapsedRealtime() + r.getLong("seconds") * 1000) }
     }
@@ -83,8 +86,28 @@ object TabletKey {
         }
     }
 
-    private fun sign(purpose: String, id: String, nonce: String, create: Boolean): JSONObject {
-        val key = keys.getKey(ALIAS, null) as PrivateKey? ?: if (create) create() else error("The key of this tablet is gone")
+    /**
+     * Shows the server the key. The certificates of a new key prove that it was made in the security hardware for this nonce. A key that is already
+     * there stays, because a backup of the server can know it; its certificates are about an earlier nonce, so they prove nothing now.
+     */
+    private fun firstKey(id: String, nonce: String): JSONObject {
+        val fresh = !keys.containsAlias(ALIAS)
+        if (fresh) {
+            val challenge = MessageDigest.getInstance("SHA-256").digest("tablora-key\n$id\n$nonce".toByteArray())
+            try { create(challenge) } catch (e: ProviderException) {
+                Log.i(TAG, "The hardware does not vouch for the key: ${e.message}")
+                create(null)
+            }
+        }
+        val signed = sign("tablora-key", id, nonce)
+        val chain = keys.getCertificateChain(ALIAS).orEmpty()
+        // Without a certificate of the hardware Android signs the key with itself.
+        if (fresh && chain.size > 1) signed.put("chain", JSONArray(chain.map { encode(it.encoded) }))
+        return signed
+    }
+
+    private fun sign(purpose: String, id: String, nonce: String): JSONObject {
+        val key = keys.getKey(ALIAS, null) as PrivateKey? ?: error("The key of this tablet is gone")
         val signature = Signature.getInstance("SHA256withECDSA").run {
             initSign(key)
             update("$purpose\n$id\n$nonce".toByteArray())
@@ -93,10 +116,10 @@ object TabletKey {
         return JSONObject().put("id", id).put("nonce", nonce).put("signature", encode(signature))
     }
 
-    private fun create(): PrivateKey = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, STORE).run {
+    private fun create(challenge: ByteArray?) = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, STORE).run {
         initialize(KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_SIGN).setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
-            .setDigests(KeyProperties.DIGEST_SHA256).build())
-        generateKeyPair().private
+            .setDigests(KeyProperties.DIGEST_SHA256).setAttestationChallenge(challenge).build())
+        generateKeyPair()
     }
 
     /** Where the key is, for the page of the tablet; null if the tablet does not log in with one. */

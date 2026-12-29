@@ -13,7 +13,7 @@ export function TwoFactor({ must }) {
   const { me } = useDb();
   const [link, setLink] = useState(null); // { qr, secret }
   const [recovery, setRecovery] = useState(null);
-  const width = { maxWidth: 480 };
+  const width = must ? { maxWidth: 480 } : undefined;
   if (recovery) {
     return (
       <Section title={t('Keep your recovery codes')} sx={width}>

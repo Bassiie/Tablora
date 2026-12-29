@@ -14,6 +14,8 @@ import { keepAreas } from './areas.js';
 import { HttpError } from './errors.js';
 
 const scrypt = promisify(crypto.scrypt);
+/** Cost of guessing a passphrase, by the number in the header. Until 0.9.1 there was none, which is what 1 stands for. */
+const COST = { 1: {}, 2: { N: 2 ** 17, r: 8, p: 1, maxmem: 256 * 1024 * 1024 } };
 const MAGIC = 'TABLORA-BACKUP 1';
 /** Backups from before the new name of the product stay usable. */
 const HEADER = /^(?:TABLORA|HOMEMDM)-BACKUP 1 (.+)$/;
@@ -35,11 +37,16 @@ export class Backups {
     fs.mkdirSync(dir, { recursive: true });
     for (const f of fs.readdirSync(dir)) if (/^(?:tablora|homemdm)-.*\.backup\.part$/.test(f)) fs.rmSync(path.join(dir, f));
     fs.rmSync(this.tmp, { recursive: true, force: true });
+    fs.rmSync(this.copy, { force: true }); // left behind by an unexpected stop
     fs.access(dir, fs.constants.W_OK, (e) => e && console.warn(NO_WRITE));
   }
 
   get tmp() {
     return path.join(this.store.dir, 'restore');
+  }
+
+  get copy() {
+    return path.join(this.store.dir, 'tablora-copy.db');
   }
 
   get status() {
@@ -76,7 +83,7 @@ export class Backups {
 
   /** The state from before a restore is always kept, even if nobody chose a passphrase yet. */
   async write(kind) {
-    const { passphrase } = this.settings.all.backup;
+    const { passphrase, plain } = this.settings.all.backup;
     const at = new Date();
     const pad = (n) => String(n).padStart(2, '0');
     const stamp = `${at.getFullYear()}${pad(at.getMonth() + 1)}${pad(at.getDate())}-${pad(at.getHours())}${pad(at.getMinutes())}${pad(at.getSeconds())}`;
@@ -85,9 +92,18 @@ export class Backups {
     const apks = this.store.data.releases.map((r) => [`apks/${r.id}.apk`, this.store.apkPath(r)]);
     const files = this.store.data.files.map((f) => [`files/${f.id}`, this.store.filePath(f)]);
     const certs = this.tls ? ['ca.key', 'ca.crt', 'server.key', 'server.crt', 'custom.key', 'custom.crt'].map((f) => [`tls/${f}`, this.tls.path(f)]).filter(([, p]) => fs.existsSync(p)) : [];
-    const copy = path.join(this.store.dir, 'tablora-copy.db');
+    const { copy } = this;
+    // Nobody chose a readable backup, so with a key of our own this one can only be restored with that key.
+    const sealed = !passphrase && !plain;
+    const { tls } = this;
     async function* records() {
       for (const [n, p] of [[DB_FILE, copy], ...certs, ...apks, ...files]) {
+        if (n.endsWith('.key') && !sealed) {
+          const key = Buffer.from(tls.read(path.basename(p)));
+          yield Buffer.from(`${JSON.stringify({ name: n, size: key.length })}\n`);
+          yield key;
+          continue;
+        }
         yield Buffer.from(`${JSON.stringify({ name: n, size: fs.statSync(p).size })}\n`);
         yield* fs.createReadStream(p);
       }
@@ -98,8 +114,8 @@ export class Backups {
     if (passphrase) {
       const salt = crypto.randomBytes(16);
       const iv = crypto.randomBytes(12);
-      const c = crypto.createCipheriv('aes-256-gcm', await scrypt(passphrase, salt, 32), iv);
-      Object.assign(head, { salt: salt.toString('base64'), iv: iv.toString('base64') });
+      const c = crypto.createCipheriv('aes-256-gcm', await scrypt(passphrase, salt, 32, COST[2]), iv);
+      Object.assign(head, { kdf: 2, salt: salt.toString('base64'), iv: iv.toString('base64') });
       steps.push(new Transform({
         transform: (b, _, cb) => cb(null, c.update(b)),
         flush(cb) {
@@ -111,7 +127,7 @@ export class Backups {
     const part = `${file}.part`;
     try {
       this.store.flush();
-      this.database.snapshot(copy);
+      this.database.snapshot(copy, sealed);
       const out = fs.createWriteStream(part, { mode: 0o600 });
       out.write(`${MAGIC} ${JSON.stringify(head)}\n`);
       await pipeline(records, ...steps, out);
@@ -145,8 +161,10 @@ export class Backups {
     let source = file;
     let start = nl + 1;
     if (head.salt) {
+      const cost = Object.hasOwn(COST, head.kdf ?? 1) && COST[head.kdf ?? 1];
+      if (!cost) throw new HttpError(400, 'This backup was made by a newer version of Tablora');
       if (!passphrase) throw new HttpError(400, 'This backup is encrypted; enter its passphrase', { needPassphrase: true });
-      const d = crypto.createDecipheriv('aes-256-gcm', await scrypt(passphrase, Buffer.from(head.salt, 'base64'), 32), Buffer.from(head.iv, 'base64'), { authTagLength: TAG });
+      const d = crypto.createDecipheriv('aes-256-gcm', await scrypt(passphrase, Buffer.from(head.salt, 'base64'), 32, cost), Buffer.from(head.iv, 'base64'), { authTagLength: TAG });
       const tag = Buffer.alloc(TAG);
       const f = fs.openSync(file, 'r');
       fs.readSync(f, tag, 0, TAG, size - TAG);
@@ -199,7 +217,7 @@ export class Backups {
       if (!end || left) throw new Error('incomplete');
       const measured = [DB_FILE, 'metrics.db'].find((n) => names.has(n));
       if (measured && !intact(path.join(this.tmp, measured))) throw new Error('database');
-      const db = names.has(DB_FILE) ? readBackup(path.join(this.tmp, DB_FILE)) : JSON.parse(fs.readFileSync(path.join(this.tmp, 'db.json'), 'utf8'));
+      const db = names.has(DB_FILE) ? readBackup(path.join(this.tmp, DB_FILE), this.database.vault) : JSON.parse(fs.readFileSync(path.join(this.tmp, 'db.json'), 'utf8'));
       if (!db.devices || !Array.isArray(db.releases) || !Array.isArray(db.profiles) || !db.profiles.length || !db.users?.some((u) => u.admin && u.password)) throw new Error('content');
       if (!db.releases.every((r) => names.has(`apks/${r.id}.apk`))) throw new Error('missing apk');
       if (!(db.files || []).every((f) => names.has(`files/${f.id}`))) throw new Error('missing file');

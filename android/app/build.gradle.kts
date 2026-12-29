@@ -26,6 +26,8 @@ android {
         versionName = label
     }
     buildFeatures { buildConfig = true }
+    // Classes of Android do nothing in the unit tests, such as Log.
+    testOptions { unitTests.isReturnDefaultValues = true }
     signingConfigs {
         if (signing.isNotEmpty()) create("release") {
             storeFile = rootProject.file(signing.getProperty("storeFile"))
@@ -48,4 +50,7 @@ android {
 
 kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
 
-dependencies { implementation("com.squareup.okhttp3:okhttp:4.12.0") }
+dependencies {
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    testImplementation("junit:junit:4.13.2")
+}
