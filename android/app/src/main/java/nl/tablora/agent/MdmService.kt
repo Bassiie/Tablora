@@ -158,9 +158,7 @@ class MdmService : Service() {
         getSystemService(NotificationManager::class.java)
             .createNotificationChannel(NotificationChannel("mdm", getString(R.string.channel), NotificationManager.IMPORTANCE_LOW))
         Messages.createChannel(this)
-        val note = Notification.Builder(this, "mdm").setSmallIcon(R.drawable.ic_launcher)
-            .setContentTitle(getString(R.string.active)).setOngoing(true).build()
-        startForeground(1, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        foreground()
 
         cpuLock = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "tablora:cpu")
         wifiLock = getSystemService(WifiManager::class.java).createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "tablora:wifi")
@@ -187,6 +185,20 @@ class MdmService : Service() {
         main.postDelayed(stateTask, Prefs.stateIntervalSec * 1000)
         if (Prefs.lost != null) KioskActivity.show(this)
         Messages.restore(this)
+    }
+
+    /** The notification says so while the location is reported. */
+    fun foreground() {
+        val reporting = Locations.reporting
+        val note = Notification.Builder(this, "mdm").setSmallIcon(R.drawable.ic_launcher).setContentTitle(getString(R.string.active))
+            .setContentText(if (reporting) getString(R.string.location_active) else null).setOngoing(true).build()
+        // Android refuses this type without the permission, and that must never stop the service.
+        if (reporting && Locations.allowed(this)) try {
+            return startForeground(1, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
+        } catch (e: Exception) {
+            Log.w(TAG, "Android does not allow a service for the location: ${e.message}")
+        }
+        startForeground(1, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -253,6 +265,7 @@ class MdmService : Service() {
                 hello()
                 sendState()
                 sendReceipts()
+                sendLocations()
                 KioskActivity.refresh()
             }
 
@@ -299,6 +312,9 @@ class MdmService : Service() {
 
     /** Repeated on every connection until the server confirms it. */
     fun sendReceipts() { main.post { Messages.receipts().forEach(::send) } }
+
+    /** The same for positions. */
+    fun sendLocations() { main.post { Locations.report()?.let(::send) } }
 
     fun stateSoon() {
         main.removeCallbacks(stateTask)
@@ -400,6 +416,7 @@ class MdmService : Service() {
                 }
             }
             "message.ack" -> Messages.acknowledged(a.getString("id"))
+            "location.ack" -> return Locations.acknowledged(a.getJSONArray("ids"))
             "reboot" -> {
                 Policy.requireOwner(this)
                 main.postDelayed({ dpm.reboot(Policy.admin(this)) }, 500)
@@ -485,6 +502,7 @@ class MdmService : Service() {
     private fun background(cmd: String, a: JSONObject): Any = when (cmd) {
         "server" -> moveServer(a.getString("url"), a.optString("pin"))
         "apps.list" -> apps()
+        "locate" -> Locations.now(this)
         "diagnostics" -> Diagnostics.run(this, http)
         "sync" -> Sync.run(this, a) { id, file -> call(request("files/$id").build()) { r -> file.outputStream().use { r.body!!.byteStream().copyTo(it) } } }
         "fs.list" -> Files.list(a.getString("path"))
@@ -562,7 +580,7 @@ class MdmService : Service() {
         .put("files", Environment.isExternalStorageManager()).put("proximity", presence.hasSensor)
         .put("sdk", Build.VERSION.SDK_INT).put("patch", Build.VERSION.SECURITY_PATCH)
         .put("adb", Settings.Global.getInt(contentResolver, Settings.Global.ADB_ENABLED, 0) == 1)
-        .put("features", JSONArray(listOf("sync", "lost", "messages"))).put("packages", packages())
+        .put("features", JSONArray(listOf("sync", "lost", "messages", "location"))).put("packages", packages())
 
     /** Version per app, without the apps that came with the tablet unless they are updated or required. */
     private fun packages() = JSONObject().also { o ->
@@ -620,7 +638,7 @@ class MdmService : Service() {
 
     companion object {
         private const val TAG = "Tablora"
-        private val BACKGROUND = setOf("sync", "diagnostics", "server", "apps.list", "fs.list", "fs.mkdir", "fs.delete", "fs.rename", "fs.send", "fs.receive", "install")
+        private val BACKGROUND = setOf("sync", "diagnostics", "locate", "server", "apps.list", "fs.list", "fs.mkdir", "fs.delete", "fs.rename", "fs.send", "fs.receive", "install")
         @Volatile var instance: MdmService? = null
 
         fun start(ctx: Context, restart: Boolean = false) {

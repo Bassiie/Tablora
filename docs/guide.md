@@ -27,7 +27,7 @@ Back to the [README](../README.md).
   what is ticked as "Set in this profile". If two profiles set the same thing, the highest one in the list of the tablet wins. Lists
   (apps, websites, files, wifi networks, certificates) are added together. Profiles that contradict each other, such as installing
   and removing the same app, are refused.
-- **Users** get permissions per part (control, screen, files, apps, settings) and per tablet. Only administrators manage users,
+- **Users** get permissions per part (control, screen, files, apps, settings, location) and per tablet. Only administrators manage users,
   profiles, new tablets, rollouts and uploads, and only they can erase a tablet.
 - A **role** is a named set of permissions for several users, made under Users. A user has a role or own permissions, not both. Changing a
   role applies right away to everyone who has it. Which tablets a user may see is still chosen per user.
@@ -103,11 +103,33 @@ lost mode brings back the previous situation. Remote screen, restart and factory
 
 - **A tablet only locks, changes or unlocks once it has a connection to the server.** The request does not expire. The page shows whether
   the tablet has confirmed it. Keep the tablet reachable: outside your network it needs a way to your server, such as a VPN.
+- **Location:** as long as it is lost, the tablet reports its location at least every 15 minutes, also if that is off in its settings. See
+  [Location](#location).
 - It needs Device Owner, and a version of the app that knows lost mode; the page tells you if the app is too old.
 - It does not protect against a reset through the recovery menu of Android, or against someone who already has access over USB debugging.
   To erase the data, use **Factory reset**.
 - Restoring a backup also restores which tablets are lost. Check this afterwards.
 - End lost mode, and wait for the tablet to follow, before you delete a tablet from Tablora. Otherwise it stays locked and has to be reset.
+
+## Location
+
+Tablets do not report their location unless you turn that on in the profile or for one tablet, under **Location**. The page of the tablet then
+shows the last position and the history. The notification of the app says that the organization can see where the tablet is.
+
+- **Who sees it:** administrators, and users with the permission **See where tablets are and were**. Nobody else gets that permission by itself.
+  Locations do not go to Home Assistant. They are part of backups, so encrypt those.
+- **Interval:** every 15 minutes by default. Android moves it a little to save battery, more so when the tablet sleeps. In between, the app does
+  not listen to the location. Without a connection the tablet keeps the last 1000 positions and sends them later.
+- **Android:** the app gives itself the permission for this, as Device Owner, and turns on location. If location was off before, the app
+  turns it off again when reporting stops. Google Play Services are not needed. Indoors, a tablet without them often finds no position; the
+  diagnostics show the reason.
+- **Locate now** asks for the position once, also if reporting is off. It needs the permission to control, and an online tablet.
+- **When you turn it off,** the server refuses positions right away, also from a tablet that has not heard about it yet. The history stays until
+  it is too old. Only administrators can delete it earlier, and the log mentions that.
+- **Settings > Location:** positions are kept for 30 days, unless you choose another number.
+- **Map:** off by default. If you turn it on under Settings, the browser gets the map from openstreetmap.org. That organization then sees the
+  IP address of the browser, the address of this server and which part of the map is shown, so roughly where your tablets are. Without the
+  map nothing is requested; a link opens a position in OpenStreetMap only when you click it.
 
 ## Messages
 
@@ -144,7 +166,7 @@ Assistant always appear on top.
 - **E-mail alerts:** set up the mail server (SMTP) under Settings, and the limits per profile or tablet under Alerts.
 - **Alerts to a webhook:** see [below](#alerts-to-a-webhook). E-mail and the webhook work independently of each other.
 - **Backup:** every day in `BACKUP_PATH` (see `.env.example`). Put that folder on another disk. Set a passphrase to encrypt backups and keep it somewhere
-  else. They contain all data, measurements, APKs, files and the certificate; after restoring on a new server with the same address the tablets
+  else. They contain all data, measurements, locations, APKs, files and the certificate; after restoring on a new server with the same address the tablets
   connect by themselves. The signing key of the app is not in it. A backup cannot be restored on a server with an older version.
 - **Measurements:** battery, temperature, wifi, storage and memory are saved every quarter of an hour and kept for 90 days, in
   `metrics.db` in the data folder.

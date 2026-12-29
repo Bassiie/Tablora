@@ -8,6 +8,10 @@ const TABLES = {
     columns: ['device', 'at', 'battery', 'temp', 'wifi', 'storage', 'memory'],
     sql: 'device TEXT NOT NULL, at INTEGER NOT NULL, battery REAL, temp REAL, wifi REAL, storage REAL, memory REAL, PRIMARY KEY (device, at)',
   },
+  locations: {
+    columns: ['device', 'at', 'id', 'lat', 'lon', 'accuracy'],
+    sql: 'device TEXT NOT NULL, at INTEGER NOT NULL, id TEXT NOT NULL, lat REAL NOT NULL, lon REAL NOT NULL, accuracy REAL NOT NULL, PRIMARY KEY (device, at, id), UNIQUE (device, id)',
+  },
 };
 
 /** Whether the file is an undamaged database. */
@@ -23,7 +27,7 @@ export function intact(file) {
   }
 }
 
-/** Measurements, which are too many for the JSON file. */
+/** Measurements and locations, which are too many for the JSON file. */
 export class Database {
   constructor(dir) {
     this.file = path.join(dir, 'metrics.db');

@@ -73,6 +73,7 @@ object Diagnostics {
             BatteryManager.BATTERY_HEALTH_OVER_VOLTAGE to "Voltage too high", BatteryManager.BATTERY_HEALTH_COLD to "Too cold",
         )[health]
         if (healthName != null) check("Battery health", health == BatteryManager.BATTERY_HEALTH_GOOD, healthName)
+        if (Locations.reporting) check("Location", Locations.error.isEmpty(), Locations.error)
         for ((name, error) in listOf("Motion detection" to MotionService.error)) if (error.isNotEmpty()) check(name, false, error)
 
         val link = connectivity.getLinkProperties(network)

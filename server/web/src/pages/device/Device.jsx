@@ -7,6 +7,7 @@ import { Apps } from './Apps.jsx';
 import { Config } from './Config.jsx';
 import { Diagnostics } from './Diagnostics.jsx';
 import { Files } from './Files.jsx';
+import { Location } from './Location.jsx';
 import { LostNotes } from './Lost.jsx';
 import { Overview } from './Overview.jsx';
 import { Screen } from './Screen.jsx';
@@ -70,7 +71,7 @@ export function Device() {
   if (!d) return <Page><Typography>{t('This tablet no longer exists.')}</Typography><Box><Button href="#/">{t('Tablets')}</Button></Box></Page>;
   const tabs = [
     ['overview', t('Overview'), null, Overview], ['screen', t('Screen'), 'remote', Screen], ['files', t('Files'), 'files', Files],
-    ['apps', t('Apps'), 'apps', Apps], ['diagnostics', t('Diagnostics'), null, Diagnostics], ['settings', t('Settings'), 'config', Config],
+    ['apps', t('Apps'), 'apps', Apps], ['location', t('Location'), 'location', Location], ['diagnostics', t('Diagnostics'), null, Diagnostics], ['settings', t('Settings'), 'config', Config],
   ].filter(([, , need]) => !need || may(db, need));
   const [tab, , , Shown] = tabs.find(([k]) => k === wanted) || tabs[0];
   return (
