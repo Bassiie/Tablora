@@ -4,6 +4,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { randomToken, sha256 } from './store.js';
 import { HttpError } from './errors.js';
+import { checkGroups } from './groups.js';
 import { checkTotp, newSecret } from './totp.js';
 
 const scrypt = promisify(crypto.scrypt);
@@ -27,12 +28,6 @@ export async function hash(password, salt = crypto.randomBytes(16).toString('bas
 async function verify(password, stored) {
   const [a, b] = [Buffer.from(await hash(password, stored.split(':')[0])), Buffer.from(stored)];
   return a.length === b.length && crypto.timingSafeEqual(a, b);
-}
-
-export function can(user, deviceId, permission) {
-  if (user.admin) return true;
-  if (user.devices !== 'all' && !user.devices.includes(deviceId)) return false;
-  return !permission || user.permissions.includes(permission);
 }
 
 export class Auth {
@@ -70,6 +65,14 @@ export class Auth {
     }
     fs.rmSync(file);
     console.log(user ? `The password of "${username}" was reset` : `Password reset: there is no user "${username}"`);
+  }
+
+  /** Looks up the groups of the tablet every time, so moving a tablet changes access right away. */
+  can(user, deviceId, permission) {
+    if (user.admin) return true;
+    const inGroup = () => this.store.data.devices[deviceId]?.groups.some((g) => user.groups?.includes(g));
+    if (user.devices !== 'all' && !user.devices.includes(deviceId) && !inGroup()) return false;
+    return !permission || user.permissions.includes(permission);
   }
 
   get needsSetup() {
@@ -192,7 +195,7 @@ export class Auth {
     this.store.flush();
   }
 
-  fields({ admin, permissions, devices }) {
+  fields({ admin, permissions, devices, groups }) {
     const out = {};
     if (admin !== undefined) {
       if (typeof admin !== 'boolean') throw new HttpError(400, 'Invalid role');
@@ -206,13 +209,14 @@ export class Auth {
       if (devices !== 'all' && !(Array.isArray(devices) && devices.every((d) => Object.hasOwn(this.store.data.devices, d)))) throw new HttpError(400, 'Unknown tablet');
       out.devices = devices;
     }
+    if (groups !== undefined) out.groups = checkGroups(this.store, groups);
     return out;
   }
 
   async create(body) {
     const username = String(body.username || '').trim().toLowerCase();
     if (!/^[a-z0-9._-]{2,40}$/.test(username)) throw new HttpError(400, 'User name: 2 to 40 letters, digits, dots or dashes');
-    const user = { id: randomToken(9), username, admin: false, permissions: [], devices: [], ...this.fields(body), password: await this.newPassword(body.password) };
+    const user = { id: randomToken(9), username, admin: false, permissions: [], devices: [], groups: [], ...this.fields(body), password: await this.newPassword(body.password) };
     if (this.users.some((u) => u.username === username)) throw new HttpError(409, 'This user name already exists');
     this.users.push(user);
     this.store.flush();
