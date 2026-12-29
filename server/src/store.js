@@ -33,6 +33,7 @@ export class Store {
       files: [],
       rollouts: [],
       groups: [],
+      workflows: [],
       users: [],
       roles: [],
       profiles: [{ id: 'default', name: 'Default', config: {} }],
