@@ -38,8 +38,9 @@ function Head({ d }) {
         </Note>
       )}
       {d.queue.map((q) => (
-        <Note key={q.id} action={<NoteButton ok={t('Cancelled')} onRun={() => api('DELETE', `devices/${d.id}/queue/${q.id}`)}>{t('Cancel')}</NoteButton>}>
+        <Note key={q.id} severity={q.action === 'wipe' ? 'warning' : undefined} action={(q.action !== 'wipe' || db.me.admin) && <NoteButton ok={t('Cancelled')} confirm={q.action === 'wipe' && t('Cancel the factory reset of {name}? The tablet will then not be erased.', { name: d.name })} onRun={() => api('DELETE', `devices/${d.id}/queue/${q.id}`)}>{t('Cancel')}</NoteButton>}>
           {t('In the queue:')} {t(COMMANDS[q.action] || q.action)}{q.package ? ` ${q.package}` : ''}, {q.by}, {when(q.at)}
+          {q.action === 'wipe' && `. ${t('Waits without an end date until the tablet is erased.')}`}{q.error && ` ${t('Last attempt failed: {reason}', { reason: q.error })}`}
         </Note>
       ))}
       {up && d.state.motionError && <Note severity="warning">{t('Motion detection does not work:')} {t(d.state.motionError)}</Note>}

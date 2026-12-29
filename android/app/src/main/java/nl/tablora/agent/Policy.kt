@@ -82,15 +82,53 @@ object Policy {
         "blockInstall" to UserManager.DISALLOW_INSTALL_APPS,
         "blockWifiConfig" to UserManager.DISALLOW_CONFIG_WIFI,
         "blockDebugging" to UserManager.DISALLOW_DEBUGGING_FEATURES,
+        "blockUninstall" to UserManager.DISALLOW_UNINSTALL_APPS,
+        "blockUnknownSources" to UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES_GLOBALLY,
+        "blockMicrophone" to UserManager.DISALLOW_UNMUTE_MICROPHONE,
+        "blockBluetooth" to UserManager.DISALLOW_BLUETOOTH,
+        "blockBluetoothConfig" to UserManager.DISALLOW_CONFIG_BLUETOOTH,
+        "blockTethering" to UserManager.DISALLOW_CONFIG_TETHERING,
+        "blockMobileConfig" to UserManager.DISALLOW_CONFIG_MOBILE_NETWORKS,
+        "blockRoaming" to UserManager.DISALLOW_DATA_ROAMING,
+        "blockAirplaneMode" to UserManager.DISALLOW_AIRPLANE_MODE,
+        "blockVpnConfig" to UserManager.DISALLOW_CONFIG_VPN,
+        "blockExternalMedia" to UserManager.DISALLOW_MOUNT_PHYSICAL_MEDIA,
     )
 
-    private fun device(ctx: Context, dpm: DevicePolicyManager, admin: ComponentName) {
+    /** One restriction that a tablet refuses must not hold up the others. */
+    @Synchronized
+    private fun restrict(dpm: DevicePolicyManager, admin: ComponentName) {
         val active = dpm.getUserRestrictions(admin)
         for ((key, restriction) in restrictions) {
             val want = Prefs.blocked(key)
-            if (want && !active.getBoolean(restriction)) dpm.addUserRestriction(admin, restriction)
-            if (!want && active.getBoolean(restriction)) dpm.clearUserRestriction(admin, restriction)
+            try {
+                if (want && !active.getBoolean(restriction)) dpm.addUserRestriction(admin, restriction)
+                if (!want && active.getBoolean(restriction)) dpm.clearUserRestriction(admin, restriction)
+            } catch (e: Exception) {
+                Log.w(TAG, "Android refused the restriction $key: ${e.message}")
+            }
         }
+    }
+
+    /**
+     * Android applies "no installing" and "no uninstalling" to the Device Owner as well. It checks them
+     * during the call that starts the work, so lifting them for that moment is enough.
+     */
+    @Synchronized
+    fun <T> withoutRestriction(ctx: Context, restriction: String, block: () -> T): T {
+        val dpm = dpm(ctx)
+        val admin = admin(ctx)
+        if (!isOwner(ctx) || !dpm.getUserRestrictions(admin).getBoolean(restriction)) return block()
+        dpm.clearUserRestriction(admin, restriction)
+        try {
+            return block()
+        } finally {
+            dpm.addUserRestriction(admin, restriction)
+        }
+    }
+
+    private fun device(ctx: Context, dpm: DevicePolicyManager, admin: ComponentName) {
+        restrict(dpm, admin)
         if (dpm.getCameraDisabled(admin) != Prefs.blocked("blockCamera")) dpm.setCameraDisabled(admin, Prefs.blocked("blockCamera"))
         // Prevents force stopping and app standby.
         dpm.setUserControlDisabledPackages(admin, listOf(ctx.packageName))
