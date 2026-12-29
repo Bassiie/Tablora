@@ -168,6 +168,18 @@ test('groups and roles: the group decides which tablets, the role decides what i
   await s.stop();
 });
 
+test('about: everybody sees the version, only administrators see more', async () => {
+  const s = await start();
+  const admin = await s.login('admin', 'secret123');
+  await admin.api('POST', 'users', { username: 'child', password: 'password1', permissions: [], devices: [] });
+  const { version } = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url)));
+  assert.deepEqual((await (await s.login('child', 'password1')).api('GET', 'about')).body, { version });
+  const { body } = await admin.api('GET', 'about');
+  assert.deepEqual([body.version, body.node, typeof body.startedAt], [version, process.versions.node, 'number']);
+  assert.equal((await fetch(`${s.base}/api/about`)).status, 401);
+  await s.stop();
+});
+
 test('profiles: through a group, except some tablets', async () => {
   const s = await start();
   const { api } = await s.login('admin', 'secret123');
@@ -239,5 +251,57 @@ test('profiles: a group cannot give a tablet profiles that contradict each other
   assert.equal((await api('PATCH', `groups/${g}`, { devices: [id] })).status, 200);
   assert.equal((await api('PATCH', `profiles/${add}`, { except: [] })).status, 400);
   assert.deepEqual(s.devices.profile(add).except, [id]);
+  await s.stop();
+});
+
+test('profiles: the default profile can be deleted, and is then no longer given to anybody', async () => {
+  const s = await start();
+  const { api } = await s.login('admin', 'secret123');
+  const own = (await api('POST', 'profiles', { name: 'Own', config: { zoom: 150 } })).body.id;
+  const { deviceId: a } = await s.enroll({ name: 'A' });
+  const { deviceId: b } = await s.enroll({ name: 'B', profileIds: [own, 'default'] });
+  await api('PATCH', 'profiles/default', { config: { zoom: 90, pin: '1234' } });
+  const open = await s.enrollments.create({ server: 'http://10.0.0.2:8080', name: 'C' }, 'test');
+  assert.equal((await api('PATCH', `devices/${a}`, { profileIds: [] })).status, 400, 'not empty as long as there is a default profile');
+
+  assert.equal((await api('DELETE', 'profiles/default')).status, 200);
+  assert.deepEqual(s.store.data.profiles.map((p) => p.id), [own]);
+  assert.deepEqual([a, b].map((id) => s.devices.get(id).profileIds), [[], [own]]);
+  assert.deepEqual([a, b].map((id) => s.devices.view(id).config.zoom), [100, 150]);
+  assert.match(s.devices.view(a).config.pin, /^\d{6}$/, 'never without a PIN');
+
+  // New tablets, also with a code from before, and tablets that lose their last profile.
+  const { deviceId: c } = s.devices.enroll({ token: open.token });
+  const { deviceId: d } = await s.enroll({ name: 'D' });
+  assert.deepEqual([c, d].map((id) => s.devices.get(id).profileIds), [[], []]);
+  assert.equal((await api('PATCH', `profiles/${own}`, { tablets: [a] })).status, 200);
+  assert.deepEqual([a, b].map((id) => s.devices.get(id).profileIds), [[own], []]);
+  assert.equal((await api('PATCH', `devices/${a}`, { profileIds: [], config: { zoom: 120 } })).status, 200);
+  assert.equal(s.devices.view(a).config.zoom, 120);
+  assert.equal((await api('PATCH', `devices/${a}`, { profileIds: ['default'] })).status, 400);
+  assert.equal((await api('DELETE', `profiles/${own}`)).status, 200, 'even the last one');
+  assert.equal((await api('GET', 'overview')).status, 200);
+  await s.stop();
+});
+
+test('other open screens hear about every change, but not about a refused one', async () => {
+  const s = await start();
+  const admin = await s.login('admin', 'secret123');
+  const { ws, seen } = await (await s.login('admin', 'secret123')).ui();
+  const count = () => seen.filter((m) => m.type === 'changed').length;
+  const pause = () => new Promise((r) => setTimeout(r, 250));
+  const { id } = (await admin.api('POST', 'profiles', { name: 'New' })).body;
+  await until(() => count() === 1, 'created');
+  await admin.api('DELETE', `profiles/${id}`);
+  await until(() => count() === 2, 'deleted');
+  await admin.api('POST', 'profiles', { name: '' });
+  await admin.api('GET', 'overview');
+  await admin.api('PATCH', 'me', { language: 'nl' });
+  await pause();
+  assert.equal(count(), 2);
+  const code = await s.enrollments.create({ server: 'http://10.0.0.2:8080' }, 'test');
+  await fetch(`${s.base}/device/enroll`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token: code.token }) });
+  await until(() => count() === 3, 'code used');
+  ws.close();
   await s.stop();
 });

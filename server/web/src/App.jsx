@@ -1,5 +1,6 @@
-import { Suspense, lazy, useEffect } from 'react';
+import { Suspense, lazy, useEffect, useRef } from 'react';
 import { Box, CircularProgress } from '@mui/material';
+import { reload } from './api.js';
 import { Layout } from './components/Layout.jsx';
 import { DialogHost, ToastHost, UploadHost } from './components/Hosts.jsx';
 import { may, useRoute, useStore } from './store.js';
@@ -7,6 +8,7 @@ import { Login } from './pages/Login.jsx';
 
 /** Every page is a file of its own, which the browser only fetches when it is opened. */
 const page = (load, name) => lazy(() => load().then((m) => ({ default: m[name] })));
+const About = page(() => import('./pages/About.jsx'), 'About');
 const Account = page(() => import('./pages/Account.jsx'), 'Account');
 const AddTablet = page(() => import('./pages/AddTablet.jsx'), 'AddTablet');
 const Areas = page(() => import('./pages/Areas.jsx'), 'Areas');
@@ -30,7 +32,7 @@ const Roles = page(() => import('./pages/Users.jsx'), 'Roles');
 const Users = page(() => import('./pages/Users.jsx'), 'Users');
 const Workflows = page(() => import('./pages/Workflows.jsx'), 'Workflows');
 
-const PAGES = { device: Device, account: Account, compliance: Compliance, reports: Reports };
+const PAGES = { about: About, device: Device, account: Account, compliance: Compliance, reports: Reports };
 const ADMIN_PAGES = { add: AddTablet, profiles: Profiles, groups: Groups, areas: Areas, workflows: Workflows, scripts: Scripts, metrics: Metrics, rollouts: Rollouts, files: ProfileFiles, users: Users, roles: Roles, log: AuditLog, settings: Settings };
 
 const Loading = ({ height = '60vh' }) => <Box sx={{ display: 'grid', placeItems: 'center', height }}><CircularProgress /></Box>;
@@ -39,6 +41,13 @@ function Page() {
   const { db } = useStore();
   const [name = '', part] = useRoute();
   useEffect(() => { window.scrollTo(0, 0); }, [name, name === 'device' || part]);
+  // Changes come in by themselves, but not if a proxy blocks that connection.
+  const last = useRef(name);
+  useEffect(() => {
+    if (last.current === name) return;
+    last.current = name;
+    reload().catch(() => {});
+  }, [name]);
   const Shown = PAGES[name] || (name === 'apps' && may(db, 'apps') && Releases) || (db.me.admin && ADMIN_PAGES[name]) || Tablets;
   return <Suspense fallback={<Loading />}><Shown /></Suspense>;
 }

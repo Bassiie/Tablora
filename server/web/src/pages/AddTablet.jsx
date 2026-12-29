@@ -35,7 +35,7 @@ function Enrollment({ r }) {
 
 export function AddTablet() {
   const db = useDb();
-  const [picked, setPicked] = useState(['default']);
+  const [picked, setPicked] = useState(() => db.profiles.filter((p) => p.id === 'default').map((p) => p.id));
   const [shown, setShown] = useState(null);
   const agent = db.releases.some((r) => r.package === db.agentPackage && r.cert && !r.held);
   const create = async (f) => {
