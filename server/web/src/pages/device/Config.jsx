@@ -3,6 +3,7 @@ import { Box, FormGroup, Link, Typography } from '@mui/material';
 import { act, api, reload, run, useRun } from '../../api.js';
 import { Collapsible } from '../../components/Collapsible.jsx';
 import { ConfigFields, defaults, useConfig } from '../../components/ConfigFields.jsx';
+import { OldApp } from '../../components/OldApp.jsx';
 import { ProfilePicker } from '../../components/ProfilePicker.jsx';
 import { Check, Dim, Field, Fields, Form, Page, Row, RunButton, Section, StickyBar, Submit, useVersion } from '../../components/ui.jsx';
 import { t } from '../../i18n.js';
@@ -50,6 +51,7 @@ function ConfigForm({ d, onSaved }) {
     <Form onSend={save} ok={d.online ? t('Saved') : t('Saved, will be applied once the tablet is online')}>
       {(busy) => (
         <Page>
+          <OldApp devices={[d]} />
           <Section>
             <Fields>
               <Field label={t('Name')} name="tablet-name" defaultValue={d.name} required htmlInput={{ maxLength: 60 }} />

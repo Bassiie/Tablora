@@ -84,6 +84,29 @@ Set **Kiosk shows** to **Menu with several apps**, in the profile under Kiosk, a
 Returning from an app after inactivity needs the permission for the remote screen, because that is how Tablora sees whether someone is
 still using the app.
 
+**Look of the menu**, in the same profile, sets the colours, a background image, a logo, a text, a clock and the size of the icons. Upload images under
+**Updates & apps** first. The tablet downloads them by itself, and needs the permission for file management for that. It scales large photos down. As
+long as an image is missing, you see the background colour.
+
+## Browser rules
+
+These settings are in the profile under **Browser rules**. They need a recent version of the app; the settings page tells you if a tablet is too old.
+
+- **Writing an address:** `example.com` is the website with all its subdomains, `example.com/shop` only that part of it, and `example.com:8123` only
+  that port. Capitals make no difference. What comes after a `?` or `#` cannot be used.
+- **Blocking always wins.** If something is allowed, in **Allowed web addresses** or in **Allowed websites**, nothing else opens. The latter takes exact
+  names only, without subdomains. The websites of the start page and of the pages in the menu are always allowed. If you allow only a part of such a
+  website, that limit counts, and besides it only the page itself opens.
+- **What is checked:** every page that opens in the browser, by a link, a redirect, a form, going back or forward, a new window (which opens in the same
+  screen) or a script that changes the address. With only **Allowed websites** filled in, just links and redirects are checked, as before.
+- **What is not checked:** images, scripts, videos and frames inside an allowed page, and other apps in the menu. A page that an administrator opens
+  from the server is shown as well, but its links are checked. Websites decide themselves what an address does, so to keep people out of a part,
+  use the permissions of that website too.
+- **Never possible** in the browser: links to other apps, such as `tel:` or `market:`, downloads, choosing files, and opening a page with an invalid
+  certificate.
+- **Clearing browsing data** removes cookies, logins, storage, cache and history of the browser in Tablora, not of other apps. If the tablet is off at
+  the daily time, it happens a day later. Start pages that need a login, such as Home Assistant, then ask for it again.
+
 ## Restrictions
 
 Under **Restrictions** in a profile you block parts of the tablet, such as USB, Bluetooth, the hotspot, the microphone or uninstalling apps.

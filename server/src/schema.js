@@ -1,8 +1,10 @@
 import { HttpError } from './errors.js';
+import { RULE, covers } from './webrules.js';
 
 /**
  * Single source of all tablet settings. The web UI builds its forms from it and the server validates input with it.
  * Keys and defaults must match Prefs in App.kt. Labels are English keys for the dictionaries in public/i18n.
+ * `feature`: older versions of the app ignore this setting, unless they report that feature.
  */
 const G = (group, fields) => fields.map((f) => ({ group, ...f }));
 export const SCHEMA = [
@@ -19,6 +21,18 @@ export const SCHEMA = [
     { key: 'webCamera', type: 'bool', def: true, label: 'Start page may use the camera (https only)' },
     { key: 'webMicrophone', type: 'bool', def: true, label: 'Start page may use the microphone (https only)' },
   ]),
+  ...G('Browser rules', [
+    { key: 'allowedUrls', type: 'rules', def: [], label: 'Allowed web addresses', help: 'One per line, such as example.com or example.com/shop, subdomains included. If filled in, only these, "Allowed websites" and the start page open.' },
+    { key: 'blockedUrls', type: 'rules', def: [], label: 'Blocked web addresses', help: 'Written in the same way. Blocking always wins. This is about opening pages, not about images, frames and scripts inside a page.' },
+    { key: 'blockedMessage', type: 'text', def: '', max: 300, label: 'Message for a page that is not allowed', help: 'Empty shows the standard text' },
+    { key: 'offlineMessage', type: 'text', def: '', max: 300, label: 'Message when a page cannot be reached', help: 'Empty shows the standard text with the reason' },
+    { key: 'browserBar', type: 'choice', def: 'off', options: { off: 'Off', buttons: 'Buttons', address: 'Buttons and address' }, label: 'Bar with back, forward, reload and start screen', help: 'The address can be read, but not changed' },
+    { key: 'pinchZoom', type: 'bool', def: false, label: 'Allow zooming with two fingers' },
+    { key: 'webSelection', type: 'bool', def: true, label: 'Allow selecting text by pressing long' },
+    { key: 'webDialogs', type: 'bool', def: true, label: 'Pages may show dialogs', help: 'When off, questions of a page are answered with Cancel' },
+    { key: 'clearOnIdle', type: 'bool', def: false, label: 'Clear browsing data after inactivity', help: 'Clears cookies, logins, storage, cache and history. Uses the time under "Return to the start screen after inactivity", so that must not be 0.' },
+    { key: 'clearAt', type: 'time', def: '', label: 'Clear browsing data daily at', help: 'Empty is off. The browser then returns to the start screen, also when someone is using it.' },
+  ].map((f) => ({ ...f, feature: 'look' }))),
   ...G('Kiosk', [
     { key: 'kiosk', type: 'bool', def: false, label: 'Kiosk mode on' },
     { key: 'kioskMode', type: 'choice', def: 'page', options: { page: 'Start page only', launcher: 'Menu with several apps' }, label: 'Kiosk shows' },
@@ -33,6 +47,15 @@ export const SCHEMA = [
     { key: 'showStatusBar', type: 'bool', def: false, label: 'Show status bar with clock and battery' },
     { key: 'powerMenu', type: 'bool', def: false, label: 'Allow the power menu' },
   ]),
+  ...G('Look of the menu', [
+    { key: 'menuBackground', type: 'color', def: '', label: 'Background colour', help: 'Only for the menu with several apps. Empty is dark.' },
+    { key: 'menuImage', type: 'image', def: '', label: 'Background image', help: 'Fills the screen; the edges can fall off. The tablet needs the permission for file management.' },
+    { key: 'menuLogo', type: 'image', def: '', label: 'Logo' },
+    { key: 'menuText', type: 'text', def: '', max: 300, label: 'Text under the title' },
+    { key: 'menuTextColor', type: 'color', def: '', label: 'Text colour', help: 'Empty chooses black or white, whichever is easier to read' },
+    { key: 'menuIconSize', type: 'choice', def: 'normal', options: { small: 'Small', normal: 'Normal', large: 'Large' }, label: 'Size of the icons', help: 'Small fits several next to each other on a phone' },
+    { key: 'menuClock', type: 'bool', def: false, label: 'Show the time and date' },
+  ].map((f) => ({ ...f, feature: 'look' }))),
   ...G('Apps', [
     { key: 'requiredApps', type: 'packages', def: [], label: 'Apps to install and keep up to date', help: 'Package names of APKs that you uploaded under Updates & apps' },
     { key: 'removedApps', type: 'packages', def: [], label: 'Apps to uninstall', help: 'Package names. Apps that came with the tablet can only be hidden.' },
@@ -132,7 +155,7 @@ const FIELDS = new Map(SCHEMA.map((f) => [f.key, f]));
 export const LISTS = new Set(SCHEMA.filter((f) => Array.isArray(f.def)).map((f) => f.key));
 export const DEFAULTS = Object.fromEntries(SCHEMA.map((f) => [f.key, f.def]));
 
-const list = (re) => (v) => Array.isArray(v) && v.length <= 50 && v.every((x) => typeof x === 'string' && re.test(x));
+const list = (re, max = 50) => (v) => Array.isArray(v) && v.length <= max && v.every((x) => typeof x === 'string' && re.test(x));
 const str = (re) => (v, f) => typeof v === 'string' && (v === '' ? !f.required : re.test(v));
 const zoneOk = (v) => {
   try {
@@ -159,6 +182,9 @@ const TYPES = {
   lang: str(/^[a-z]{2,3}(-[A-Z]{2})?$/),
   zone: zoneOk,
   packages: list(/^\w+(\.\w+)+$/),
+  color: str(/^#[0-9a-f]{6}$/i),
+  image: str(/^[\w-]{1,40}$/), // id of an uploaded file; see Resources.checkImages
+  rules: list(RULE, 200),
   hosts: list(/^[a-z0-9.-]{1,253}$/i),
   links: list(/^[^|\r\n]{1,40}\|\s*https?:\/\/[^\s|]{1,1000}$/i),
 };
@@ -179,6 +205,9 @@ export function validateCombination(c) {
   // Android refuses longer periods.
   if (c.freezeFrom && (dayOfYear(c.freezeUntil) - dayOfYear(c.freezeFrom) + 365) % 365 >= 90) throw new HttpError(400, 'The period without updates can be at most 90 days');
   if (c.systemUpdates === 'windowed' && c.updateFrom === c.updateUntil) throw new HttpError(400, 'Start and end of the update window must differ');
+  // The tablet would never leave the page that says so.
+  const pages = [c.url, ...c.launcherLinks.map((l) => l.slice(l.indexOf('|') + 1).trim())].filter(Boolean);
+  if (c.blockedUrls.some((r) => pages.some((p) => covers(r, p)))) throw new HttpError(400, 'A blocked web address covers the start page or a page in the menu');
   const both = c.requiredApps.find((p) => c.removedApps.includes(p) || c.hiddenApps.includes(p));
   if (both) throw new HttpError(400, '{package} cannot be both installed and removed or hidden', { params: { package: both } });
 }

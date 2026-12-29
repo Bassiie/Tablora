@@ -4,6 +4,7 @@ import Delete from '@mui/icons-material/Delete';
 import { api, reload } from '../api.js';
 import { Collapsible } from '../components/Collapsible.jsx';
 import { ConfigFields, defaults, useConfig } from '../components/ConfigFields.jsx';
+import { OldApp } from '../components/OldApp.jsx';
 import { Check, DataTable, Dim, Field, FileButton, Form, IconAction, Page, PageTitle, Row, Section, StickyBar, Submit } from '../components/ui.jsx';
 import { msg, size, t, when } from '../i18n.js';
 import { go, newId, toast, useDb, useRoute } from '../store.js';
@@ -83,7 +84,7 @@ function Certificates({ certs }) {
 }
 
 function ProfileForm({ p }) {
-  const { schema } = useDb();
+  const { schema, devices } = useDb();
   const config = useConfig(schema, { ...defaults(schema), ...p?.config }, p?.config || {});
   const files = useRows(p?.files), wifi = useRows(p?.wifi), certs = useRows(p?.certs);
   const save = async (f) => {
@@ -101,6 +102,7 @@ function ProfileForm({ p }) {
       {(busy) => (
         <Page>
           <PageTitle>{p ? t('Edit profile') : t('New profile')}</PageTitle>
+          {p && <OldApp devices={devices.filter((d) => d.profileIds.includes(p.id))} keys={Object.keys(p.config)} />}
           <Section>
             <Field label={t('Name')} name="profile-name" required defaultValue={p?.name} htmlInput={{ maxLength: 60 }} />
             <Dim small>{t('Only what is ticked as "Set in this profile" is part of this profile. The rest is left to the other profiles of a tablet, or to the default.')}</Dim>

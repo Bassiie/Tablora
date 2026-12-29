@@ -34,17 +34,18 @@ class ProvisionReceiver : BroadcastReceiver() {
     }
 }
 
-/** Turns the screen on and off daily at fixed times. */
+/** What happens daily at fixed times: turning the screen on and off, and clearing the browsing data. */
 class ScheduleReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
-        MdmService.instance?.setScreen(intent.action == "on")
+        if (intent.action == "clear") KioskActivity.instance?.clearWebData() ?: WebData.clear(ctx.applicationContext) { }
+        else MdmService.instance?.setScreen(intent.action == "on")
         schedule(ctx)
     }
 
     companion object {
         fun schedule(ctx: Context) {
             val alarms = ctx.getSystemService(AlarmManager::class.java)
-            for ((action, time) in listOf("on" to Prefs.screenOnAt, "off" to Prefs.screenOffAt)) {
+            for ((action, time) in listOf("on" to Prefs.screenOnAt, "off" to Prefs.screenOffAt, "clear" to Prefs.clearAt)) {
                 val pi = PendingIntent.getBroadcast(
                     ctx, 0, Intent(ctx, ScheduleReceiver::class.java).setAction(action),
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
