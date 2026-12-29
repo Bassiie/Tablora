@@ -90,6 +90,7 @@ export const SCHEMA = [
   ...G('Remote management', [
     { key: 'remoteEnabled', type: 'bool', def: true, label: 'Allow remote screen' },
     { key: 'remoteNotice', type: 'bool', def: false, label: 'Show a notice on the tablet when someone is watching' },
+    { key: 'remoteClipboard', type: 'bool', def: false, feature: 'clipboard', label: 'Allow the clipboard', help: 'Whoever may use the remote screen can then read and replace the text on the clipboard while watching' },
     { key: 'remoteQuality', type: 'int', def: 65, min: 20, max: 95, label: 'Image quality (%)' },
     { key: 'remoteMaxSide', type: 'int', def: 1280, min: 480, max: 2560, label: 'Maximum image width (pixels)' },
     { key: 'remoteIntervalMs', type: 'int', def: 340, min: 340, max: 10000, label: 'Time between images (milliseconds)' },

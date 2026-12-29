@@ -242,6 +242,14 @@ dialog itself instead of also what is behind it.
 - It needs Android 14 or newer. Older versions cannot show you what is behind it.
 - It is a screen cover, not a lock: a restart of the tablet ends it.
 
+**Clipboard**, below the screen, puts a text on the clipboard of the tablet or fetches the text that is on it. This is off by default, because people often copy
+passwords and private texts. Turn it on in the profile or the tablet, under Remote management.
+
+- It only works while you have the Screen tab open. The log says who used it, but never contains the text.
+- A text that an app marked as secret, such as a password from a password manager, cannot be fetched. The same goes for texts that you sent yourself.
+- Only text, no images or files. Use the Files tab for those.
+- Fetching takes the focus away from the app in front for a moment. The keyboard on the tablet can close because of that.
+
 ## Messages
 
 A message to a tablet is a normal Android notification that opens the full text. In a locked kiosk notifications are not visible, so there
