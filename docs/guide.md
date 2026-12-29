@@ -144,8 +144,10 @@ Assistant always appear on top.
 - **E-mail alerts:** set up the mail server (SMTP) under Settings, and the limits per profile or tablet under Alerts.
 - **Alerts to a webhook:** see [below](#alerts-to-a-webhook). E-mail and the webhook work independently of each other.
 - **Backup:** every day in `BACKUP_PATH` (see `.env.example`). Put that folder on another disk. Set a passphrase to encrypt backups and keep it somewhere
-  else. They contain all data, APKs, files and the certificate; after restoring on a new server with the same address the tablets
-  connect by themselves. The signing key of the app is not in it.
+  else. They contain all data, measurements, APKs, files and the certificate; after restoring on a new server with the same address the tablets
+  connect by themselves. The signing key of the app is not in it. A backup cannot be restored on a server with an older version.
+- **Measurements:** battery, temperature, wifi, storage and memory are saved every quarter of an hour and kept for 90 days, in
+  `metrics.db` in the data folder.
 
 ## Alerts to a webhook
 
