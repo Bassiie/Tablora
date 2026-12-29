@@ -2,7 +2,7 @@ import QRCode from 'qrcode';
 import { randomToken, sha256 } from './store.js';
 import { AGENT_PACKAGE } from './devices.js';
 import { HttpError } from './errors.js';
-import { checkIds, checkTogether } from './profiles.js';
+import { activeIds, checkIds, checkTogether } from './profiles.js';
 import { checkGroups } from './groups.js';
 
 const X = 'android.app.extra.PROVISIONING_';
@@ -24,6 +24,8 @@ export function qrPayload({ server, apkServer = server, pin, token, cert, wifi }
     [`${X}ADMIN_EXTRAS_BUNDLE`]: { server, token, ...(pin && { pin }) },
   };
 }
+
+const network = (wifi) => (wifi?.ssid ? [{ ssid: wifi.ssid, security: wifi.password ? 'wpa2' : 'open' }] : []);
 
 export class Enrollments {
   /** `trust(url)` returns the fingerprint and the http address if that address uses our own certificate. */
@@ -47,6 +49,11 @@ export class Enrollments {
     if (open.length === this.list.length) return;
     this.store.data.enrollments = open;
     this.store.flush();
+  }
+
+  /** The wifi network in an open code, in the form of a network in a profile. */
+  network(id) {
+    return network(this.list.find((e) => e.id === id)?.wifi);
   }
 
   /** For the web UI, without secrets. Codes from before 0.8.2 were not kept and cannot be shown again. */
@@ -86,8 +93,9 @@ export class Enrollments {
     if (!Number.isInteger(maxUses) || maxUses < 1 || maxUses > 500) throw new HttpError(400, 'Number of tablets: 1 to 500');
     if (wifi?.ssid && (typeof wifi.ssid !== 'string' || wifi.ssid.length > 32 || String(wifi.password || '').length > 63)) throw new HttpError(400, 'Invalid wifi details');
     // Leaving the network of the QR code would cut off a tablet that was just set up.
-    const network = wifi?.ssid ? [{ ssid: wifi.ssid, security: wifi.password ? 'wpa2' : 'open' }] : [];
-    checkTogether(String(name || 'Tablet'), profileIds.map((id) => this.store.data.profiles.find((p) => p.id === id)), {}, network);
+    const { profiles } = this.store.data;
+    const ids = activeIds(profiles, { profileIds, groups: inGroups });
+    checkTogether(String(name || 'Tablet'), ids.map((id) => profiles.find((p) => p.id === id)), {}, network(wifi));
 
     this.trusted(url);
     this.purge();

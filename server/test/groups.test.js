@@ -102,7 +102,7 @@ test('groups: access follows the tablets in a group right away', async () => {
   assert.equal((await admin.api('DELETE', `groups/${down}`)).status, 200);
   o = await seen();
   assert.deepEqual([o.devices.map((d) => d.name), o.groups, s.auth.get(uid).groups, s.devices.get(hall).groups], [['Kitchen'], [], [], []]);
-  for (const a of ['Created group', 'Changed groups of tablet', 'Deleted group']) assert.ok(s.store.data.audit.some((x) => x.action === a && x.user === 'admin'), a);
+  for (const a of ['Created group', 'Changed groups of tablet', 'Deleted group']) assert.ok(s.store.log().some((x) => x.action === a && x.user === 'admin'), a);
   tablet.terminate();
   boss.ws.terminate();
   again.ws.terminate();
@@ -136,6 +136,7 @@ test('groups: names, tablets, enrollment codes and older data', async () => {
   fs.writeFileSync(path.join(dir, 'db.json'), JSON.stringify({ version: 6, users: [user], devices: { d: { id: 'd', name: 'D', profileIds: ['default'], overrides: {} } } }));
   const old = new Store(dir);
   assert.deepEqual([old.data.groups, old.data.devices.d.groups], [[], []]);
+  old.close();
   const auth = new (await import('../src/auth.js')).Auth(old);
   assert.equal(auth.can(old.data.users[0], 'd'), false);
 });
@@ -164,5 +165,79 @@ test('groups and roles: the group decides which tablets, the role decides what i
   assert.equal((await child.api('PATCH', `devices/${hall}`, { config: { zoom: 80 } })).status, 200);
   const { body: o } = await child.api('GET', 'overview');
   assert.deepEqual([o.devices.map((d) => d.name), o.me.permissions, o.groups.length, o.roles], [['Hall'], ['config'], 1, undefined]);
+  await s.stop();
+});
+
+test('profiles: through a group, except some tablets', async () => {
+  const s = await start();
+  const { api } = await s.login('admin', 'secret123');
+  const [a, b, c] = await Promise.all(['A', 'B', 'C'].map(async (name) => (await s.enroll({ name })).deviceId));
+  const active = (id) => s.devices.view(id).activeProfileIds;
+  const zoom = (id) => s.devices.view(id).config.zoom;
+  const g = (await api('POST', 'groups', { name: 'Down', devices: [a, b] })).body.id;
+  const h = (await api('POST', 'groups', { name: 'Hall', devices: [b, c] })).body.id;
+  for (const x of [{ groups: ['nope'] }, { groups: 'all' }, { except: ['nope'] }, { except: ['__proto__'] }, { tablets: ['nope'] }, { tablets: 'all' }]) assert.equal((await api('POST', 'profiles', { name: 'X', ...x })).status, 400, JSON.stringify(x));
+  assert.equal(s.store.data.profiles.length, 1);
+
+  // Above the default profile, below the own profiles of a tablet.
+  await api('PATCH', 'profiles/default', { config: { zoom: 90 } });
+  const p = (await api('POST', 'profiles', { name: 'Down', config: { zoom: 120 }, groups: [g], except: [b] })).body.id;
+  assert.deepEqual([a, b, c].map(active), [[p, 'default'], ['default'], ['default']]);
+  assert.deepEqual([a, b, c].map(zoom), [120, 90, 90]);
+  assert.deepEqual(s.devices.get(a).profileIds, ['default'], 'not a profile of its own');
+  await api('PATCH', `profiles/${p}`, { groups: [g, h] });
+  assert.deepEqual([a, b, c].map(zoom), [120, 90, 120], 'an exception counts for every group');
+  const own = (await api('POST', 'profiles', { name: 'Own', config: { zoom: 150 }, tablets: [a] })).body.id;
+  assert.deepEqual([active(a), zoom(a)], [[own, p, 'default'], 150]);
+
+  // The order of the list decides between two profiles of groups.
+  const q = (await api('POST', 'profiles', { name: 'Second', config: { zoom: 200 }, groups: [h] })).body.id;
+  assert.deepEqual([active(c), zoom(c), zoom(b)], [[p, q, 'default'], 120, 200]);
+  assert.equal((await api('PUT', 'profiles/order', { ids: [q, p] })).status, 409);
+  assert.equal((await api('PUT', 'profiles/order', { ids: [q, p, own, 'default'] })).status, 200);
+  assert.deepEqual([active(c), zoom(c)], [[q, p, 'default'], 200]);
+
+  // Following the groups, also for a new tablet.
+  await api('PUT', `devices/${c}/groups`, { groups: [] });
+  assert.deepEqual([active(c), zoom(c)], [['default'], 90]);
+  await api('PATCH', `groups/${g}`, { devices: [a, b, c] });
+  assert.deepEqual(active(c), [p, 'default']);
+  assert.deepEqual(active((await s.enroll({ name: 'New', groups: [h] })).deviceId), [q, p, 'default']);
+
+  // Assigning to a tablet itself wins over the exception; taking it back leaves the exception.
+  await api('PATCH', `profiles/${p}`, { tablets: [b] });
+  assert.deepEqual(active(b), [p, q, 'default']);
+  await api('PATCH', `profiles/${p}`, { tablets: [] });
+  assert.deepEqual(active(b), [q, 'default']);
+  await api('PATCH', 'profiles/default', { tablets: [] });
+  assert.deepEqual(s.devices.get(b).profileIds, ['default'], 'a tablet always has a profile');
+
+  assert.match((await api('DELETE', `groups/${g}`)).body.error, /Down/);
+  assert.deepEqual((await api('DELETE', `profiles/${p}`)).body.params, { names: 'Down, Hall' });
+  await api('DELETE', `devices/${b}`);
+  assert.deepEqual(s.devices.profile(p).except, []);
+  await api('POST', 'users', { username: 'child', password: 'password1', devices: 'all', permissions: ['config'] });
+  const seen = (await (await s.login('child', 'password1')).api('GET', 'overview')).body.profiles.find((x) => x.id === p);
+  assert.deepEqual([seen.groups, seen.except, seen.name], [undefined, undefined, 'Down']);
+  assert.equal((await api('PATCH', 'me', { grid: { columns: ['name', 'metric:a-b'], sort: ['name', 'desc'] } })).body.grid.sort[1], 'desc');
+  for (const grid of [{}, { columns: 'x', sort: null }, { columns: ['<'], sort: null }, { columns: [], sort: ['a', 'b'] }]) assert.equal((await api('PATCH', 'me', { grid })).status, 400);
+  await s.stop();
+});
+
+test('profiles: a group cannot give a tablet profiles that contradict each other', async () => {
+  const s = await start();
+  const { api } = await s.login('admin', 'secret123');
+  const { deviceId: id } = await s.enroll({ name: 'A' });
+  const g = (await api('POST', 'groups', { name: 'G', devices: [] })).body.id;
+  const add = (await api('POST', 'profiles', { name: 'Add', config: { requiredApps: ['com.example.app'] }, groups: [g] })).body.id;
+  await api('POST', 'profiles', { name: 'Remove', config: { removedApps: ['com.example.app'] }, tablets: [id] });
+  const before = JSON.stringify(s.store.data);
+  assert.equal((await api('PATCH', `groups/${g}`, { name: 'Other', devices: [id] })).status, 400);
+  assert.equal((await api('PUT', `devices/${id}/groups`, { groups: [g] })).status, 400);
+  assert.equal(JSON.stringify(s.store.data), before, 'nothing changed');
+  assert.equal((await api('PATCH', `profiles/${add}`, { except: [id] })).status, 200);
+  assert.equal((await api('PATCH', `groups/${g}`, { devices: [id] })).status, 200);
+  assert.equal((await api('PATCH', `profiles/${add}`, { except: [] })).status, 400);
+  assert.deepEqual(s.devices.profile(add).except, [id]);
   await s.stop();
 });

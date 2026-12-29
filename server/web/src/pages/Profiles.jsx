@@ -1,13 +1,16 @@
 import { useState } from 'react';
 import { Box, Button, Link, Typography } from '@mui/material';
+import ArrowDownward from '@mui/icons-material/ArrowDownward';
+import ArrowUpward from '@mui/icons-material/ArrowUpward';
 import Delete from '@mui/icons-material/Delete';
 import { api, reload } from '../api.js';
 import { ModuleFields, hasRules, useProfileConfig } from '../components/ConfigFields.jsx';
 import { Modules } from '../components/Modules.jsx';
+import { PickMany } from '../components/PickMany.jsx';
 import { OldApp } from '../components/OldApp.jsx';
-import { Check, DataTable, Dim, Field, FileButton, Form, IconAction, Page, PageTitle, Row, Section, StickyBar, Submit } from '../components/ui.jsx';
+import { Check, DataTable, Dim, Field, Fields, FileButton, Form, IconAction, Page, PageTitle, Row, Section, StickyBar, Submit } from '../components/ui.jsx';
 import { msg, size, t, when } from '../i18n.js';
-import { byName, go, newId, toast, useDb, useRoute } from '../store.js';
+import { byName, go, groupNames, newId, toast, useDb, useRoute } from '../store.js';
 
 const SECURITY = { wpa2: 'WPA2', wpa3: 'WPA3', open: msg('Open (no password)') };
 
@@ -105,11 +108,30 @@ function ProfileScripts({ scripts }) {
   );
 }
 
+/** Which tablets get the profile: chosen one by one, or through a group with exceptions. */
+function Assign({ to, onChange }) {
+  const { devices, groups } = useDb();
+  const inGroups = devices.filter((d) => d.groups.some((g) => to.groups.includes(g)));
+  const count = devices.filter((d) => to.tablets.includes(d.id) || (inGroups.includes(d) && !to.except.includes(d.id))).length;
+  return (
+    <Section title={t('Assigned to')}>
+      <Fields>
+        <PickMany label={t('Tablets')} options={devices} value={to.tablets} onChange={(tablets) => onChange({ tablets })} />
+        <PickMany label={t('Groups')} options={groups} value={to.groups} onChange={(next) => onChange({ groups: next })} help={groups.length ? t('Tablets that are added to a group later get the profile too.') : t('No groups yet.')} />
+        {to.groups.length > 0 && <PickMany label={t('Except these tablets')} options={devices.filter((d) => inGroups.includes(d) || to.except.includes(d.id))} value={to.except} onChange={(except) => onChange({ except })} help={t('They do not get this profile through a group.')} />}
+      </Fields>
+      <Dim small>{t('This profile applies to {count} tablet(s).', { count })}</Dim>
+    </Section>
+  );
+}
+
 function ProfileForm({ p }) {
   const { schema, devices } = useDb();
   const config = useProfileConfig(schema, p?.config || {});
   const files = useRows(p?.files), wifi = useRows(p?.wifi), certs = useRows(p?.certs), scripts = useRows(p?.scripts);
-  const [users] = useState(() => devices.filter((d) => p && d.profileIds.includes(p.id)).map((d) => d.id));
+  const [users] = useState(() => devices.filter((d) => p && d.activeProfileIds.includes(p.id)).map((d) => d.id));
+  const [own] = useState(() => devices.filter((d) => p && d.profileIds.includes(p.id)).map((d) => d.id));
+  const [to, setTo] = useState({ tablets: own, groups: p?.groups || [], except: p?.except || [] });
   const save = async (f) => {
     await api(p ? 'PATCH' : 'POST', p ? `profiles/${p.id}` : 'profiles', {
       name: f.get('profile-name'), config: config.read(),
@@ -117,6 +139,8 @@ function ProfileForm({ p }) {
       wifi: wifi.rows.map(({ ssid, security, password, hidden }) => ({ ssid, security, password: password ?? '', hidden: !!hidden })),
       certs: certs.rows.map(({ id, data }) => (id ? { id } : { data })),
       scripts: scripts.rows.map(({ scriptId, when }) => ({ scriptId, when })),
+      // Somebody else can have changed the profiles of a tablet in the meantime.
+      ...(to.tablets !== own && { tablets: to.tablets }), groups: to.groups, except: to.except,
     });
     await reload();
     go('#/profiles');
@@ -137,11 +161,12 @@ function ProfileForm({ p }) {
       {(busy) => (
         <Page>
           <PageTitle>{p ? t('Edit profile') : t('New profile')}</PageTitle>
-          {p && <OldApp devices={devices.filter((d) => d.profileIds.includes(p.id))} keys={Object.keys(p.config)} />}
+          {p && <OldApp devices={devices.filter((d) => d.activeProfileIds.includes(p.id))} keys={Object.keys(p.config)} />}
           <Section>
             <Field label={t('Name')} name="profile-name" required defaultValue={p?.name} htmlInput={{ maxLength: 60 }} />
             <Dim small>{t('Add a module for every part that this profile takes care of. A field that you leave empty is not part of the profile: the other profiles of a tablet decide, or otherwise the default.')}</Dim>
           </Section>
+          <Assign to={to} onChange={(patch) => setTo((x) => ({ ...x, ...patch }))} />
           <Modules modules={modules} />
           <StickyBar><Submit busy={busy}>{t('Save')}</Submit><Button href="#/profiles">{t('Cancel')}</Button></StickyBar>
         </Page>
@@ -162,15 +187,33 @@ export function Profiles() {
   const [, sel] = useRoute();
   const p = db.profiles.find((x) => x.id === sel);
   if (sel && (p || sel === 'new')) return <ProfileForm key={sel} p={p} />;
+  // The default profile is always the lowest one.
+  const list = [...db.profiles.filter((x) => x.id !== 'default'), ...db.profiles.filter((x) => x.id === 'default')];
+  const move = async (i, step) => {
+    const ids = list.map((x) => x.id);
+    ids.splice(i + step, 0, ...ids.splice(i, 1));
+    await api('PUT', 'profiles/order', { ids });
+    await reload();
+  };
+  const names = (ids) => byName(db.devices.filter((d) => ids(d))).map((d) => d.name).join(', ');
+  const assigned = (x) => [
+    names((d) => d.profileIds.includes(x.id)),
+    x.groups.length > 0 && t('Groups: {names}', { names: groupNames(db, x.groups) }),
+    x.groups.length > 0 && x.except.length > 0 && t('Except: {names}', { names: names((d) => x.except.includes(d.id)) }),
+  ].filter(Boolean);
   return (
     <Page>
       <PageTitle action={<Button variant="contained" href="#/profiles/new">{t('New profile')}</Button>}>{t('Profiles')}</PageTitle>
-      <Typography color="textSecondary">{t('A tablet can have several profiles, for example one for wifi, one for the kiosk and one for extra apps. Settings can still differ per tablet.')}</Typography>
+      <Typography color="textSecondary">{t('A tablet can have several profiles, for example one for wifi, one for the kiosk and one for extra apps. Settings can still differ per tablet.')} {t('If a tablet gets several profiles through its groups, the highest one in this list wins.')}</Typography>
       <Section>
-        <DataTable head={[t('Name'), t('Tablets'), t('Contents'), '']} rows={db.profiles.map((x) => ({
+        <DataTable head={[t('Name'), t('Assigned to'), t('Contents'), '']} rows={list.map((x, i) => ({
           key: x.id,
-          cells: [<Link href={`#/profiles/${x.id}`}>{x.name}</Link>, db.devices.filter((d) => d.profileIds.includes(x.id)).map((d) => d.name).join(', '), contents(db.schema, x),
-            x.id !== 'default' && <IconAction icon={Delete} danger label={t('Delete')} confirm={t('Delete this profile?')} onRun={async () => { await api('DELETE', `profiles/${x.id}`); await reload(); }} />],
+          cells: [<Link href={`#/profiles/${x.id}`}>{x.name}</Link>, <>{assigned(x).map((line, n) => <div key={n}>{line}</div>)}</>, contents(db.schema, x),
+            x.id !== 'default' && <>
+              <IconAction icon={ArrowUpward} label={t('Move {name} up', { name: x.name })} disabled={!i} onRun={() => move(i, -1)} />
+              <IconAction icon={ArrowDownward} label={t('Move {name} down', { name: x.name })} disabled={i >= list.length - 2} onRun={() => move(i, 1)} />
+              <IconAction icon={Delete} danger label={t('Delete')} confirm={t('Delete this profile?')} onRun={async () => { await api('DELETE', `profiles/${x.id}`); await reload(); }} />
+            </>],
         }))} />
       </Section>
     </Page>

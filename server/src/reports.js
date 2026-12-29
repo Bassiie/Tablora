@@ -29,6 +29,7 @@ const COLUMNS = {
     { msg: 'Tablet' }, { msg: 'Time', time: true }, { msg: 'Connection' }, { msg: 'Battery', unit: '%' }, { msg: 'Battery temperature', unit: '°C' },
     { msg: 'Wifi signal', unit: 'dBm' }, { msg: 'Free storage', unit: '%' }, { msg: 'Free memory', unit: '%' },
   ],
+  metrics: [{ msg: 'Tablet' }, { msg: 'Measurement' }, { msg: 'Time', time: true }, { msg: 'Value' }, { msg: 'Unit' }],
 };
 
 /**
@@ -42,12 +43,14 @@ const line = (cells) => `${cells.join(',')}\r\n`;
 /** Every report is a list of columns with rows. A cell is a text, a number, null, or { msg, params } that still has to be translated. */
 export class Reports {
   /** `view` gives a tablet as this user may see it. */
-  constructor(store, auth, groups, database, view) {
+  constructor(store, auth, groups, view) {
+    const { database } = store;
     Object.assign(this, { store, auth, groups, view });
     // Without a connection there is a measurement without values.
     this.summary = database.prepare(`SELECT count(*) AS total, count(coalesce(battery, temp, wifi, storage, memory)) AS online,
       min(battery) AS low, avg(battery) AS average, max(temp) AS heat, min(storage) AS storage FROM measurements WHERE device = ? AND at >= ?`);
     this.next = database.prepare(`SELECT at, battery, temp, wifi, storage, memory FROM measurements WHERE device = ? AND at > ? ORDER BY at LIMIT ${BATCH}`);
+    this.samples = database.prepare(`SELECT at, value FROM samples WHERE metric = ? AND device = ? AND at > ? ORDER BY at LIMIT ${BATCH}`);
   }
 
   /** Checks everything first, so that a refusal comes before the first row. */
@@ -72,7 +75,7 @@ export class Reports {
     const names = (list, chosen) => list.filter((x) => chosen.includes(x.id)).map((x) => x.name).sort((a, b) => a.localeCompare(b)).join(', ');
     return seen.filter((id) => wanted.includes(id)).map((id) => this.view(user, id))
       .filter((d) => !group || (group === 'none' ? !d.groups.length : d.groups.includes(group)))
-      .map((d) => ({ ...d, groupNames: names(groups, d.groups), profileNames: names(this.store.data.profiles, d.profileIds), seenAt: d.online ? Date.now() : d.lastSeen }))
+      .map((d) => ({ ...d, groupNames: names(groups, d.groups), profileNames: names(this.store.data.profiles, d.activeProfileIds), seenAt: d.online ? Date.now() : d.lastSeen }))
       .sort((a, b) => a.name.localeCompare(b.name));
   }
 
@@ -110,7 +113,7 @@ export class Reports {
   }
 
   *log(since) {
-    yield this.store.data.audit.filter((a) => a.at >= since).reverse().map((a) => [a.at, a.user, { msg: a.action, params: a.params }, a.target]);
+    yield this.store.log({ since }).map((a) => [a.at, a.user, { msg: a.action, params: a.params }, a.target]);
   }
 
   /** In parts, because this can be hundreds of thousands of rows. */
@@ -128,6 +131,20 @@ export class Reports {
     }
   }
 
+  /** The values that administrators chose to save, see metrics.js. */
+  *metrics(devices, since) {
+    for (const d of devices) {
+      for (const m of this.store.data.metrics) {
+        let rows, last = since - 1;
+        do {
+          rows = this.samples.all(m.id, d.id, last);
+          yield rows.map((r) => [d.name, m.name, r.at, r.value, m.unit]);
+          last = rows.at(-1)?.at;
+        } while (rows.length === BATCH);
+      }
+    }
+  }
+
   /** Between two batches other requests get their turn. */
   async *batches(rows) {
     for (const batch of rows) {
@@ -136,9 +153,9 @@ export class Reports {
     }
   }
 
-  /** For the page, which shows everything except the separate measurements. */
+  /** For the page, which shows everything except the separate measurements and values. */
   async table(user, name, query) {
-    if (name === 'measurements') throw new HttpError(404, 'Not found');
+    if (name === 'measurements' || name === 'metrics') throw new HttpError(404, 'Not found');
     const { columns, batches } = this.open(user, name, query);
     const rows = [];
     for await (const batch of batches) rows.push(...batch);

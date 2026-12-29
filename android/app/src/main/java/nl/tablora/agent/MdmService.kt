@@ -26,6 +26,7 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
 import android.os.StatFs
+import android.os.SystemClock
 import android.provider.Settings
 import android.speech.tts.TextToSpeech
 import android.util.Log
@@ -629,10 +630,12 @@ class MdmService : Service() {
         val am = getSystemService(AudioManager::class.java)
         val ram = ActivityManager.MemoryInfo().also { getSystemService(ActivityManager::class.java).getMemoryInfo(it) }
         val disk = StatFs(Environment.getDataDirectory().path)
+        val wifi = getSystemService(WifiManager::class.java).connectionInfo
         return JSONObject()
             .put("battery", getSystemService(BatteryManager::class.java).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY))
             .put("charging", (battery?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0)
             .put("batteryTemp", (battery?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0) / 10.0)
+            .put("batteryVoltage", battery?.getIntExtra(BatteryManager.EXTRA_VOLTAGE, 0) ?: 0)
             .put("screen", getSystemService(PowerManager::class.java).isInteractive)
             .put("brightness", (Settings.System.getInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS, 0) / 2.55).roundToInt())
             .put("volume", am.getStreamVolume(AudioManager.STREAM_MUSIC) * 100 / am.getStreamMaxVolume(AudioManager.STREAM_MUSIC))
@@ -645,10 +648,10 @@ class MdmService : Service() {
             .put("currentUrl", KioskActivity.instance?.currentUrl.orEmpty())
             .put("ip", ip).put("black", RemoteService.instance?.isBlack == true)
             .put("networkProblems", NetworkPolicy.problems()).put("networkTrial", NetworkPolicy.onTrial)
-            .put("wifiRssi", getSystemService(WifiManager::class.java).connectionInfo.rssi)
+            .put("wifiRssi", wifi.rssi).put("wifiSpeed", wifi.linkSpeed).put("wifiFrequency", wifi.frequency)
             .put("storageFree", disk.availableBytes).put("storageTotal", disk.totalBytes)
             .put("ramFree", ram.availMem).put("ramTotal", ram.totalMem)
-            .put("pendingUpdate", Policy.pendingUpdate(this))
+            .put("pendingUpdate", Policy.pendingUpdate(this)).put("uptime", SystemClock.elapsedRealtime() / 60_000)
     }
 
     private fun apps(): JSONArray {

@@ -21,19 +21,21 @@ One server in Docker, one app on the tablets, no cloud and no accounts elsewhere
 
 - **Set up with a QR code** after a factory reset; no Google account needed.
 - **Profiles:** built from modules, such as the browser or wifi networks. Combine several per tablet, for example one for wifi, one for the kiosk and one for apps.
-- **Groups and several tablets at once:** rename, install apps or send files for a whole selection.
+- **Groups and several tablets at once:** assign a profile to tablets or to a group, with exceptions, and rename, install apps or send files for a whole selection.
+- **One table of all tablets:** choose the columns, sort, filter, search and export.
 - **Apps and updates:** install, update, hide and remove apps silently. Update the app itself over the air (see [limitations](#limitations)), in stages or at a planned time, and plan the
   updates of Android.
 - **App permissions and settings:** allow or refuse the permissions of apps, such as the camera, and fill in their settings from a distance.
 - **Shell scripts and Android settings:** run scripts by hand or from a profile, with the rights of the app (no root), and set the global and system settings of Android.
 - **Restrictions and network:** turn off parts of Android, and set a VPN that is always on, a proxy, allowed wifi networks and private DNS. A tablet that
   loses the server because of a network setting goes back by itself.
-- **Remote control:** watch and operate the screen, share the clipboard, restart, and manage files. Cover the tablet with a black screen while you work.
+- **Remote control:** watch, operate and scroll the screen, share the clipboard, restart, and manage files. Cover the tablet with a black screen while you work.
 
 **Keeping an eye on things**
 
 - **Compliance, diagnostics and alerts:** rules that tablets have to follow, a log, and alerts by e-mail or webhook, such as [ntfy](https://ntfy.sh).
 - **Authenticity:** the security hardware of a tablet proves that Android was not modified and the bootloader is locked. Without Google Play Services.
+- **Measurements:** choose which values of the tablets are saved and how often, such as the wifi signal or the output of a script, with charts and CSV.
 - **Reports:** tablets, availability and battery, apps, compliance and the log, per group and period, also as CSV.
 - **Lost mode:** lock a lost tablet with a message, a phone number and an alarm, or erase it.
 - **Location, if you want it:** the last position of a tablet and its history. Off by default, and only for users with permission.
@@ -169,7 +171,7 @@ Found a vulnerability? Please report it privately to the maintainer instead of o
 | Folder | Contents |
 |---|---|
 | `android/` | Kotlin app (Device Owner): kiosk, browser, remote control, files, updates |
-| `server/` | Node server with MQTT and a JSON file as database, and SQLite for measurements and locations |
+| `server/` | Node server with MQTT and SQLite as database |
 | `server/web/` | Web UI, made with React and [Material UI](https://mui.com/material-ui/) and built with Vite |
 | `scripts/` | Create a key, build the app, set up a tablet over USB |
 

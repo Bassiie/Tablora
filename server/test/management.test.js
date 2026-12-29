@@ -11,6 +11,7 @@ import nodeTls from 'node:tls';
 import { once } from 'node:events';
 import WebSocket from 'ws';
 import { createApp } from '../src/app.js';
+import { Store } from '../src/store.js';
 import { checkTotp, stepNow, totp } from '../src/totp.js';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tablora-'));
@@ -178,16 +179,17 @@ test('roles: a change applies right away, and own permissions never linger', asy
   // A role that is missing, for example in a damaged file, grants nothing.
   Object.assign(s.auth.get(ann.id), { role: role.id, permissions: ['control', 'config'] });
   assert.deepEqual([await may('relock'), await may('reload')], [403, 403]);
-  const log = s.store.data.audit.map((a) => a.action);
+  const log = s.store.log().map((a) => a.action);
   for (const a of ['Created role', 'Changed role', 'Deleted role']) assert.ok(log.includes(a), a);
   ws.terminate();
   await s.stop();
 
   // Data from before there were roles.
-  const old = JSON.parse(fs.readFileSync(path.join(dataDir, 'db.json'), 'utf8'));
-  delete old.roles;
-  s.store.replace(old);
-  assert.deepEqual(s.store.data.roles, []);
+  const again = new Store(dataDir);
+  const { roles, ...old } = again.data;
+  again.replace(old);
+  assert.deepEqual(again.data.roles, []);
+  again.close();
 });
 
 test('https with our own certificate', async () => {
@@ -397,7 +399,7 @@ test('webhook: JSON and ntfy, tries again, and keeps the token secret', async ()
   assert.equal(s.webhook.queue.length, 1);
   console.warn = warn;
   assert.ok(warned.length);
-  for (const x of [error, warned.join(), JSON.stringify(s.store.data.audit)]) assert.ok(!/tk_secret|pathsecret/.test(x));
+  for (const x of [error, warned.join(), JSON.stringify(s.store.log())]) assert.ok(!/tk_secret|pathsecret/.test(x));
 
   await s.api('POST', 'users', { username: 'child', password: 'password1', devices: 'all', permissions: ['config'] });
   await s.login({}, 'child', 'password1');

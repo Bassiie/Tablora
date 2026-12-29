@@ -10,8 +10,9 @@ const DEFAULTS = {
   backup: { enabled: true, time: '03:30', keep: 14, passphrase: '' },
   location: { days: 30, map: false },
   attestation: { revocation: false },
+  log: { days: 365 },
 };
-const GROUPS = ['mqtt', 'smtp', 'webhook', 'backup', 'location', 'attestation'];
+const GROUPS = ['mqtt', 'smtp', 'webhook', 'backup', 'location', 'attestation', 'log'];
 const SECRETS = [['mqtt', 'password'], ['smtp', 'password'], ['webhook', 'token'], ['backup', 'passphrase']];
 
 const text = (max) => (v) => typeof v === 'string' && v.length <= max && !/[\r\n]/.test(v);
@@ -49,6 +50,7 @@ const RULES = {
   },
   location: { days: [int(1, 3650), 'Keep locations for (days)'], map: [bool, 'Show locations on a map'] },
   attestation: { revocation: [bool, 'Check for revoked keys'] },
+  log: { days: [int(1, 3650), 'Keep the log for (days)'] },
 };
 
 function check(rules, patch) {

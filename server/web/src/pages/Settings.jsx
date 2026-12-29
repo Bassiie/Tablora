@@ -124,6 +124,21 @@ function Location({ s, save }) {
   );
 }
 
+function Log({ s, save }) {
+  return (
+    <Section title={t('Log')}>
+      <Form ok={t('Saved')} onSend={(f) => save({ log: { days: Number(f.get('days')) } })}>
+        {(busy) => (
+          <Page>
+            <Fields><Field label={t('Keep the log for (days)')} name="days" type="number" defaultValue={s.log.days} required help={t('Older lines are deleted, also after lowering this.')} htmlInput={{ min: 1, max: 3650 }} /></Fields>
+            <div><Submit busy={busy}>{t('Save')}</Submit></div>
+          </Page>
+        )}
+      </Form>
+    </Section>
+  );
+}
+
 function Authenticity({ s, save }) {
   const { revocation } = s.attestation, st = s.attestationStatus;
   return (
@@ -241,6 +256,7 @@ export function Settings() {
         <>
           <General key={key('general')} s={s} save={save('general')} />
           <Location key={key('location')} s={s} save={save('location')} />
+          <Log key={key('log')} s={s} save={save('log')} />
           <Authenticity key={key('attestation')} s={s} save={save('attestation')} />
         </>
       )}

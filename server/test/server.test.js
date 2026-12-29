@@ -232,6 +232,7 @@ test('server', async (t) => {
     // Before 0.6: one profile per tablet and per enrollment code.
     s.replace({ ...s.data, version: 5, devices: { b: { id: 'b', profileId: 'wall', overrides: {} } }, enrollments: [{ id: 'e', profileId: 'wall' }] });
     assert.deepEqual([s.data.devices.b.profileIds, s.data.enrollments[0].profileIds, s.data.devices.b.profileId], [['wall'], ['wall'], undefined]);
+    s.close();
   });
 
   tablet.close();

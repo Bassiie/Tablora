@@ -9,7 +9,8 @@ import { compliance } from './compliance.js';
 import { Messages } from './messages.js';
 import { Resources } from './resources.js';
 import { waiting } from './queue.js';
-import { checkIds, checkTogether, merge } from './profiles.js';
+import { activeIds, checkIds, checkTogether, merge } from './profiles.js';
+import { checkGroups } from './groups.js';
 
 export { AGENT_PACKAGE };
 const INSTALL_TIMEOUT = 15 * 60_000; // includes the download by the tablet
@@ -43,9 +44,45 @@ export class Devices extends EventEmitter {
     return p;
   }
 
+  /** Its own profiles and those of its groups, highest priority first. Also for an enrollment code. */
+  profileIds(d) {
+    return activeIds(this.store.data.profiles, d);
+  }
+
+  profilesOf(d) {
+    return this.profileIds(d).flatMap((id) => this.store.data.profiles.find((p) => p.id === id) || []);
+  }
+
   /** Everything the profiles of this tablet say together. */
   merged(d) {
-    return merge(d.profileIds.map((id) => this.profile(id)));
+    return merge(this.profilesOf(d));
+  }
+
+  /**
+   * Makes a change after which tablets can have other profiles, or profiles with another content. If the result does not fit together on some
+   * tablet, nothing changes. `edited` is the profile that gets another content.
+   */
+  reassign(change, edited) {
+    const { data } = this.store;
+    const all = Object.values(data.devices);
+    const both = [...all, ...this.enrollments.views()];
+    const before = new Map(both.map((x) => [x, this.profileIds(x).join()]));
+    const old = { profiles: [...data.profiles], groups: [...data.groups], tablets: all.map((d) => [d, d.profileIds, d.groups]) };
+    let result, changed;
+    try {
+      result = change();
+      const touched = both.filter((x) => before.get(x) !== this.profileIds(x).join() || (edited && this.profileIds(x).includes(edited)));
+      changed = all.filter((d) => touched.includes(d));
+      for (const x of touched) checkTogether(x.name, this.profilesOf(x), x.overrides, this.enrollments.network(x.id));
+    } catch (e) {
+      Object.assign(data, { profiles: old.profiles, groups: old.groups });
+      for (const [d, profileIds, groups] of old.tablets) Object.assign(d, { profileIds, groups });
+      throw e;
+    }
+    changed.forEach((d) => this.ensurePin(d));
+    this.store.flush();
+    changed.forEach((d) => this.applied(d.id));
+    return result;
   }
 
   /** Defaults, then the profiles, then the deviations of this tablet. The generated PIN only counts if none of them has one. */
@@ -61,7 +98,7 @@ export class Devices extends EventEmitter {
 
   compliance(id) {
     const d = this.get(id);
-    return compliance(d, this.config(d), this.store, this.conns.has(id));
+    return compliance(d, this.config(d), this.store, this.conns.has(id), this.profileIds(d));
   }
 
   view(id) {
@@ -71,6 +108,7 @@ export class Devices extends EventEmitter {
     const { config: base, from } = this.merged(d);
     return {
       ...d,
+      activeProfileIds: this.profileIds(d),
       base, from,
       config: this.config(this.get(id)),
       online: this.conns.has(id),
@@ -273,7 +311,7 @@ export class Devices extends EventEmitter {
     validateConfig(patch || {});
     this.resources.checkImages(patch);
     const ids = checkIds(this.store, profileIds ?? d.profileIds);
-    const profiles = ids.map((x) => this.profile(x));
+    const profiles = this.profilesOf({ ...d, profileIds: ids });
     const base = { ...DEFAULTS, ...merge(profiles).config };
     const overrides = Object.fromEntries(Object.entries({ ...d.overrides, ...patch }).filter(([k, v]) => k in DEFAULTS && !isDeepStrictEqual(v, base[k])));
     // An empty PIN follows the profiles. Without one there, the tablet keeps the PIN that people know.
@@ -292,34 +330,49 @@ export class Devices extends EventEmitter {
     this.emit('applied', id);
   }
 
+  /** Who gets a profile: `tablets` is the complete list of tablets that have it themselves, `groups` get it except the tablets in `except`. */
+  assignment({ tablets, groups, except }) {
+    const known = (ids) => Array.isArray(ids) && ids.every((x) => typeof x === 'string' && Object.hasOwn(this.store.data.devices, x));
+    for (const ids of [tablets, except]) if (ids !== undefined && !known(ids)) throw new HttpError(400, 'Unknown tablet');
+    return { ...(groups !== undefined && { groups: checkGroups(this.store, groups) }), ...(except !== undefined && { except: [...new Set(except)] }) };
+  }
+
   /** Stores the settings that this profile takes care of; null takes a setting out of the profile. */
-  saveProfile(id, { name, config, ...resources }) {
-    const clean = String(name ?? '').trim().slice(0, 60);
+  saveProfile(id, { name, config, tablets, groups, except, ...resources }) {
+    const clean = String(name ?? (id && this.profile(id).name) ?? '').trim().slice(0, 60);
     if (!clean) throw new HttpError(400, 'The name cannot be empty');
     const patch = Object.entries(config || {});
     validateConfig(Object.fromEntries(patch.filter(([, v]) => v !== null)));
     this.resources.checkImages(config);
     const p = id ? this.profile(id) : { id: randomToken(6), config: {} };
     const next = Object.fromEntries(Object.entries({ ...p.config, ...config }).filter(([k, v]) => Object.hasOwn(DEFAULTS, k) && v !== null));
-    const draft = { ...p, name: clean, config: next, ...this.resources.read(resources, p) };
+    const draft = { ...p, name: clean, config: next, ...this.resources.read(resources, p), ...this.assignment({ tablets, groups, except }) };
     validateCombination({ ...DEFAULTS, ...next }, draft.wifi);
-    const users = id ? Object.values(this.store.data.devices).filter((d) => d.profileIds.includes(id)) : [];
-    for (const x of [...users, ...this.enrollments.views().filter((e) => e.profileIds.includes(id))]) {
-      const profiles = x.profileIds.flatMap((i) => (i === id ? draft : this.store.data.profiles.find((q) => q.id === i) || []));
-      checkTogether(x.name, profiles, x.overrides);
-    }
-    Object.assign(p, draft);
-    if (!id) this.store.data.profiles.push(p);
-    users.forEach((d) => this.ensurePin(d));
-    this.store.flush();
-    users.forEach((d) => this.applied(d.id));
-    return p;
+    return this.reassign(() => {
+      const { data } = this.store;
+      if (id) data.profiles = data.profiles.map((x) => (x.id === id ? draft : x));
+      else data.profiles.push(draft);
+      for (const d of Object.values(data.devices)) {
+        if (!tablets || tablets.includes(d.id) === d.profileIds.includes(draft.id)) continue;
+        const rest = d.profileIds.filter((x) => x !== draft.id);
+        if (!tablets.includes(d.id)) d.profileIds = rest.length ? rest : ['default'];
+        else d.profileIds = draft.id === 'default' ? [...rest, 'default'] : [draft.id, ...rest];
+      }
+      return draft;
+    }, draft.id);
+  }
+
+  /** The order decides which profile wins if a tablet gets several through its groups. */
+  orderProfiles(ids) {
+    const { profiles } = this.store.data;
+    if (!Array.isArray(ids) || ids.length !== profiles.length || !profiles.every((p) => ids.includes(p.id))) throw new HttpError(409, 'The profiles have changed in the meantime. Try again.');
+    this.reassign(() => { this.store.data.profiles = ids.map((id) => profiles.find((p) => p.id === id)); });
   }
 
   removeProfile(id) {
     if (id === 'default') throw new HttpError(409, 'The default profile cannot be removed');
     const p = this.profile(id);
-    const users = Object.values(this.store.data.devices).filter((d) => d.profileIds.includes(id));
+    const users = [...this.store.data.groups.filter((g) => p.groups?.includes(g.id)), ...Object.values(this.store.data.devices).filter((d) => d.profileIds.includes(id))];
     if (users.length) throw new HttpError(409, 'Still in use by {names}', { params: { names: users.map((d) => d.name).join(', ') } });
     this.store.data.profiles = this.store.data.profiles.filter((x) => x !== p);
     this.store.flush();
@@ -338,6 +391,7 @@ export class Devices extends EventEmitter {
     this.get(id);
     delete this.store.data.devices[id];
     for (const u of this.store.data.users) if (u.devices !== 'all') u.devices = u.devices.filter((x) => x !== id);
+    for (const p of this.store.data.profiles) if (p.except) p.except = p.except.filter((x) => x !== id);
     this.store.flush();
     this.conns.get(id)?.ws.close(4001, 'removed');
     this.conns.delete(id);

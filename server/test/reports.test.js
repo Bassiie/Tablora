@@ -69,7 +69,7 @@ test('reports: tablets as CSV, with quotes, formulas, languages and strange valu
 
   const page = (await admin.api('GET', 'reports/tablets')).body;
   assert.equal(page.rows.length, rows.length, 'the page has the same rows');
-  assert.equal(s.store.data.audit.at(-1).action, 'Downloaded report');
+  assert.equal(s.store.log()[0].action, 'Downloaded report');
   await s.stop();
 });
 
@@ -170,7 +170,9 @@ test('reports: compliance per problem and the log over a period', async () => {
   const rows = parse(await admin.csv('reports/compliance/csv?language=nl')).slice(1).map((r) => [r[0], r[3], r[4]]);
   assert.deepEqual(rows, [['Bad', 'Voldoet niet', 'constructor'], ['Bad', 'Voldoet niet', 'USB-foutopsporing staat aan'], ['Fine', 'Voldoet', ''], ['Unknown', 'Niet gecontroleerd', '']]);
 
-  s.store.data.audit = [
+  s.store.flush();
+  s.database.prepare('DELETE FROM audit').run();
+  s.store.lines = [
     { at: Date.now() - 40 * DAY, user: 'old', action: 'Logged in', target: '' },
     { at: Date.now() - 2 * DAY, user: 'admin', action: 'Command: {command}', target: '=x', params: { command: 'reload' } },
     { at: Date.now() - DAY / 2, user: 'admin', action: 'Logged in' },
