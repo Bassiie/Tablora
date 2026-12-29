@@ -25,6 +25,7 @@ import { Rollouts } from './rollouts.js';
 import { Software } from './software.js';
 import { Resources } from './resources.js';
 import { History } from './history.js';
+import { Locations } from './locations.js';
 import { Groups } from './groups.js';
 import { Reports } from './reports.js';
 import { Workflows } from './workflows.js';
@@ -65,6 +66,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
   const homeAssistant = new HomeAssistant(devices, store, settings);
   const database = new Database(dataDir);
   const history = new History(database, devices, dataDir);
+  const locations = new Locations(database, devices, settings);
   const backups = new Backups(store, database, settings, tls, backupDir || path.join(dataDir, 'backups'));
   const transfers = new Map();
   const app = express();
@@ -73,6 +75,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
   const applySettings = async () => {
     app.set('trust proxy', settings.all.trustProxy ? 1 : false);
     await tls?.load(settings.certNames());
+    locations.last = 0; // the number of days can be different
     homeAssistant.apply().catch((e) => console.error('MQTT', e));
   };
   await applySettings();
@@ -94,7 +97,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     const host = req.hostname?.includes(':') && !req.hostname.startsWith('[') ? `[${req.hostname}]` : req.hostname;
     res.redirect(302, `https://${host}:${httpsPort}${req.originalUrl}`);
   });
-  app.use(webui());
+  app.use(webui(() => settings.all.location.map));
   const json = express.json({ limit: '256kb' });
 
   // ---------- tablet side ----------
@@ -269,6 +272,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
       permissions: PERMISSIONS,
       agentPackage: AGENT_PACKAGE,
       httpsUrl: settings.all.httpsUrl,
+      map: settings.all.location.map,
       ...(admin && store.data.setup && { setup: true }),
       ...(admin && { users: auth.users.map((u) => auth.view(u)), roles: auth.roles, enrollments: enrollments.views(), rollouts: store.data.rollouts, workflows: workflows.view(), files: store.data.files }),
     });
@@ -298,11 +302,12 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
       if (certificate) tls.checkNew(certificate, next.httpsUrl && new URL(next.httpsUrl).hostname.replace(/^\[|\]$/g, ''));
       tls.setCustom(certificate);
     }
+    const { map } = settings.all.location;
     settings.save(patch);
     await applySettings();
     log(req, 'Changed server settings', Object.keys(req.body || {}).join(', '));
     if (patch.language) devices.emit('reset'); // names in Home Assistant
-    kick((c) => mustSetup(auth.get(c.userId)));
+    kick((c) => map !== next.location.map || mustSetup(auth.get(c.userId))); // open pages fetch the overview again and follow the map
     res.json(settingsView());
   });
   app.post('/api/settings/testmail', adminOnly, json, async (req, res) => {
@@ -712,6 +717,17 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
       if (e.code !== 'ERR_STREAM_PREMATURE_CLOSE') throw e; // the browser cancelled the download
     });
   });
+  app.get('/api/devices/:id/location', allowed('location'), (req, res) => {
+    const [from, to] = [req.query.from, req.query.to].map(Number);
+    if (!Number.isFinite(from) || !Number.isFinite(to)) throw new HttpError(400, 'Choose a period');
+    res.set('Cache-Control', 'no-store').json(locations.view(req.params.id, from, to));
+  });
+  app.delete('/api/devices/:id/location', adminOnly, (req, res) => {
+    const d = devices.get(req.params.id);
+    locations.clear(d.id);
+    log(req, 'Deleted location history', d.name);
+    res.json({ ok: true });
+  });
   app.delete('/api/devices/:id/queue/:item', (req, res) => {
     const d = allow(req);
     const q = queue.list(d.id).find((x) => x.id === req.params.item);
@@ -818,6 +834,8 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
   };
   devices.on('change', (id) => broadcast((u) => can(u, id) && { type: 'device', device: deviceView(u, id) }));
   devices.on('alerts', (id) => broadcast((u) => can(u, id) && { type: 'device', device: deviceView(u, id) }));
+  // Without the position itself: the page fetches that.
+  devices.on('located', (id) => broadcast((u) => can(u, id, 'location') && { type: 'located', tablet: id }));
   devices.on('removed', (id) => broadcast(() => ({ type: 'removed', id })));
   devices.on('rollouts', () => broadcast((u) => u.admin && { type: 'rollouts', rollouts: store.data.rollouts }));
   devices.on('workflows', () => broadcast((u) => u.admin && { type: 'workflows', workflows: workflows.view() }));
@@ -835,6 +853,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     enrollments.purge();
     try {
       history.tick();
+      locations.tick();
     } catch (e) {
       console.error('Saving measurements failed', e); // a full disk, for example; the rest has to go on
     }
@@ -862,5 +881,5 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     store.close();
     database.close();
   });
-  return { server, httpsServer, store, database, devices, auth, enrollments, settings, mailer, webhook, alerts, backups, tls, queue, rollouts, software, resources, history, workflows, homeAssistant, applySettings };
+  return { server, httpsServer, store, database, devices, auth, enrollments, settings, mailer, webhook, alerts, backups, tls, queue, rollouts, software, resources, history, locations, workflows, homeAssistant, applySettings };
 }

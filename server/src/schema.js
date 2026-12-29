@@ -66,6 +66,10 @@ export const SCHEMA = [
     { key: 'remoteIntervalMs', type: 'int', def: 340, min: 340, max: 10000, label: 'Time between images (milliseconds)' },
     { key: 'filesEnabled', type: 'bool', def: true, label: 'Allow file management' },
   ]),
+  ...G('Location', [
+    { key: 'locationEnabled', type: 'bool', def: false, label: 'Report the location of the tablet', help: 'Turns on location in Android as well. Only users with permission for it see where the tablet is. A lost tablet always reports its location.' },
+    { key: 'locationIntervalMin', type: 'int', def: 15, min: 1, max: 1440, label: 'Report the location every (minutes)', help: 'More often uses more battery' },
+  ]),
   ...G('Tablet', [
     { key: 'timeZone', type: 'zone', def: '', label: 'Time zone', help: 'For example Europe/Amsterdam. Empty lets the tablet choose.' },
     { key: 'speechLanguage', type: 'lang', def: 'en-US', label: 'Language for spoken text', help: 'For example en-US or nl-NL' },

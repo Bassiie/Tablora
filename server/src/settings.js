@@ -8,8 +8,9 @@ const DEFAULTS = {
   smtp: { enabled: false, host: '', port: 587, security: 'starttls', insecure: false, user: '', password: '', from: '', to: [], recovery: true },
   webhook: { enabled: false, url: '', format: 'json', token: '', insecure: false, recovery: true },
   backup: { enabled: true, time: '03:30', keep: 14, passphrase: '' },
+  location: { days: 30, map: false },
 };
-const GROUPS = ['mqtt', 'smtp', 'webhook', 'backup'];
+const GROUPS = ['mqtt', 'smtp', 'webhook', 'backup', 'location'];
 const SECRETS = [['mqtt', 'password'], ['smtp', 'password'], ['webhook', 'token'], ['backup', 'passphrase']];
 
 const text = (max) => (v) => typeof v === 'string' && v.length <= max && !/[\r\n]/.test(v);
@@ -45,6 +46,7 @@ const RULES = {
     enabled: [bool, 'Daily backup'], time: [(v) => /^([01]\d|2[0-3]):[0-5]\d$/.test(v), 'Time'],
     keep: [int(1, 365), 'Number to keep'], passphrase: [(v) => v === '' || (text(200)(v) && v.length >= 8), 'Passphrase of at least 8 characters'],
   },
+  location: { days: [int(1, 3650), 'Keep locations for (days)'], map: [bool, 'Show locations on a map'] },
 };
 
 function check(rules, patch) {
