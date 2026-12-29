@@ -4,7 +4,7 @@ import { act, api, reload, run, useRun } from '../../api.js';
 import { Collapsible } from '../../components/Collapsible.jsx';
 import { ConfigFields, defaults, useConfig } from '../../components/ConfigFields.jsx';
 import { ProfilePicker } from '../../components/ProfilePicker.jsx';
-import { Check, Dim, Field, Fields, Form, Page, Row, RunButton, Section, StickyBar, Submit, useVersion } from '../../components/ui.jsx';
+import { Check, Dim, Field, Fields, Form, Note, Page, Row, RunButton, Section, StickyBar, Submit, useVersion } from '../../components/ui.jsx';
 import { t } from '../../i18n.js';
 import { askText, byName, go, profileNames, toast, useDb } from '../../store.js';
 
@@ -21,6 +21,7 @@ function ConfigForm({ d, onSaved }) {
   const value = (id, k) => JSON.stringify(db.profiles.find((p) => p.id === id)?.config[k]);
   const clash = schema.filter((f) => !Array.isArray(f.def) && new Set(d.from[f.key]?.map((id) => value(id, f.key))).size > 1);
   const own = Object.keys(d.overrides).length;
+  const oldApp = d.info.versionCode && !d.info.features?.includes('network') && schema.some((f) => f.group === 'Network' && JSON.stringify(d.config[f.key]) !== JSON.stringify(f.def));
   // A generated PIN is not a deviation.
   const shown = Object.hasOwn(d.overrides, 'pin') ? base : { ...base, pin: d.config.pin };
 
@@ -64,6 +65,7 @@ function ConfigForm({ d, onSaved }) {
               </div>
             )}
             <Dim small>{own ? t('{count} setting(s) differ from the profiles.', { count: own }) : t('This tablet follows its profiles.')} {t('Changes below apply to this tablet only.')}</Dim>
+            {oldApp && <Note severity="warning">{t('The MDM app is too old for the settings under Network. Update the app.')}</Note>}
           </Section>
           <Box><ConfigFields form={form} base={shown} from={d.from} tablets={self} /></Box>
           <StickyBar>

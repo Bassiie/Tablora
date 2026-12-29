@@ -111,10 +111,46 @@ Under **Restrictions** in a profile you block parts of the tablet, such as USB, 
 An older version of the app on the tablet ignores restrictions that it does not know, so update the app first.
 
 - **Do not cut the tablet off:** blocking VPN connections also stops a VPN that is in use, and blocking roaming stops mobile data abroad.
-  If the tablet reaches the server that way, you can only undo it after giving it another connection, such as wifi.
+  If the tablet reaches the server that way, you can only undo it after giving it another connection, such as wifi. The VPN app that you
+  choose under [Network](#network) keeps working when VPN connections are blocked.
 - **Apps from the profile** are still installed and removed when doing that by hand is blocked.
 - **Turning a restriction off** gives the choice back to the user of the tablet. What Android turned off because of it, such as Bluetooth,
   roaming or a VPN, may have to be turned on again by hand.
+
+## Network
+
+Under **Network** in a profile, or for one tablet, you choose a VPN, a proxy, rules for wifi and private DNS. The tablet needs Device Owner and a
+version of the app that knows these settings; compliance tells you if the app is too old.
+
+- **VPN that is always on:** Android starts the VPN app by itself, also after a restart. Install the app through the profile and set up the VPN in
+  it. If the app is not on the tablet yet, the setting waits for it. Not every VPN app supports this; compliance shows it if Android refuses the app.
+- **No network without the VPN:** nothing gets through as long as the VPN is not connected, except the system and Tablora itself, so you can still
+  manage the tablet. The web pages in the kiosk are part of Tablora, so they also work without the VPN. When the VPN is connected, Tablora uses it
+  like all other apps, so the server has to be reachable through the VPN.
+- **Proxy:** a recommendation of Android. The start page and most apps follow it, but an app may ignore it, so it is not a way to block anything.
+  Tablora connects to its own server directly, and only tries the proxy if that fails. A wrong proxy therefore does not make the tablet
+  unmanageable, but it does stop web pages. A proxy that asks for a password is not supported.
+- **Wifi rules** also apply to the networks in the profiles. Networks that do not fit are refused when you save, also the one in a QR code. The
+  lists of several profiles are added together. The server does not know which network a tablet uses now, so check that it is allowed.
+- **Private DNS:** a server of your own must answer before Android accepts it. If it does not know the names in your network, local names such as
+  `homeassistant.local` may stop working. Without this setting again, private DNS becomes automatic, as on a new tablet.
+
+### If a network setting cuts off the tablet
+
+The tablet tries out every change in these settings, also turning something off:
+
+1. It only applies a change while it is connected to the server.
+2. If it reaches the server for a minute with everything in effect, the change is final. From then on, being offline changes nothing.
+3. If it cannot reach the server for about 3 minutes, it goes back to the previous network settings.
+4. That could also be because the server was down. So once the server answers again, the tablet tries the change a second time. If that also
+   fails, it keeps the previous settings and compliance shows the problem. In total this takes about 7 minutes.
+
+- A restart does not end the trial; the 3 minutes then start again.
+- As long as the VPN app is missing, or the VPN is not connected, the trial stays open. The page of the tablet then shows **Being tried out**.
+- **Trying refused settings again:** change them, save, wait until the tablet has them, and change them back.
+- All network settings are tried and put back together. The [restrictions](#restrictions) are not part of this.
+- What breaks after the trial, for example because the VPN server changes, is not undone.
+- Giving up Device Owner clears all these settings.
 
 ## Lost or stolen tablet
 

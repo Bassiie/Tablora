@@ -299,8 +299,8 @@ export class Devices extends EventEmitter {
     validateConfig(Object.fromEntries(patch.filter(([, v]) => v !== null)));
     const p = id ? this.profile(id) : { id: randomToken(6), config: {} };
     const next = Object.fromEntries(Object.entries({ ...p.config, ...config }).filter(([k, v]) => Object.hasOwn(DEFAULTS, k) && v !== null));
-    validateCombination({ ...DEFAULTS, ...next });
     const draft = { ...p, name: clean, config: next, ...this.resources.read(resources, p) };
+    validateCombination({ ...DEFAULTS, ...next }, draft.wifi);
     const users = id ? Object.values(this.store.data.devices).filter((d) => d.profileIds.includes(id)) : [];
     for (const x of [...users, ...this.enrollments.views().filter((e) => e.profileIds.includes(id))]) {
       const profiles = x.profileIds.flatMap((i) => (i === id ? draft : this.store.data.profiles.find((q) => q.id === i) || []));

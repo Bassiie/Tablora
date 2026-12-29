@@ -1,4 +1,6 @@
+import { isDeepStrictEqual } from 'node:util';
 import { AGENT_PACKAGE, usesAppPolicy } from './appPolicy.js';
+import { SCHEMA } from './schema.js';
 
 const DAY = 86400_000;
 const PROOF_DAYS = 30; // checks are weekly, so this leaves room for a tablet that was off or had a failure
@@ -12,6 +14,9 @@ function authentic({ info, attestation: a }, fail, now) {
   if (a.status !== 'verified') return fail('Not proven that the tablet is unmodified: {$reason}', { $reason: a.reason?.msg });
   if (now - a.at > PROOF_DAYS * DAY) fail('The proof that the tablet is unmodified is older than {days} days', { days: PROOF_DAYS });
 }
+
+/** Problems as a tablet reports them. */
+export const readProblems = (list) => (Array.isArray(list) ? list : []).slice(0, 20).map((x) => ({ msg: String(x?.msg ?? x).slice(0, 300), params: Object.fromEntries(Object.entries(x?.params || {}).map(([k, v]) => [k, String(v).slice(0, 300)])) }));
 
 /** Compares the last known state of a tablet with the rules in its profiles. Returns what is wrong; null means not checked. */
 export function compliance(d, c, store, online, now = Date.now()) {
@@ -41,6 +46,8 @@ export function compliance(d, c, store, online, now = Date.now()) {
     }
     if (usesAppPolicy(c) && !info.features?.includes('appPolicy')) fail('The MDM app is too old for app permissions and app settings');
     for (const x of d.sync?.problems || []) fail(x.msg, x.params);
+    if (info.features?.includes('network')) for (const x of readProblems(state.networkProblems)) fail(x.msg, x.params);
+    else if (SCHEMA.some((f) => f.group === 'Network' && !isDeepStrictEqual(c[f.key], f.def))) fail('The MDM app is too old for the settings under Network. Update the app.');
   }
   if (c.complyKiosk && c.kiosk && state.locked === false) fail('The kiosk is not locked');
   if (c.complySecure && d.secure === false) fail('The connection is not encrypted');
