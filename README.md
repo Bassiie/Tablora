@@ -22,7 +22,7 @@ One server in Docker, one app on the tablets, no cloud and no accounts elsewhere
 - **Set up with a QR code** after a factory reset; no Google account needed.
 - **Profiles:** combine several per tablet, for example one for wifi, one for the kiosk and one for apps.
 - **Groups and several tablets at once:** rename, install apps or send files for a whole selection.
-- **Apps and updates:** install, update, hide and remove apps silently. Update the app itself over the air, in stages or at a planned time, and plan the
+- **Apps and updates:** install, update, hide and remove apps silently. Update the app itself over the air (see [limitations](#limitations)), in stages or at a planned time, and plan the
   updates of Android.
 - **App permissions and settings:** allow or refuse the permissions of apps, such as the camera, and fill in their settings from a distance.
 - **Restrictions and network:** turn off parts of Android, and set a VPN that is always on, a proxy, allowed wifi networks and private DNS. A tablet that
@@ -157,6 +157,8 @@ Found a vulnerability? Please report it privately to the maintainer instead of o
 - Remote control gets about 3 images per second (a limit of Android) and carries no sound.
 - Location only comes from what the tablet itself can measure; many wall tablets have no GPS.
 - The authenticity check needs security hardware that Google vouches for. An emulator or a very cheap tablet does not have it.
+- On tablets with the Google Play Store, Play Protect can block an update of the app until somebody at the tablet allows it. See the
+  [guide](docs/guide.md#if-play-protect-blocks-an-update).
 - File management sees the shared storage, not the private data of other apps.
 - Camera and microphone in the web app only work if it runs over https (a browser requirement).
 - Wifi with a user name (802.1X) and client certificates are not supported.
