@@ -36,6 +36,7 @@ object Policy {
     fun requireOwner(ctx: Context) = check(isOwner(ctx)) { "The app is not Device Owner" }
 
     fun apply(ctx: Context) {
+        LostAlarm.sync(ctx)
         Setup.check(ctx)
         enableRemote(ctx)
         rotate(ctx)
@@ -43,17 +44,18 @@ object Policy {
         val dpm = dpm(ctx)
         val admin = admin(ctx)
         val kiosk = Prefs.kiosk
+        val lost = Prefs.lost != null
         val home = ComponentName(ctx, "${ctx.packageName}.HomeAlias")
 
         for (p in listOf(Manifest.permission.POST_NOTIFICATIONS, Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)) {
             dpm.setPermissionGrantState(admin, ctx.packageName, p, DevicePolicyManager.PERMISSION_GRANT_STATE_GRANTED)
         }
-        dpm.setLockTaskPackages(admin, if (kiosk) (listOf(ctx.packageName) + Prefs.allowedApps).toTypedArray() else emptyArray())
+        dpm.setLockTaskPackages(admin, if (kiosk) (listOf(ctx.packageName) + if (lost) emptyList() else Prefs.allowedApps).toTypedArray() else emptyArray())
         var features = DevicePolicyManager.LOCK_TASK_FEATURE_NONE
         // Without a home button you cannot get back from another app.
-        if (Prefs.launcher || Prefs.allowedApps.isNotEmpty()) features = features or DevicePolicyManager.LOCK_TASK_FEATURE_HOME
-        if (Prefs.showStatusBar) features = features or DevicePolicyManager.LOCK_TASK_FEATURE_SYSTEM_INFO
-        if (Prefs.powerMenu) features = features or DevicePolicyManager.LOCK_TASK_FEATURE_GLOBAL_ACTIONS
+        if (!lost && (Prefs.launcher || Prefs.allowedApps.isNotEmpty())) features = features or DevicePolicyManager.LOCK_TASK_FEATURE_HOME
+        if (!lost && Prefs.showStatusBar) features = features or DevicePolicyManager.LOCK_TASK_FEATURE_SYSTEM_INFO
+        if (!lost && Prefs.powerMenu) features = features or DevicePolicyManager.LOCK_TASK_FEATURE_GLOBAL_ACTIONS
         dpm.setLockTaskFeatures(admin, features)
         ctx.packageManager.setComponentEnabledSetting(
             home,
@@ -69,7 +71,7 @@ object Policy {
             dpm.addPersistentPreferredActivity(admin, filter, home)
         }
         dpm.setKeyguardDisabled(admin, kiosk)
-        dpm.setStatusBarDisabled(admin, kiosk && !Prefs.showStatusBar)
+        dpm.setStatusBarDisabled(admin, kiosk && (lost || !Prefs.showStatusBar))
         device(ctx, dpm, admin)
     }
 
@@ -172,6 +174,7 @@ object Policy {
     fun release(ctx: Context) {
         requireOwner(ctx)
         // Undo all restrictions first, otherwise they stay behind without an administrator.
+        Prefs.setLost(null)
         Prefs.config = JSONObject().put("url", Prefs.url).put("pin", Prefs.pin)
         apply(ctx)
         dpm(ctx).setUserControlDisabledPackages(admin(ctx), emptyList())

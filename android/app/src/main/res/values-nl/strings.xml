@@ -33,4 +33,6 @@
     <string name="android_settings">Android-instellingen</string>
     <string name="start_page">Startpagina</string>
     <string name="launcher_empty">Er zijn nog geen apps gekozen voor dit menu.</string>
+    <string name="lost_title">Deze tablet is kwijt</string>
+    <string name="lost_call">Bel alstublieft %1$s</string>
 </resources>
