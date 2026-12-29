@@ -19,7 +19,7 @@ function General({ s, save }) {
       <Form ok={t('Saved')} onSend={(f) => save({ language: f.get('language'), require2fa: f.has('require2fa') })}>
         {(busy) => (
           <Page>
-            <Fields><Field label={t('Language of e-mails and names in Home Assistant')} name="language" defaultValue={s.language} options={Object.entries(LANGUAGES)} /></Fields>
+            <Fields><Field label={t('Language of alerts and names in Home Assistant')} name="language" defaultValue={s.language} options={Object.entries(LANGUAGES)} /></Fields>
             <Check label={t('Two-factor authentication mandatory for all users')} name="require2fa" defaultChecked={s.require2fa} />
             <Row><Submit busy={busy}>{t('Save')}</Submit><Button href="#/setup">{t('Open the setup again')}</Button></Row>
           </Page>
@@ -59,8 +59,44 @@ function Mail({ s, save }) {
               <Submit busy={busy}>{t('Save')}</Submit>
               <RunButton ok={t('Test message sent')} onRun={() => api('POST', 'settings/testmail', read(new FormData(form.current)))}>{t('Send test message')}</RunButton>
             </Row>
-            <Dim small>{t('What you get alerts about is set per profile or tablet, under E-mail alerts.')}{s.mail.lastSent ? ` ${t('Last sent: {time}.', { time: when(s.mail.lastSent) })}` : ''}</Dim>
+            <Dim small>{t('What you get alerts about is set per profile or tablet, under Alerts.')}{s.mail.lastSent ? ` ${t('Last sent: {time}.', { time: when(s.mail.lastSent) })}` : ''}</Dim>
             {s.mail.lastError && <Note severity="error">{t('Sending failed: {reason}', { reason: s.mail.lastError })}. {t('{count} message(s) wait for another attempt.', { count: s.mail.waiting })}</Note>}
+          </Page>
+        )}
+      </Form>
+    </Section>
+  );
+}
+
+function Webhook({ s, save }) {
+  const w = s.webhook, st = s.webhookStatus;
+  const form = useRef(null);
+  const read = (f) => ({
+    url: f.get('url').trim(), format: f.get('format'), insecure: f.has('insecure'), recovery: f.has('recovery'),
+    ...(f.has('clear') ? { token: '' } : f.get('token') && { token: f.get('token').trim() }),
+  });
+  return (
+    <Section title={t('Alerts to a webhook')}>
+      <Form ref={form} ok={t('Saved')} onSend={(f) => save({ webhook: { enabled: f.has('enabled'), ...read(f) } })}>
+        {(busy) => (
+          <Page>
+            <Check label={t('Webhook on')} name="enabled" defaultChecked={w.enabled} />
+            <Fields>
+              <Field label={t('Address of the webhook')} name="url" type="url" defaultValue={w.url} placeholder="https://ntfy.example.com/topic" autoComplete="off" htmlInput={{ maxLength: 2000 }} help={t('Every alert is sent here with POST. An address in your own network works too.')} />
+              <Field label={t('Format')} name="format" defaultValue={w.format} options={[['json', t('JSON, for example for Home Assistant')], ['ntfy', 'ntfy']]} />
+              <Field label={t('Token')} name="token" type="password" autoComplete="new-password" placeholder={w.tokenSet ? kept() : ''} help={t('Only if the receiver asks for a token (Authorization: Bearer)')} />
+            </Fields>
+            <div>
+              <Check label={t('Also send a message when a problem is over')} name="recovery" defaultChecked={w.recovery} />
+              <Check label={t('Do not check the certificate of the receiver')} name="insecure" defaultChecked={w.insecure} />
+              {w.tokenSet && <Check label={t('Remove the token')} name="clear" />}
+            </div>
+            <Row>
+              <Submit busy={busy}>{t('Save')}</Submit>
+              <RunButton ok={t('Test message sent')} onRun={() => api('POST', 'settings/testwebhook', read(new FormData(form.current)))}>{t('Send test message')}</RunButton>
+            </Row>
+            <Dim small>{t('What you get alerts about is set per profile or tablet, under Alerts.')}{st.lastSent ? ` ${t('Last sent: {time}.', { time: when(st.lastSent) })}` : ''}</Dim>
+            {st.lastError && <Note severity="error">{t('Sending failed: {reason}', { reason: st.lastError })}. {t('{count} message(s) wait for another attempt.', { count: st.waiting })}</Note>}
           </Page>
         )}
       </Form>
@@ -149,6 +185,7 @@ export function Settings() {
       <ServerPanel key={key('server')} s={s} done={done('server')} />
       <HomeAssistantPanel key={key('ha')} s={s} done={done('ha')} />
       <Mail key={key('mail')} s={s} save={save('mail')} />
+      <Webhook key={key('webhook')} s={s} save={save('webhook')} />
       <Section title={t('Backup')}>
         <Backup key={key('backup')} s={s} save={save('backup')} />
         <BackupList s={s} refresh={refresh} />
