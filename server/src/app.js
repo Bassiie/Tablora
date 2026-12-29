@@ -17,7 +17,7 @@ import { SCHEMA } from './schema.js';
 import { Settings } from './settings.js';
 import { Tls } from './tls.js';
 import { Backups } from './backup.js';
-import { Alerts, Mailer } from './alerts.js';
+import { Alerts, Mailer, Webhook } from './alerts.js';
 import { QUIET, actionArgs, actionPermission, runAction } from './actions.js';
 import { ONCE, QUEUEABLE, Queue } from './queue.js';
 import { Rollouts } from './rollouts.js';
@@ -49,9 +49,10 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
   const enrollments = new Enrollments(store, trust);
   const devices = new Devices(store, enrollments);
   const mailer = new Mailer(store, settings, mailDelay);
-  const alerts = new Alerts(store, devices, mailer, settings);
-  const queue = new Queue(store, devices);
-  const rollouts = new Rollouts(store, devices, (msg, params) => alerts.event(msg, params));
+  const webhook = new Webhook(store, settings, mailDelay);
+  const alerts = new Alerts(store, devices, [mailer, webhook], settings);
+  const queue = new Queue(store, devices, (msg, params, name) => alerts.event(msg, params, name, { event: 'wipe' }));
+  const rollouts = new Rollouts(store, devices, (msg, params) => alerts.event(msg, params, undefined, { event: 'rollout' }));
   const software = new Software(store, devices, rollouts);
   const { resources } = devices;
   const homeAssistant = new HomeAssistant(devices, store, settings);
@@ -271,7 +272,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     ...settings.view(),
     tls: tls && { own: ownCert(), ca: ownCert() && !!tls.ca, custom: tls.custom && { subject: tls.custom.subject, names: tls.custom.names, validTo: tls.custom.validTo } },
     homeAssistant: homeAssistant.view(),
-    mail: { lastError: mailer.lastError, lastSent: mailer.lastSent, waiting: mailer.queue.length },
+    mail: mailer.status, webhookStatus: webhook.status,
     backupStatus: backups.status, backups: backups.list(),
   });
   app.get('/api/settings', adminOnly, (req, res) => res.json(settingsView()));
@@ -296,6 +297,16 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     try {
       const text = (s) => translate(settings.all.language, s);
       await mailer.deliver(smtp, `Tablora: ${text('test message')}`, `${text('The e-mail settings of Tablora work.')}\n`);
+    } catch (e) {
+      throw new HttpError(502, 'Sending failed: {reason}', { params: { reason: e.message } });
+    }
+    res.json({ ok: true });
+  });
+  app.post('/api/settings/testwebhook', adminOnly, json, async (req, res) => {
+    const next = settings.merged({ webhook: { ...req.body, enabled: true } });
+    const message = translate(settings.all.language, 'The webhook of Tablora works.');
+    try {
+      await webhook.deliver(next.webhook, { at: Date.now(), event: 'test', recovery: false, tablet: null, message, text: message });
     } catch (e) {
       throw new HttpError(502, 'Sending failed: {reason}', { params: { reason: e.message } });
     }
@@ -459,7 +470,9 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     if (offline()) return enqueue();
     if (!QUIET.has(action)) log(req, 'Command: {command}', target, { command: action });
     try {
-      res.json({ data: await runAction(devices, d.id, action, req.body) });
+      const data = await runAction(devices, d.id, action, req.body);
+      if (action === 'wipe') queue.confirmed(d.id, req.user.username);
+      res.json({ data });
     } catch (e) {
       // Without confirmation a factory reset stays in the queue, even if the tablet seems connected; repeating it is safe.
       if (action === 'wipe' && req.query.queue && (e.status === 504 || e.status === 409) && store.data.devices[d.id]) return enqueue();
@@ -721,12 +734,12 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     software.syncAll();
     resources.syncAll();
     const r = await backups.tick();
-    if (r?.error) alerts.event('daily backup failed: {reason}', { reason: r.error });
+    if (r?.error) alerts.event('daily backup failed: {reason}', { reason: r.error }, undefined, { event: 'backup' });
   }, 60_000);
   const daily = setInterval(() => {
     tls?.load(settings.certNames()).catch((e) => console.error('Renewing the certificate failed', e));
     const days = tls?.custom && !settings.all.trustProxy && Math.floor((tls.custom.validTo - Date.now()) / 86400_000);
-    if (typeof days === 'number' && days < 14) alerts.event('the certificate of the server expires in {days} day(s)', { days: Math.max(0, days) });
+    if (typeof days === 'number' && days < 14) alerts.event('the certificate of the server expires in {days} day(s)', { days: Math.max(0, days) }, undefined, { event: 'certificate' });
   }, 24 * 3600_000);
   server.on('close', () => {
     [beat, minute, daily].forEach(clearInterval);
@@ -737,5 +750,5 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     wss.clients.forEach((c) => c.terminate());
     store.close();
   });
-  return { server, httpsServer, store, devices, auth, enrollments, settings, mailer, alerts, backups, tls, queue, rollouts, software, resources, history, homeAssistant, applySettings };
+  return { server, httpsServer, store, devices, auth, enrollments, settings, mailer, webhook, alerts, backups, tls, queue, rollouts, software, resources, history, homeAssistant, applySettings };
 }

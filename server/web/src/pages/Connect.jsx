@@ -67,7 +67,7 @@ export function ServerPanel({ s, done, skip, label }) {
                 <Field label={t('Certificate with chain (PEM)')} name="crt" type="file" htmlInput={{ accept: '.pem,.crt,.cer' }} help={t('For example fullchain.pem')} />
                 <Field label={t('Private key (PEM)')} name="key" type="file" htmlInput={{ accept: '.pem,.key' }} help={t('For example privkey.pem, without a passphrase')} />
               </Fields>
-              <Dim small>{t('Android has to trust this certificate, as with Let’s Encrypt. Upload a new one before it expires; you get an alert by e-mail two weeks in advance.')}</Dim>
+              <Dim small>{t('Android has to trust this certificate, as with Let’s Encrypt. Upload a new one before it expires; you get an alert two weeks in advance.')}</Dim>
             </>
           )}
           {to === 'proxy' && <Dim small>{t('For example Nginx Proxy Manager. Forward to port 8080 of this server over http, turn on websockets and allow large uploads. Only let the proxy reach port 8080.')}</Dim>}
