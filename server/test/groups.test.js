@@ -139,3 +139,30 @@ test('groups: names, tablets, enrollment codes and older data', async () => {
   const auth = new (await import('../src/auth.js')).Auth(old);
   assert.equal(auth.can(old.data.users[0], 'd'), false);
 });
+
+test('groups and roles: the group decides which tablets, the role decides what is allowed', async () => {
+  const s = await start();
+  const admin = await s.login('admin', 'secret123');
+  const { deviceId: id } = await s.enroll({ name: 'Kitchen' });
+  const { deviceId: hall } = await s.enroll({ name: 'Hall' });
+  const { body: g } = await admin.api('POST', 'groups', { name: 'Downstairs', devices: [id] });
+  assert.equal((await admin.api('POST', 'roles', { name: 'Helper', permissions: ['control'] })).status, 200);
+  const role = s.store.data.roles[0].id;
+  assert.equal((await admin.api('POST', 'users', { username: 'child', password: 'password1', role, devices: [], groups: [g.id] })).status, 200);
+  const child = await s.login('child', 'password1');
+  const reload = async (d) => (await child.api('POST', `devices/${d}/actions/reload`)).status;
+  assert.deepEqual([await reload(id), await reload(hall)], [409, 404], 'offline, but allowed; the other tablet does not exist for this user');
+  assert.equal((await child.api('PATCH', `devices/${id}`, { config: { zoom: 90 } })).status, 403);
+
+  assert.equal((await admin.api('PATCH', `roles/${role}`, { permissions: ['config'] })).status, 200);
+  assert.equal(await reload(id), 403);
+  assert.equal((await child.api('PATCH', `devices/${id}`, { config: { zoom: 90 } })).status, 200);
+  assert.equal((await child.api('PATCH', `devices/${hall}`, { config: { zoom: 90 } })).status, 404);
+
+  assert.equal((await admin.api('PATCH', `groups/${g.id}`, { devices: [hall] })).status, 200);
+  assert.equal((await child.api('PATCH', `devices/${id}`, { config: { zoom: 80 } })).status, 404);
+  assert.equal((await child.api('PATCH', `devices/${hall}`, { config: { zoom: 80 } })).status, 200);
+  const { body: o } = await child.api('GET', 'overview');
+  assert.deepEqual([o.devices.map((d) => d.name), o.me.permissions, o.groups.length, o.roles], [['Hall'], ['config'], 1, undefined]);
+  await s.stop();
+});

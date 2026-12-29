@@ -97,7 +97,7 @@ const Management = ({ d, admin }) => {
     await run(async () => {
       const { queued } = await act(d.id, 'wipe');
       return queued && { queued: t('The tablet has not confirmed the factory reset yet. It stays in the queue, without an end date, until the tablet is erased or you cancel it.') };
-    }, t('The tablet is being erased'));
+    }, t('The tablet confirmed the factory reset'));
   };
   return (
     <Section title={t('Management')}>
@@ -105,7 +105,7 @@ const Management = ({ d, admin }) => {
       {admin && (
         <>
           {line(<RunButton danger confirm={t('Give up Device Owner? Kiosk mode and silent updates will stop.')} ok={t('Device Owner was given up')} onRun={() => act(d.id, 'releaseOwner')}>{t('Give up Device Owner')}</RunButton>, t('After this you can simply uninstall the app. Undoing it requires setting up again.'))}
-          {line(<RunButton danger confirm={d.queue.some((q) => q.action === 'wipe') ? t('The factory reset of {name} is still waiting. If you remove the tablet now, it will not be erased anymore, unless that already happened. Remove it anyway?', { name: d.name }) : t('Remove {name} from Tablora? The app stays on the tablet.', { name: d.name })} onRun={async () => { await api('DELETE', `devices/${d.id}`); go('#/'); }}>{t('Remove tablet from Tablora')}</RunButton>)}
+          {line(<RunButton danger confirm={d.queue.some((q) => q.action === 'wipe' && !q.confirmedAt) ? t('The factory reset of {name} is still waiting. If you remove the tablet now, it will not be erased anymore, unless that already happened. Remove it anyway?', { name: d.name }) : t('Remove {name} from Tablora? The app stays on the tablet.', { name: d.name })} onRun={async () => { await api('DELETE', `devices/${d.id}`); go('#/'); }}>{t('Remove tablet from Tablora')}</RunButton>)}
           {line(<RunButton danger onRun={wipe}>{t('Factory reset')}</RunButton>, t('Erases everything on the tablet, or as soon as it connects if it is offline. Afterwards you can set it up again with a QR code.'))}
         </>
       )}
