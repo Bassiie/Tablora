@@ -18,7 +18,7 @@ const MAGIC = 'TABLORA-BACKUP 1';
 /** Backups from before the new name of the product stay usable. */
 const HEADER = /^(?:TABLORA|HOMEMDM)-BACKUP 1 (.+)$/;
 const TAG = 16;
-/** Until 0.9 the configuration was in db.json and the measurements were in metrics.db. */
+/** Until 0.9.0 the configuration was in db.json and the measurements were in metrics.db. */
 const ENTRY = /^(tablora\.db|db\.json|metrics\.db|tls\/(ca|server|custom)\.(key|crt)|apks\/[\w-]{1,40}\.apk|files\/[\w-]{1,40})$/;
 const FILE = /^(?:tablora|homemdm)-[\w-]+\.backup$/;
 const NO_WRITE = 'The server cannot write to the backup folder. In Docker: give the folder on the host to user 1000 (chown 1000 backups)';
