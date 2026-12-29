@@ -43,6 +43,17 @@ function Level({ d, name, label }) {
   );
 }
 
+function Unlock({ d }) {
+  const [minutes, setMinutes] = useState(15);
+  const times = [5, 15, 30, 60, 240].map((n) => [n, t('{count} minutes', { count: n })]);
+  return (
+    <Section title={t('Kiosk')}>
+      <Field label={t('Unlock for')} value={minutes} onChange={(e) => setMinutes(e.target.value)} options={times} help={t('After that the kiosk locks by itself, also without a network.')} />
+      <Box><RunButton disabled={!d.online} confirm={t('Unlock the kiosk of {name} for {count} minutes? Everyone at the tablet can then use all of Android.', { name: d.name, count: minutes })} ok={t('Kiosk unlocked')} onRun={() => act(d.id, 'unlock', { minutes })}>{t('Unlock kiosk')}</RunButton></Box>
+    </Section>
+  );
+}
+
 export function Overview({ d }) {
   const db = useDb();
   const [text, setText] = useState('');
@@ -61,6 +72,7 @@ export function Overview({ d }) {
           <Box><RunButton danger confirm={t('Restart {name} now?', { name: d.name })} ok={t('Tablet is restarting')} onRun={() => act(d.id, 'reboot')}>{t('Restart tablet')}</RunButton></Box>
         </Section>
       )}
+      {may(db, 'config') && d.config?.kiosk && <Unlock d={d} />}
       {may(db, 'control') && (
         <Section title={t('Message')}>
           <Field label={t('Text')} value={text} onChange={(e) => setText(e.target.value)} htmlInput={{ maxLength: 1000 }} />

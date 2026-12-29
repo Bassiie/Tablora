@@ -4,7 +4,7 @@ import { HttpError } from './errors.js';
 
 const KEEP = 7 * 24 * 3600_000;
 const MAX = 50;
-/** Only commands that still make sense when they arrive later. */
+/** Only commands that still make sense when they arrive later. Never `unlock`: nobody expects the kiosk to open days later. */
 export const QUEUEABLE = new Set(['message', 'loadUrl', 'clearWebData', 'relock', 'volume', 'brightness', 'apps.uninstall', 'install', 'reboot', 'wipe']);
 /** Repeating these after a lost answer could restart or wipe a tablet twice. */
 export const ONCE = new Set(['reboot', 'wipe']);

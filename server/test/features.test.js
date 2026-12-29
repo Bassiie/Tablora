@@ -111,6 +111,45 @@ test('queue: commands for an offline tablet run later, once and in a safe order'
   await s.stop();
 });
 
+test('remote unlock of the kiosk: always temporary, never in the queue', async () => {
+  const s = await start();
+  const t = await s.tablet('Kitchen');
+  const unlock = (args, q = '?queue=1') => s.api('POST', `devices/${t.id}/actions/unlock${q}`, args);
+  for (const minutes of [undefined, 0, 1441, 1.5, '15', null]) assert.equal((await unlock({ minutes })).status, 400, String(minutes));
+  assert.equal(t.got('unlock').length, 0);
+  assert.equal((await unlock({ minutes: 15 })).status, 200);
+  assert.deepEqual(t.got('unlock')[0].args, { minutes: 15 });
+  const entry = s.store.data.audit.at(-1);
+  assert.deepEqual([entry.target, entry.params], ['Kitchen, 15 min', { command: 'unlock' }]);
+  t.on.unlock = () => { throw new Error('Unknown command; update the app'); };
+  const old = await unlock({ minutes: 15 });
+  assert.equal(old.status, 502);
+  assert.equal(translate('nl', old.body.msg), 'Onbekende opdracht; werk de app bij');
+
+  // Someone may control the tablet without being allowed to open it.
+  const user = { username: 'guest', password: 'secret456', permissions: ['control'], devices: 'all' };
+  assert.equal((await s.api('POST', 'users', user)).status, 200);
+  const headers = { 'X-MDM': '1', 'content-type': 'application/json' };
+  const login = await fetch(`${s.base}/api/login`, { method: 'POST', headers, body: JSON.stringify(user) });
+  const r = await fetch(`${s.base}/api/devices/${t.id}/actions/unlock`, { method: 'POST', headers: { ...headers, cookie: login.headers.get('set-cookie').split(';')[0] }, body: '{"minutes":5}' });
+  assert.equal(r.status, 403);
+
+  // An administrator who unlocks does not need the alert about the PIN; the PIN itself does give it.
+  await s.api('PATCH', `devices/${t.id}`, { config: { alertUnlocked: true } });
+  const alerts = () => s.devices.view(t.id).alerts.map((a) => a.msg);
+  const state = async (x) => { t.ws.send(JSON.stringify({ type: 'state', state: { battery: 80, charging: true, ...x } })); await until(() => s.devices.get(t.id).state.unlocked === x.unlocked && !!s.devices.get(t.id).state.unlockedRemotely === !!x.unlockedRemotely, 'state'); };
+  await state({ unlocked: true, unlockedRemotely: true, relockAt: 1 });
+  assert.deepEqual(alerts(), []);
+  await state({ unlocked: false });
+  await state({ unlocked: true });
+  assert.deepEqual(alerts(), ['kiosk unlocked with the PIN']);
+
+  await t.close();
+  assert.equal((await unlock({ minutes: 15 })).status, 409);
+  assert.equal(s.devices.view(t.id).queue.length, 0);
+  await s.stop();
+});
+
 test('apps per profile: install, update and remove by itself, without endless retries', async () => {
   const s = await start();
   s.release('nl.radio', 1);

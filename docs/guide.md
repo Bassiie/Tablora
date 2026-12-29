@@ -77,7 +77,11 @@ still using the app.
   else. They contain all data, APKs, files and the certificate; after restoring on a new server with the same address the tablets
   connect by themselves. The signing key of the app is not in it.
 
-## Unlocking the kiosk without a connection
+## Unlocking the kiosk
 
-Tap the top left corner 7 times (adjustable), enter the PIN and choose **Unlock kiosk**. The PIN is on the tablet itself, so this also
+**Remotely:** choose a time on the page of the tablet, under Kiosk. The kiosk locks again when that time is over, also without a network.
+This needs the permission to change settings. It does not wait in the queue for an offline tablet and is not available through Home
+Assistant. A restart locks the kiosk right away; with **Stay unlocked after a restart** on, the chosen time still counts.
+
+**Without a connection:** tap the top left corner 7 times (adjustable), enter the PIN and choose **Unlock kiosk**. The PIN is on the tablet itself, so this also
 works without a network. After a restart the kiosk is locked again, unless you choose otherwise in the settings.
