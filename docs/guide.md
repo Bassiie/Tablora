@@ -97,6 +97,18 @@ Build with a higher `-VersionCode`, always with the same signing key, and upload
   - **Backup:** a scheduled rollout from a backup only stays if it is still scheduled on the server at that moment. Otherwise it is
     stopped and mentioned in the log, so an old plan never starts unexpectedly.
 
+### If Play Protect blocks an update
+
+On tablets with the Google Play Store, Play Protect can stop an app that it does not know. That includes Tablora, because everybody signs it with a key of
+their own. In a locked kiosk the warning is not visible, so the installation fails after about a minute with `INSTALL_FAILED_VERIFICATION_FAILURE`. This can
+happen again with every update. To install it anyway, somebody has to be at the tablet:
+
+1. Unlock the kiosk, with the PIN or on the page of the tablet.
+2. Start the installation again, under Updates & apps.
+3. Tap **More details** and then **Install anyway** on the tablet. Play Protect ignores taps from the remote screen.
+
+Or connect the tablet over USB with USB debugging on, and run `adb install -r dist/tablora.apk`. So try an update on one tablet first, before you roll it out.
+
 Android's own updates are planned in the profile, under Android updates: a time window, postponing, and a yearly period without updates.
 
 ## Several apps in the kiosk
