@@ -60,6 +60,20 @@ Set **Kiosk shows** to **Menu with several apps**, in the profile under Kiosk, a
 Returning from an app after inactivity needs the permission for the remote screen, because that is how Tablora sees whether someone is
 still using the app.
 
+## Lost or stolen tablet
+
+Administrators can turn on **Lost mode** on the page of a tablet, with a message, a phone number and an alarm if you like. The tablet
+then shows only that, also after a restart. The PIN and earlier unlocks do not work, and it also locks if kiosk mode is off. Ending
+lost mode brings back the previous situation. Remote screen, restart and factory reset keep working.
+
+- **A tablet only locks, changes or unlocks once it has a connection to the server.** The request does not expire. The page shows whether
+  the tablet has confirmed it. Keep the tablet reachable: outside your network it needs a way to your server, such as a VPN.
+- It needs Device Owner, and a version of the app that knows lost mode; the page tells you if the app is too old.
+- It does not protect against a reset through the recovery menu of Android, or against someone who already has access over USB debugging.
+  To erase the data, use **Factory reset**.
+- Restoring a backup also restores which tablets are lost. Check this afterwards.
+- End lost mode, and wait for the tablet to follow, before you delete a tablet from Tablora. Otherwise it stays locked and has to be reset.
+
 ## Offline tablets, diagnostics and compliance
 
 - **Queue:** commands for an offline tablet wait at most 7 days and run once it connects. They can be cancelled on its page.

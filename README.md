@@ -11,6 +11,7 @@ One server in Docker, one app on the tablets, no cloud and no accounts elsewhere
 ## Features
 
 - **Kiosk:** one web page, or a menu with several apps and pages. A PIN unlocks the tablet, also without a network.
+- **Lost mode:** lock a lost tablet with a message, a phone number and an alarm.
 - **Remote control:** watch and operate the screen, show or speak a message, restart, and manage files.
 - **Profiles:** combine several per tablet, for example one for wifi, one for the kiosk and one for apps.
 - **Apps and updates:** install, update, hide and remove apps silently. Update the app itself over the air, in stages if you like, and
