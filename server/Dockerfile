@@ -1,9 +1,19 @@
+# The web UI is built separately, so that React, Material UI and Vite do not end up in the final image.
+FROM node:24-alpine AS web
+WORKDIR /app
+COPY package*.json ./
+RUN npm ci
+COPY vite.config.js ./
+COPY web ./web
+RUN npm run build
+
 FROM node:24-alpine
 WORKDIR /app
 COPY package*.json ./
 RUN npm ci --omit=dev
 COPY src ./src
 COPY public ./public
+COPY --from=web /app/dist ./dist
 ENV NODE_ENV=production DATA_DIR=/data BACKUP_DIR=/backups PORT=8080 HTTPS_PORT=8443
 RUN mkdir /data /backups && chown node:node /data /backups
 VOLUME /data

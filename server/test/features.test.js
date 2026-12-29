@@ -315,11 +315,11 @@ test('languages: choice per user, and every text exists in every language', asyn
   const here = path.join(import.meta.dirname, '..');
   const keys = new Set([...Object.values(PERMISSIONS), ...SCHEMA.flatMap((f) => [f.group, f.label, f.help, ...Object.values(f.options || {})])].filter(Boolean));
   const collect = (dir, re) => {
-    for (const f of fs.readdirSync(path.join(here, dir)).filter((x) => x.endsWith('.js'))) {
+    for (const f of fs.readdirSync(path.join(here, dir), { recursive: true }).filter((x) => /\.jsx?$/.test(x))) {
       for (const m of fs.readFileSync(path.join(here, dir, f), 'utf8').matchAll(re)) keys.add(m[1].replace(/\\(.)/g, '$1'));
     }
   };
-  collect('public', /\b[tT]\('((?:[^'\\\n]|\\.)*)'/g);
+  collect('web/src', /\b(?:t|msg)\('((?:[^'\\\n]|\\.)*)'/g);
   collect('src', /(?:HttpError\(\d+, |\bbad\(|\bfail\(|this\.notify\(|log\(req, |msg: |store\.audit\([\w.]+, |alerts\.event\()'((?:[^'\\\n]|\\.)*)'/g);
   assert.ok(keys.size > 500);
   const slots = (x) => (x.match(/\{\$?\w+\}/g) || []).sort().join();

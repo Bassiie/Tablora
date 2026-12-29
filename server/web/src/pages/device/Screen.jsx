@@ -1,0 +1,70 @@
+import { useEffect, useRef } from 'react';
+import { Box, Button } from '@mui/material';
+import { act } from '../../api.js';
+import { Dim, Page, Row, RunButton } from '../../components/ui.jsx';
+import { t } from '../../i18n.js';
+import { send, watchScreen } from '../../session.js';
+
+const KEYS = { Enter: 'enter', Backspace: 'backspace', Delete: 'delete', Tab: 'tab', Escape: 'back', ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' };
+const pressKey = (key) => send({ type: 'input.key', args: { key } });
+const typeText = (text) => send({ type: 'input.text', args: { text } });
+
+/** Position on the canvas, from 0 to 1. */
+const position = (e) => {
+  const r = e.currentTarget.getBoundingClientRect();
+  const clamp = (v) => Math.min(1, Math.max(0, v));
+  return [clamp((e.clientX - r.left) / r.width), clamp((e.clientY - r.top) / r.height)];
+};
+
+export function Screen({ d }) {
+  const canvas = useRef(null);
+  const touch = useRef(null); // { points, start } while the pointer is down
+  useEffect(() => watchScreen(d.id, async (data) => {
+    const img = await createImageBitmap(new Blob([data], { type: 'image/jpeg' }));
+    const c = canvas.current;
+    if (c) {
+      if (c.width !== img.width || c.height !== img.height) { c.width = img.width; c.height = img.height; }
+      c.getContext('2d').drawImage(img, 0, 0);
+    }
+    img.close();
+  }), [d.id]);
+
+  const down = (e) => {
+    e.currentTarget.setPointerCapture(e.pointerId);
+    e.currentTarget.focus();
+    touch.current = { points: [position(e)], start: e.timeStamp };
+  };
+  const move = (e) => { if (touch.current?.points.length < 200) touch.current.points.push(position(e)); };
+  const up = (e) => {
+    if (!touch.current) return;
+    const { points, start } = touch.current;
+    touch.current = null;
+    points.push(position(e));
+    const [a, b] = [points[0], points.at(-1)];
+    const ms = Math.round(e.timeStamp - start);
+    const moved = points.some((p) => Math.hypot(p[0] - a[0], p[1] - a[1]) > 0.01);
+    if (!moved && ms < 350) send({ type: 'input.tap', args: { x: b[0], y: b[1] } });
+    else send({ type: 'input.path', args: { points: moved ? points : [a], ms: Math.min(5000, Math.max(80, ms)) } });
+  };
+  const key = (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (KEYS[e.key]) pressKey(KEYS[e.key]);
+    else if ([...e.key].length === 1) typeText(e.key);
+    else return;
+    e.preventDefault();
+  };
+  return (
+    <Page>
+      <Row>
+        <Button onClick={() => pressKey('back')}>{t('Back key')}</Button>
+        <Button onClick={() => pressKey('home')}>{t('Home key')}</Button>
+        <Button onClick={() => pressKey('recents')}>{t('Recent apps')}</Button>
+        <RunButton onRun={() => act(d.id, 'screen', { on: true })}>{t('Screen on')}</RunButton>
+        <Dim small>{t('Click, drag or hold. You can type once a text field on the tablet is active.')}</Dim>
+      </Row>
+      <Box component="canvas" ref={canvas} tabIndex={0} width={1280} height={800} aria-label={t('Screen of {name}', { name: d.name })}
+        onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={() => { touch.current = null; }} onKeyDown={key} onPaste={(e) => typeText(e.clipboardData.getData('text'))}
+        sx={{ display: 'block', maxWidth: '100%', maxHeight: '72vh', alignSelf: 'center', bgcolor: '#000', borderRadius: 1, touchAction: 'none', cursor: 'crosshair', '&:focus-visible': { outline: '2px solid', outlineColor: 'primary.main', outlineOffset: 2 } }} />
+    </Page>
+  );
+}

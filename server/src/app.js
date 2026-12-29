@@ -27,8 +27,8 @@ import { History } from './history.js';
 import { LANGUAGES, translate } from './i18n.js';
 import { HomeAssistant, testMqtt } from './mqtt.js';
 import { forwardedHttps, fromLocalNetwork } from './network.js';
+import { csp, webui } from './webui.js';
 
-const PUBLIC = path.join(import.meta.dirname, '..', 'public');
 const TRANSFER_WAIT = 20000;
 const TRANSFER_MAX = 60 * 60 * 1000;
 const INPUTS = new Set(['input.tap', 'input.path', 'input.key', 'input.text']);
@@ -72,7 +72,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
       'X-Content-Type-Options': 'nosniff',
       'X-Frame-Options': 'DENY',
       'Referrer-Policy': 'no-referrer',
-      'Content-Security-Policy': "default-src 'self'; img-src 'self' blob: data:; connect-src 'self' ws: wss:; frame-ancestors 'none'",
+      'Content-Security-Policy': csp(),
     });
     next();
   });
@@ -85,7 +85,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     const host = req.hostname?.includes(':') && !req.hostname.startsWith('[') ? `[${req.hostname}]` : req.hostname;
     res.redirect(302, `https://${host}:${httpsPort}${req.originalUrl}`);
   });
-  app.use(express.static(PUBLIC));
+  app.use(webui());
   const json = express.json({ limit: '256kb' });
 
   // ---------- tablet side ----------

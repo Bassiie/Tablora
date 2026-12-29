@@ -126,15 +126,20 @@ Found a vulnerability? Please report it privately to the maintainer instead of o
 | Folder | Contents |
 |---|---|
 | `android/` | Kotlin app (Device Owner): kiosk, browser, remote control, files, updates |
-| `server/` | Node server with the web UI (plain JavaScript, no build step), MQTT and a JSON file as database |
+| `server/` | Node server with MQTT and a JSON file as database |
+| `server/web/` | Web UI, made with React and [Material UI](https://mui.com/material-ui/) and built with Vite |
 | `scripts/` | Create a key, build the app, set up a tablet over USB |
 
 ```
 cd server
 npm install
 npm test
+npm run build  # builds the web UI into server/dist
 npm start      # https://localhost:8443, data in server/data
 ```
+
+To work on the web UI, keep the server running and start `npm run dev` in a second terminal. That page updates by itself after every change
+and passes requests on to the server; set `TABLORA_URL` if that is not `https://localhost:8443`.
 
 Texts of the web UI are in `server/public/i18n/`, with the English text as key; the tests check that no translation is missing. Texts of
 the app are in `android/app/src/main/res/values*/`.

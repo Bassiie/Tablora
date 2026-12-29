@@ -1,0 +1,77 @@
+import { Box, Button, Stack, Tab, Tabs, Typography } from '@mui/material';
+import { act, api } from '../../api.js';
+import { Dim, Dot, Note, Page, RunButton, Row } from '../../components/ui.jsx';
+import { msg, t, when } from '../../i18n.js';
+import { may, useDb, useRoute } from '../../store.js';
+import { Apps } from './Apps.jsx';
+import { Config } from './Config.jsx';
+import { Diagnostics } from './Diagnostics.jsx';
+import { Files } from './Files.jsx';
+import { Overview } from './Overview.jsx';
+import { Screen } from './Screen.jsx';
+
+/** Names for commands in the queue. */
+const COMMANDS = {
+  message: msg('Show message'), loadUrl: msg('Open page'), clearWebData: msg('Clear website data'), relock: msg('Lock again'), volume: msg('Volume'), brightness: msg('Brightness'),
+  'apps.uninstall': msg('Uninstall app'), install: msg('Install app'), reboot: msg('Restart'), wipe: msg('Factory reset'),
+};
+
+const NoteButton = (props) => <RunButton size="small" color="inherit" variant="text" {...props} />;
+
+function Head({ d }) {
+  const db = useDb();
+  const up = d.online;
+  const config = may(db, 'config');
+  return (
+    <Stack spacing={1}>
+      <Row between>
+        <Typography variant="h5" component="h1" sx={{ display: 'flex', alignItems: 'center', overflowWrap: 'anywhere' }}><Dot on={up} />{d.name}</Typography>
+        <Dim>{up ? t('Online') : t('Offline, last seen {time}', { time: when(d.lastSeen) })}</Dim>
+      </Row>
+      {d.install && <Note>{t(d.install.msg, d.install.params)}</Note>}
+      {d.alerts.map((a, i) => <Note key={i} severity="error">{t(a.msg ?? a.text, a.params)} ({t('since {time}', { time: when(a.at) })})</Note>)}
+      {d.compliance?.length > 0 && (
+        <Note severity="error" action={up && config && <NoteButton ok={t('Checked')} onRun={() => api('POST', `devices/${d.id}/sync`)}>{t('Check again')}</NoteButton>}>
+          {t('Not compliant:')} {d.compliance.map((c) => t(c.msg, c.params)).join('; ')}
+        </Note>
+      )}
+      {d.queue.map((q) => (
+        <Note key={q.id} action={<NoteButton ok={t('Cancelled')} onRun={() => api('DELETE', `devices/${d.id}/queue/${q.id}`)}>{t('Cancel')}</NoteButton>}>
+          {t('In the queue:')} {t(COMMANDS[q.action] || q.action)}{q.package ? ` ${q.package}` : ''}, {q.by}, {when(q.at)}
+        </Note>
+      ))}
+      {up && d.state.motionError && <Note severity="warning">{t('Motion detection does not work:')} {t(d.state.motionError)}</Note>}
+      {up && d.state.proximityError && <Note severity="warning">{t('Turning the screen on by proximity does not work:')} {t(d.state.proximityError)}</Note>}
+      {up && d.secure === false && db.me.admin && db.httpsUrl && (
+        <Note severity="warning" action={<NoteButton ok={t('The tablet is moving')} onRun={() => api('POST', `devices/${d.id}/move`)}>{t('Move to https')}</NoteButton>}>{t('This tablet still uses unencrypted http.')}</Note>
+      )}
+      {up && !d.info.deviceOwner && <Note severity="warning">{t('The app is not Device Owner. Kiosk mode and silent updates do not fully work now.')}</Note>}
+      {up && !d.info.remote && <Note severity="warning">{t('The accessibility service is off, so the remote screen does not work. Turn it on in the Android settings under Accessibility, or from the admin menu after unlocking.')}</Note>}
+      {up && d.state.setupDone === false && <Note severity="warning">{t('Permissions still have to be granted on the tablet. Kiosk mode starts after that.')}</Note>}
+      {up && d.state.unlocked && (
+        <Note severity="warning" action={config && <NoteButton ok={t('Locked')} onRun={() => act(d.id, 'relock')}>{t('Lock again')}</NoteButton>}>{t('The kiosk was unlocked on the tablet with the PIN.')}</Note>
+      )}
+    </Stack>
+  );
+}
+
+export function Device() {
+  const db = useDb();
+  const [, id, wanted] = useRoute();
+  const d = db.devices.find((x) => x.id === id);
+  if (!d) return <Page><Typography>{t('This tablet no longer exists.')}</Typography><Box><Button href="#/">{t('Tablets')}</Button></Box></Page>;
+  const tabs = [
+    ['overview', t('Overview'), null, Overview], ['screen', t('Screen'), 'remote', Screen], ['files', t('Files'), 'files', Files],
+    ['apps', t('Apps'), 'apps', Apps], ['diagnostics', t('Diagnostics'), null, Diagnostics], ['settings', t('Settings'), 'config', Config],
+  ].filter(([, , need]) => !need || may(db, need));
+  const [tab, , , Shown] = tabs.find(([k]) => k === wanted) || tabs[0];
+  return (
+    <Page>
+      <Head d={d} />
+      <Box component="nav" sx={{ borderBottom: 1, borderColor: 'divider' }}>
+        <Tabs value={tab} variant="scrollable" allowScrollButtonsMobile>{tabs.map(([k, label]) => <Tab key={k} value={k} label={label} component="a" href={`#/device/${d.id}/${k}`} />)}</Tabs>
+      </Box>
+      <Shown key={d.id} d={d} />
+    </Page>
+  );
+}

@@ -1,0 +1,75 @@
+import { useState } from 'react';
+import { Box, Slider, Typography } from '@mui/material';
+import { act, api, run } from '../../api.js';
+import { Facts, Field, Row, RunButton, Section } from '../../components/ui.jsx';
+import { size, t, when } from '../../i18n.js';
+import { may, useDb } from '../../store.js';
+
+function Status({ d }) {
+  const s = d.state, i = d.info;
+  const yes = (v) => (v ? t('Yes') : t('No'));
+  const free = (a, b) => b && t('{free} of {total}', { free: size(a), total: size(b) });
+  const rows = [
+    [t('Battery'), s.battery != null && `${s.battery}%${s.charging ? `, ${t('charging')}` : ''}`],
+    [t('Screen'), s.screen != null && (s.screen ? t('On') : t('Off'))],
+    [t('Kiosk'), s.locked != null && (s.locked ? t('Locked') : t('Not locked'))],
+    [t('Motion'), d.config?.motionEnabled && !s.motionError && yes(s.motion)],
+    [t('Proximity'), d.config?.proximityWake && !s.proximityError && yes(s.near)],
+    [t('Proximity sensor'), i.proximity != null && (i.proximity ? t('Present') : t('Not present'))],
+    [t('Connection'), d.secure != null && (d.secure ? t('Encrypted (https)') : t('Unencrypted (http)'))],
+    [t('Page'), s.currentUrl], [t('IP address'), s.ip], [t('Wifi'), s.wifiRssi > -127 && s.wifiRssi && `${s.wifiRssi} dBm`],
+    [t('Free storage'), free(s.storageFree, s.storageTotal)], [t('Free memory'), free(s.ramFree, s.ramTotal)],
+    [t('Device'), `${i.manufacturer || ''} ${i.model || ''}`.trim()], [t('Android'), i.android], [t('Security patch'), i.patch],
+    [t('Android update'), s.pendingUpdate && t('Waiting since {time}', { time: when(s.pendingUpdate) })],
+    [t('WebView'), i.webview], [t('MDM app'), i.versionName],
+    [t('Compliance'), d.compliance && (d.compliance.length ? t('Not compliant') : t('Compliant'))],
+    [t('Profile items checked'), d.sync && when(d.sync.at)],
+  ];
+  return <Facts rows={rows.filter((r) => r[1])} />;
+}
+
+/** Follows the tablet, except while it is being dragged. */
+function Level({ d, name, label }) {
+  const [dragged, setDragged] = useState(null);
+  const send = async (_, value) => {
+    await run(() => act(d.id, name, { value }));
+    setDragged(null);
+  };
+  return (
+    <Box>
+      <Typography variant="body2" color="textSecondary">{label}</Typography>
+      <Box sx={{ px: 1 }}><Slider aria-label={label} min={0} max={100} valueLabelDisplay="auto" value={dragged ?? d.state[name] ?? 50} onChange={(_, v) => setDragged(v)} onChangeCommitted={send} /></Box>
+    </Box>
+  );
+}
+
+export function Overview({ d }) {
+  const db = useDb();
+  const [text, setText] = useState('');
+  const button = (label, action, args) => <RunButton onRun={() => act(d.id, action, args)}>{label}</RunButton>;
+  return (
+    <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(320px, 100%), 1fr))', gap: 2, alignItems: 'start' }}>
+      <Section title={t('Status')}>
+        <Status d={d} />
+        {d.update && may(db, 'apps') && <Box><RunButton variant="contained" ok={t('Update sent')} onRun={() => api('POST', `devices/${d.id}/install/${d.update.id}`)}>{t('Update to {version}', { version: d.update.versionName })}</RunButton></Box>}
+      </Section>
+      {may(db, 'control') && (
+        <Section title={t('Control')}>
+          <Row>{button(t('Screen on'), 'screen', { on: true })}{button(t('Screen off'), 'screen', { on: false })}{button(t('To start screen'), 'home')}{button(t('Reload page'), 'reload')}</Row>
+          <Level d={d} name="brightness" label={t('Brightness')} />
+          <Level d={d} name="volume" label={t('Volume')} />
+          <Box><RunButton danger confirm={t('Restart {name} now?', { name: d.name })} ok={t('Tablet is restarting')} onRun={() => act(d.id, 'reboot')}>{t('Restart tablet')}</RunButton></Box>
+        </Section>
+      )}
+      {may(db, 'control') && (
+        <Section title={t('Message')}>
+          <Field label={t('Text')} value={text} onChange={(e) => setText(e.target.value)} htmlInput={{ maxLength: 1000 }} />
+          <Row>
+            <RunButton ok={t('Sent')} onRun={() => act(d.id, 'message', { text })}>{t('Show')}</RunButton>
+            <RunButton ok={t('Sent')} onRun={() => act(d.id, 'speak', { text })}>{t('Speak')}</RunButton>
+          </Row>
+        </Section>
+      )}
+    </Box>
+  );
+}

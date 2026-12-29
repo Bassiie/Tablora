@@ -1,0 +1,44 @@
+import { useRef } from 'react';
+import { Box, Link, List, ListItem, ListItemText, Typography } from '@mui/material';
+import ArrowDownward from '@mui/icons-material/ArrowDownward';
+import ArrowUpward from '@mui/icons-material/ArrowUpward';
+import Close from '@mui/icons-material/Close';
+import { t } from '../i18n.js';
+import { useDb } from '../store.js';
+import { Dim, Field, IconAction } from './ui.jsx';
+
+/** Ordered list of profiles, highest priority first. */
+export function ProfilePicker({ ids, onChange }) {
+  const db = useDb();
+  const box = useRef(null);
+  const rest = db.profiles.filter((p) => !ids.includes(p.id));
+  const move = (id, step) => {
+    const next = ids.filter((x) => x !== id);
+    next.splice(ids.indexOf(id) + step, 0, id);
+    onChange(next);
+    // The button at the end of the list is disabled now; keep the keyboard focus on the same profile.
+    setTimeout(() => {
+      if (box.current && !box.current.contains(document.activeElement)) box.current.querySelector(`[data-id="${CSS.escape(id)}"] button:enabled`)?.focus();
+    });
+  };
+  return (
+    <Box ref={box}>
+      <Typography variant="body2" color="textSecondary">{t('Profiles')}</Typography>
+      <List dense disablePadding sx={{ mb: 1 }}>
+        {ids.map((id, i) => {
+          const name = db.profiles.find((p) => p.id === id)?.name || '';
+          return (
+            <ListItem key={id} data-id={id} divider disableGutters>
+              <ListItemText primary={db.me.admin ? <Link href={`#/profiles/${id}`}>{name}</Link> : name} />
+              <IconAction icon={ArrowUpward} label={t('Move {name} up', { name })} disabled={!i} onClick={() => move(id, -1)} />
+              <IconAction icon={ArrowDownward} label={t('Move {name} down', { name })} disabled={i === ids.length - 1} onClick={() => move(id, 1)} />
+              <IconAction icon={Close} label={t('Remove {name}', { name })} disabled={ids.length === 1} onClick={() => onChange(ids.filter((x) => x !== id))} />
+            </ListItem>
+          );
+        })}
+      </List>
+      {rest.length > 0 && <Field label={t('Add profile')} hideLabel value="" onChange={(e) => e.target.value && onChange([e.target.value, ...ids])} options={[['', `${t('Add profile')}…`], ...rest.map((p) => [p.id, p.name])]} />}
+      <Dim small sx={{ mt: 1 }}>{t('Profiles are combined. If two set the same thing, the highest one wins; lists of apps, files, wifi networks and certificates are added together.')}</Dim>
+    </Box>
+  );
+}
