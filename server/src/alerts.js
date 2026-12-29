@@ -11,6 +11,12 @@ const LATE = 5 * MIN;
 const WEBHOOK_WAIT = 15_000;
 const NON_COMPLIANT_AFTER = 10 * MIN;
 
+/** The kinds of problems, with the setting of the tablet that turns each of them on. */
+export const PROBLEMS = {
+  offline: 'alertOfflineMin', battery: 'alertBatteryLow', unplugged: 'alertUnpluggedMin', temp: 'alertBatteryTemp', storage: 'alertStorageFree',
+  compliance: 'alertCompliance', unlocked: 'alertUnlocked', update: 'alertUpdateFailed',
+};
+
 /** One way to send alerts, with a queue of its own. Messages are kept until they are sent, for a day at most. */
 class Channel {
   /** `name` is the group in the settings, `box` the place of the queue in the database. */
@@ -187,6 +193,7 @@ export class Alerts {
     delete this.active[id]?.[key];
     this.store.save();
     this.devices.emit('alerts', id);
+    this.devices.emit('problem', id, key);
   }
 
   set(id, key, on, msg, params) {
@@ -202,6 +209,7 @@ export class Alerts {
     }
     this.store.save();
     this.devices.emit('alerts', id);
+    this.devices.emit('problem', id, key);
   }
 
   check(id, now = Date.now()) {

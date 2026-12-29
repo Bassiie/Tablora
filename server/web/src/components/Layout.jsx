@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { AppBar, Box, Button, Drawer, IconButton, List, ListItem, ListItemButton, ListItemIcon, ListItemText, Menu, MenuItem, Toolbar, Tooltip, Typography } from '@mui/material';
 import AccountCircle from '@mui/icons-material/AccountCircle';
 import Add from '@mui/icons-material/AddCircleOutlined';
+import Bolt from '@mui/icons-material/BoltOutlined';
 import Apps from '@mui/icons-material/SystemUpdate';
 import Fact from '@mui/icons-material/FactCheck';
 import Folder from '@mui/icons-material/FolderOutlined';
@@ -68,6 +69,7 @@ function Navigation({ onClick }) {
     ['apps', t('Updates & apps'), Apps, may(db, 'apps')],
     ['profiles', t('Profiles'), Layers, admin],
     ['groups', t('Groups'), Folder, admin],
+    ['workflows', t('Workflows'), Bolt, admin],
     ['add', t('Add tablet'), Add, admin],
     ['users', t('Users'), People, admin],
     ['log', t('Log'), History, admin],
