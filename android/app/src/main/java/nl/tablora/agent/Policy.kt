@@ -11,7 +11,9 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.hardware.display.DisplayManager
+import android.net.Uri
 import android.os.Build
+import android.os.UserHandle
 import android.os.UserManager
 import android.provider.Settings
 import android.util.Log
@@ -23,6 +25,9 @@ import java.util.TimeZone
 
 class AdminReceiver : DeviceAdminReceiver() {
     override fun onProfileProvisioningComplete(context: Context, intent: Intent) = Setup.provision(context, Setup.extras(intent))
+    override fun onPasswordChanged(context: Context, intent: Intent, user: UserHandle) { MdmService.instance?.stateSoon() }
+    /** Without this an app in the kiosk could not get a certificate: the screen of Android to choose one is not allowed there. */
+    override fun onChoosePrivateKeyAlias(context: Context, intent: Intent, uid: Int, uri: Uri?, alias: String?) = Certificates.choose(Certificates.names, alias)
 }
 
 /** Everything that goes through Device Owner. */
@@ -73,6 +78,7 @@ object Policy {
         }
         dpm.setKeyguardDisabled(admin, kiosk)
         dpm.setStatusBarDisabled(admin, kiosk && (lost || !Prefs.showStatusBar))
+        ScreenLock.sync(ctx)
         NetworkPolicy.sync(ctx)
         device(ctx, dpm, admin)
         Protection.apply(ctx)
@@ -231,10 +237,13 @@ object Policy {
         // Undo all restrictions first, otherwise they stay behind without an administrator.
         Prefs.setLost(null)
         Prefs.network = JSONObject()
+        Prefs.lockCodeSet = false
         Prefs.config = JSONObject().put("url", Prefs.url).put("pin", Prefs.pin)
         apply(ctx)
         AppPolicy.apply(ctx)
         AndroidSettings.apply(ctx)
+        Certificates.release(ctx)
+        try { ScreenLock.forget(ctx) } catch (e: Exception) { Log.w(TAG, "Removing the token for the lock code failed: ${e.message}") }
         dpm(ctx).setUserControlDisabledPackages(admin(ctx), emptyList())
         dpm(ctx).clearDeviceOwnerApp(ctx.packageName)
         Log.i(TAG, "Device Owner was given up")

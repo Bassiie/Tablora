@@ -41,4 +41,6 @@
     <string name="lost_call">Llame al %1$s</string>
     <string name="messages">Mensajes</string>
     <string name="message_title">Mensaje del administrador</string>
+    <string name="lock_needed">Esta tableta necesita un código de bloqueo</string>
+    <string name="lock_needed_tap">Toca para elegir uno</string>
 </resources>

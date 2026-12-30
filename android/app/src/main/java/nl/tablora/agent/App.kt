@@ -117,6 +117,16 @@ object Prefs {
         get() = sp.getBoolean("locationSwitched", false)
         set(v) { sp.edit().putBoolean("locationSwitched", v).commit() }
 
+    /** For changing the lock code, encrypted; see [ScreenLock]. */
+    var lockToken
+        get() = str("lockToken")
+        set(v) { sp.edit().putString("lockToken", v).commit() }
+
+    /** The lock code came from the server and was not removed from there. */
+    var lockCodeSet
+        get() = sp.getBoolean("lockCodeSet", false)
+        set(v) { if (v != lockCodeSet) sp.edit().putBoolean("lockCodeSet", v).commit() }
+
     // ---------- lost mode ----------
     @Volatile private var lostCache: LostInfo? = null
 
@@ -237,6 +247,14 @@ object Prefs {
     val screenOffAt get() = config.optString("screenOffAt")
     val orientation get() = config.optString("orientation", "auto")
     val autoBrightness get() = config.optBoolean("autoBrightness")
+
+    val lockComplexity get() = config.optString("lockComplexity", "none")
+    val lockTimeoutSec get() = config.optLong("lockTimeoutSec")
+    val lockWipeFails get() = config.optInt("lockWipeFails")
+    val lockNoCamera get() = config.optBoolean("lockNoCamera")
+    val lockNoNotifications get() = config.optBoolean("lockNoNotifications")
+    val lockNoBiometrics get() = config.optBoolean("lockNoBiometrics")
+    val lockNoTrust get() = config.optBoolean("lockNoTrust")
 
     val motionEnabled get() = config.optBoolean("motionEnabled")
     val motionWake get() = config.optBoolean("motionWake", true)

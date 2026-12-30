@@ -27,7 +27,7 @@ object Sync {
         return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
-    private class Problems {
+    class Problems {
         val list = JSONArray()
         /** English template with parameters; the admin page translates it. */
         fun add(msg: String, vararg params: Pair<String, String>) {
@@ -48,14 +48,16 @@ object Sync {
         val managed = Prefs.managed
         val certs = want.optJSONArray("certs").objects()
         val wifi = want.optJSONArray("wifi").objects()
+        val clientCerts = want.optJSONArray("clientCerts").objects()
         val files = want.optJSONArray("files").objects()
         val scripts = want.optJSONArray("scripts").objects()
         try {
             if (Policy.isOwner(ctx)) {
                 certificates(ctx, certs, managed.group("certs"), problems)
+                Certificates.sync(ctx, clientCerts, managed.group("clientCerts"), problems)
                 networks(ctx, wifi, managed.group("wifi"), problems)
                 AppPolicy.apply(ctx, problems::add)
-            } else if (certs.isNotEmpty() || wifi.isNotEmpty() || AppPolicy.wanted) problems.add("The app is not Device Owner")
+            } else if (certs.isNotEmpty() || wifi.isNotEmpty() || clientCerts.isNotEmpty() || AppPolicy.wanted) problems.add("The app is not Device Owner")
             AndroidSettings.apply(ctx, problems::add)
             if (files.isNotEmpty() || managed.group("files").length() > 0) {
                 if (Environment.isExternalStorageManager()) files(ctx, files, managed.group("files"), problems, fetch)
@@ -90,6 +92,7 @@ object Sync {
         val wifi = ctx.applicationContext.getSystemService(WifiManager::class.java)
         val present = wifi.callerConfiguredNetworks.associateBy { it.SSID.trim('"') }
         for (w in want) {
+            if (w.optBoolean("withheld")) continue
             val ssid = w.getString("ssid")
             problems.guard("Wifi $ssid") {
                 val hash = MessageDigest.getInstance("SHA-256").digest(w.toString().toByteArray()).joinToString("") { "%02x".format(it) }
@@ -100,11 +103,13 @@ object Sync {
                     setSecurityParams(
                         when (w.getString("security")) {
                             "open" -> WifiConfiguration.SECURITY_TYPE_OPEN
+                            "enterprise" -> WifiConfiguration.SECURITY_TYPE_EAP
                             "wpa3" -> WifiConfiguration.SECURITY_TYPE_SAE
                             else -> WifiConfiguration.SECURITY_TYPE_PSK
                         },
                     )
-                    if (w.getString("security") != "open") preSharedKey = "\"${w.getString("password")}\""
+                    if (w.getString("security") == "enterprise") Certificates.login(w, enterpriseConfig)
+                    else if (w.getString("security") != "open") preSharedKey = "\"${w.getString("password")}\""
                 }
                 val r = wifi.addNetworkPrivileged(config)
                 check(r.statusCode == WifiManager.AddNetworkResult.STATUS_SUCCESS) { "Android refused the network (code ${r.statusCode})" }

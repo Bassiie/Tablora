@@ -31,6 +31,7 @@ import { Reports } from './reports.js';
 import { Scripts } from './scripts.js';
 import { Workflows } from './workflows.js';
 import { Areas } from './areas.js';
+import { checkLockAction } from './screenLock.js';
 import { Attestation } from './attestation.js';
 import { LANGUAGES, translate } from './i18n.js';
 import { COMMANDS, HomeAssistant, testMqtt } from './mqtt.js';
@@ -390,6 +391,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
       delete v.overrides;
       delete v.base;
       delete v.from;
+      delete v.clientCerts;
     }
     if (!can(user, id, 'control')) delete v.messages;
     v.metrics = metrics.of(id);
@@ -893,6 +895,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     if (permission === 'admin' && !req.user.admin) throw new HttpError(403, 'Administrators only');
     if (permission === 'admin') mustBeRecent(req);
     if (action === 'releaseOwner' && d.lost) throw new HttpError(409, 'End lost mode first');
+    if (action.startsWith('lock.')) checkLockAction(d, devices.config(d), action);
     const duration = action === 'unlock' && Number.isInteger(req.body?.minutes) && `${req.body.minutes} min`;
     const target = [d.name, req.body?.path || req.body?.package || duration].filter(Boolean).join(', ');
     const message = action === 'message' && devices.messages.add(d.id, actionArgs(action, req.body), req.user.username);
@@ -1093,6 +1096,19 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     else if (q && !req.user.admin) throw new HttpError(403, 'Administrators only');
     log(req, 'Command cancelled: {command}', d.name, { command: queue.remove(d.id, req.params.item).action });
     res.json({ ok: true });
+  });
+  /** The certificate of one tablet; the private key goes in, but never out again. */
+  app.put('/api/devices/:id/certificates', recent, json, (req, res) => {
+    const d = allow(req, 'config');
+    const { name } = resources.addClientCert(d.id, req.body || {});
+    log(req, 'Added client certificate', [d.name, name].join(', '));
+    res.json(deviceView(req.user, d.id));
+  });
+  app.delete('/api/devices/:id/certificates/:name', (req, res) => {
+    const d = allow(req, 'config');
+    resources.removeClientCert(d.id, req.params.name);
+    log(req, 'Removed client certificate', [d.name, req.params.name].join(', '));
+    res.json(deviceView(req.user, d.id));
   });
   app.post('/api/devices/:id/sync', async (req, res) => {
     const d = allow(req, 'config');

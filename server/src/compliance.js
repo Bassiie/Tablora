@@ -49,13 +49,17 @@ export function compliance(d, c, store, online, profileIds = d.profileIds, now =
     if (usesAppPolicy(c) && !info.features?.includes('appPolicy')) fail('The MDM app is too old for app permissions and app settings');
     else if (c.appSettings.some(isNested) && !info.features?.includes('nestedSettings')) fail('The MDM app is too old for settings of apps that consist of several parts');
     for (const x of d.sync?.problems || []) fail(x.msg, x.params);
-    for (const x of readProblems(state.policyProblems)) fail(x.msg, x.params);
+    for (const x of [...readProblems(state.policyProblems), ...readProblems(state.lockProblems)]) fail(x.msg, x.params);
     if (info.features?.includes('network')) for (const x of readProblems(state.networkProblems)) fail(x.msg, x.params);
     else if (SCHEMA.some((f) => f.group === 'Network' && !isDeepStrictEqual(c[f.key], f.def))) fail('The MDM app is too old for the settings under Network. Update the app.');
   }
   if (c.complyKiosk && c.kiosk && state.locked === false) fail('The kiosk is not locked');
   if (c.complySecure && d.secure === false) fail('The connection is not encrypted');
   if (c.complyDebugging && info.adb) fail('USB debugging is on');
+  if (c.complyLock && c.lockComplexity !== 'none') {
+    if (!info.features?.includes('screenLock')) fail('The MDM app is too old for the settings under Screen lock. Update the app.');
+    else if (state.lockSufficient === false) fail('The lock code is missing or too simple');
+  }
   if (c.complyAuthentic) authentic(d, fail, now);
   if (c.complyMinSdk !== 'any' && info.sdk && info.sdk < Number(c.complyMinSdk.slice(3))) fail('Android version is too old: {have}', { have: info.android });
   if (c.complyPatchDays && info.patch && now - Date.parse(info.patch) > c.complyPatchDays * DAY) fail('Security patch is too old: {date}', { date: info.patch });

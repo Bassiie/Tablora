@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Box, Slider, Typography } from '@mui/material';
 import { act, api, run } from '../../api.js';
+import { ScreenLock } from '../../components/ScreenLock.jsx';
 import { Facts, Field, Row, RunButton, Section } from '../../components/ui.jsx';
 import { msg, size, t, when } from '../../i18n.js';
 import { may, useDb } from '../../store.js';
@@ -27,6 +28,7 @@ function Status({ d }) {
     [t('Battery'), s.battery != null && `${s.battery}%${s.charging ? `, ${t('charging')}` : ''}`],
     [t('Screen'), s.screen != null && (s.screen ? t('On') : t('Off'))],
     [t('Kiosk'), s.locked != null && (s.locked ? t('Locked') : t('Not locked'))],
+    [t('Lock code'), s.lockSecure != null && (!s.lockSecure ? t('None') : s.lockSufficient === false ? t('Too simple') : t('Set'))],
     [t('Motion'), d.config?.motionEnabled && !s.motionError && yes(s.motion)],
     [t('Proximity'), d.config?.proximityWake && !s.proximityError && yes(s.near)],
     [t('Proximity sensor'), i.proximity != null && (i.proximity ? t('Present') : t('Not present'))],
@@ -89,10 +91,11 @@ export function Overview({ d }) {
           <Row>{button(t('Screen on'), 'screen', { on: true })}{button(t('Screen off'), 'screen', { on: false })}{button(t('To start screen'), 'home')}{button(t('Reload page'), 'reload')}</Row>
           <Level d={d} name="brightness" label={t('Brightness')} />
           <Level d={d} name="volume" label={t('Volume')} />
-          <Box><RunButton danger confirm={t('Restart {name} now?', { name: d.name })} ok={t('Tablet is restarting')} onRun={() => act(d.id, 'reboot')}>{t('Restart tablet')}</RunButton></Box>
+          <Box><RunButton danger confirm={d.state.lockSecure ? t('Restart {name} now? It has a lock code, so it stays offline until somebody enters that on the tablet.', { name: d.name }) : t('Restart {name} now?', { name: d.name })} ok={t('Tablet is restarting')} onRun={() => act(d.id, 'reboot')}>{t('Restart tablet')}</RunButton></Box>
         </Section>
       )}
       {may(db, 'config') && d.config?.kiosk && <Unlock d={d} />}
+      {may(db, 'control') && d.info.features?.includes('screenLock') && <ScreenLock d={d} admin={db.me.admin} />}
       {may(db, 'control') && <Messages d={d} />}
       <Authenticity d={d} />
       {db.me.admin && <Lost key={d.lost?.at} d={d} />}

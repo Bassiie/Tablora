@@ -41,4 +41,6 @@
     <string name="lost_call">Bel alstublieft %1$s</string>
     <string name="messages">Berichten</string>
     <string name="message_title">Bericht van de beheerder</string>
+    <string name="lock_needed">Deze tablet heeft een toegangscode nodig</string>
+    <string name="lock_needed_tap">Tik om er een te kiezen</string>
 </resources>
