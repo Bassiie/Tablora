@@ -96,6 +96,18 @@ function load(db, vault) {
   return data;
 }
 
+/** The users in a database that another server keeps up to date. */
+export function readUsers(file, vault) {
+  const db = new DatabaseSync(file, { readOnly: true });
+  try {
+    db.exec('PRAGMA trusted_schema = OFF; PRAGMA busy_timeout = 5000');
+    const { users, roles } = load(db, vault);
+    return { users, roles };
+  } finally {
+    db.close();
+  }
+}
+
 /** The ids of the tablets in a database that is not in use. They are readable without the key. */
 export function deviceIds(file) {
   const db = new DatabaseSync(file, { readOnly: true });
@@ -280,6 +292,8 @@ export class Database {
   }
 
   close() {
-    if (this.db.isOpen) this.db.close();
+    if (!this.db.isOpen) return;
+    this.onClose?.();
+    this.db.close();
   }
 }
