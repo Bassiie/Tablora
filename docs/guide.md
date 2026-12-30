@@ -93,9 +93,9 @@ forged afterwards, so recording them now is of no use.
 - **Groups** bring tablets together, for example per floor. A tablet can be in several. Under Tablets you can filter by group and then select
   everything that is shown. A user can get access to a group instead of separate tablets: access then follows the tablets that are put
   into the group or taken out of it, right away. That is why only administrators change groups. Settings come
-  from profiles, which can be assigned to a group.
+  from profiles, which can be assigned to a group. A group can also [fill itself](#groups-that-fill-themselves).
 - **Confirming:** ten minutes after logging in, the server asks for your password again (or a code from your authenticator app, or your passkey) for erasing a tablet,
-  scripts, workflows, profiles, uploading apps, enrollment codes, moving a tablet, backups, users and the settings of the server. So an open browser is not enough to do the most harm.
+  scripts, workflows, profiles, uploading apps, enrollment codes, moving a tablet, backups, users, [API tokens](#api-for-other-systems) and the settings of the server. So an open browser is not enough to do the most harm.
 - **Failed logins** are in the log, and too many of them give an alert. After 8 failures an address has to wait for 5 minutes, and after 20 failures a
   user name for 15 minutes, wherever they come from. Somebody who keeps guessing does not lock you out of a browser in which you logged in before.
 - **Passkeys:** under your user name, **Account**, you can add a passkey, on a phone, a computer or a security key. You then log in with a fingerprint, face or PIN instead of your password
@@ -108,6 +108,23 @@ forged afterwards, so recording them now is of no use.
   names in Home Assistant is set under Settings. Texts on the tablet itself follow the language of Android.
   The texts are in `server/public/i18n/`; the English text is the key. A new file there needs an entry in `LANGUAGES` in
   `web/src/i18n.js`.
+
+## Groups that fill themselves
+
+Choose **By rules** on the page of a group. Tablets then join and leave by themselves, and with that get or lose the profiles, workflows, areas and so on of the group.
+
+- **Rules** are about the model, the manufacturer, the name in Tablora, the version of Android, the age of the security patch, the version of the MDM app or an installed
+  app. Choose whether all rules have to fit, or at least one. While you edit, you see which tablets fit now.
+- **Versions:** "is 8" also fits 8.1. A tablet that did not report something yet does not fit. There is no "is not".
+- **When:** after a tablet connects or reports something new, after renaming it, after changing the rules, and every minute for the age of the security patch. An offline
+  tablet keeps the last known values, and gets its other settings once it connects. A tablet only gets its settings again if its profiles really change.
+- **By hand** you cannot add or take out tablets, and an enrollment code cannot contain such a group. If you change the group back to one by hand, it keeps the tablets that it has.
+- **Installed app:** apps that came with the tablet only count if they were updated or are in a profile, as under [Reports](#reports).
+- **If profiles contradict each other** on a tablet that joins or leaves, that tablet stays as it was for that group. The Groups page and the log show why, and it is tried again every minute.
+- **Going in and out:** a profile of the group can change what a rule is about, for example by removing the app. After joining 5 times within an hour, the tablet stays out for a while.
+- **Be careful with access and secrets.** The rules rely on what a tablet says about itself, and somebody who controls a tablet can change that, also its name when it is
+  enrolled. The tablet then gets the profiles of the group, with for example wifi passwords, and the users and API tokens with access to the group get access to the tablet. Choose tablets by
+  hand where that matters. Users who are not administrators cannot give a tablet a name with which it would change groups. Users who may install apps can influence a rule about an app.
 
 ## The table of tablets
 
@@ -573,6 +590,55 @@ The fields in JSON:
 - **Addresses in your own network are allowed** on purpose, because Home Assistant and ntfy often run there. Only administrators can set the
   address. Redirects are not followed.
 - The token is not shown again after saving. The address is visible to administrators. Backups contain both, so encrypt them.
+
+## API for other systems
+
+Another system, such as a script or a planning tool, can use Tablora with an **API token**. Administrators make them under **Users > API tokens**, with a name, permissions or a
+role, all tablets or only some tablets and groups, and how long it is valid. The token is shown once. The server only keeps a hash of it.
+
+- **What a token can do:** the same as a user with those permissions, on those tablets. Without permissions it can only view. Everything for administrators is refused, such as users,
+  tokens, settings, backups, groups, scripts and erasing a tablet, and so is everything that asks for your password again. Tokens also work if two-factor authentication is mandatory.
+- **To change a token**, make a new one and revoke the old one. Revoking works right away. A token does not end when the user who made it is deleted, so look at the list then.
+- **Log:** what a token does is there under its name, followed by `(API)`. The list shows when each token was last used.
+- **Wrong or expired tokens** are in the log. After 8 failures an address has to wait for 5 minutes, also with a right token, and you get an alert.
+- **Backup:** after restoring one, only tokens remain that are both in the backup and still valid on the server at that moment, as they are then. On a new server you have to make new ones.
+- **Use https,** and keep the token out of scripts that others can read. Live updates and the remote screen (websocket) do not work with a token, so ask again now and then.
+
+Send the token in the header `Authorization`. With the automatic certificate, download it under **Settings** and add `--cacert tablora-ca.crt`:
+
+```
+URL=https://tablora.example.com:8443/api
+AUTH="Authorization: Bearer tablora_..."
+
+# All tablets that the token may see, and one of them
+curl -H "$AUTH" $URL/devices
+curl -H "$AUTH" $URL/devices/0123456789ab
+
+# Run an action. With ?queue=1 an offline tablet does it later, if that makes sense
+curl -H "$AUTH" -X POST "$URL/devices/0123456789ab/actions/reload"
+curl -H "$AUTH" -H "Content-Type: application/json" -d '{"text":"Back at 2 pm"}' "$URL/devices/0123456789ab/actions/message?queue=1"
+
+# Assign profiles, highest priority first. This is the complete list
+curl -H "$AUTH" -H "Content-Type: application/json" -X PATCH -d '{"profileIds":["abc123","default"]}' $URL/devices/0123456789ab
+
+# A report as JSON or CSV
+curl -H "$AUTH" "$URL/reports/availability?days=30"
+curl -H "$AUTH" "$URL/reports/tablets/csv?language=en" -o tablets.csv
+```
+
+| Request | Permission | |
+|---|---|---|
+| `GET /devices`, `GET /devices/<id>` | none | Count on `id`, `name`, `online`, `lastSeen`, `groups`, `profileIds`, `info` (what the tablet is), `state` (how it is doing), `alerts` and `compliance`. Other fields can change. |
+| `POST /devices/<id>/actions/<action>` | control | `reload`, `home`, `reboot`, `locate`, `screen` with `{"on":true}`, `volume` and `brightness` with `{"value":50}`, `speak` and `message` with `{"text":"..."}` |
+| | settings | `loadUrl` with `{"url":"..."}`, `unlock` with `{"minutes":10}`, `relock` |
+| | apps | `apps.open` and `apps.uninstall` with `{"package":"com.example.app"}` |
+| `PATCH /devices/<id>` | settings | `{"name":"..."}` or `{"profileIds":[...]}`. Only profiles that are already on a tablet of this token. |
+| `GET /reports/<report>` | none, or apps | `tablets`, `availability`, `compliance` or `apps`; add `/csv` for a file. With `days`, `group` and `tablets` you choose what is in it. |
+| `GET /overview` | none | `profiles` and `groups` with their `id` and `name`, for the requests above. The rest can change. |
+
+- **Groups** cannot be changed with a token, because they decide who gets access. Put a profile on the tablet, or use a [group with rules](#groups-that-fill-themselves).
+- **Errors** have a status such as 401 (token), 403 (permission), 404 (unknown tablet, or not for this token), 409 (tablet is offline, for example) or 429 (too many attempts), and
+  JSON with the reason in `error`.
 
 ## Unlocking the kiosk
 

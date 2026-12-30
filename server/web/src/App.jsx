@@ -27,13 +27,14 @@ const Settings = page(() => import('./pages/Settings.jsx'), 'Settings');
 const SetupAccount = page(() => import('./pages/Setup.jsx'), 'SetupAccount');
 const SetupSteps = page(() => import('./pages/Setup.jsx'), 'SetupSteps');
 const Tablets = page(() => import('./pages/Tablets.jsx'), 'Tablets');
+const Tokens = page(() => import('./pages/Tokens.jsx'), 'Tokens');
 const TwoFactor = page(() => import('./pages/TwoFactor.jsx'), 'TwoFactor');
 const Roles = page(() => import('./pages/Users.jsx'), 'Roles');
 const Users = page(() => import('./pages/Users.jsx'), 'Users');
 const Workflows = page(() => import('./pages/Workflows.jsx'), 'Workflows');
 
 const PAGES = { about: About, device: Device, account: Account, compliance: Compliance, reports: Reports };
-const ADMIN_PAGES = { add: AddTablet, profiles: Profiles, groups: Groups, areas: Areas, workflows: Workflows, scripts: Scripts, metrics: Metrics, rollouts: Rollouts, files: ProfileFiles, users: Users, roles: Roles, log: AuditLog, settings: Settings };
+const ADMIN_PAGES = { add: AddTablet, profiles: Profiles, groups: Groups, areas: Areas, workflows: Workflows, scripts: Scripts, metrics: Metrics, rollouts: Rollouts, files: ProfileFiles, users: Users, roles: Roles, tokens: Tokens, log: AuditLog, settings: Settings };
 
 const Loading = ({ height = '60vh' }) => <Box sx={{ display: 'grid', placeItems: 'center', height }}><CircularProgress /></Box>;
 

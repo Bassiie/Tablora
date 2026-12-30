@@ -19,12 +19,13 @@ const INSTALL_TIMEOUT = 15 * 60_000; // includes the download by the tablet
 const INSTALLED_SHOWN = 10 * 60_000;
 
 /**
- * Keeps track of tablet connections and sends commands. Events: change, removed, frame, hello, applied, installFailed, installed, problem,
+ * Keeps track of tablet connections and sends commands. Events: change, described (name or info is new), removed, frame, hello, applied, installFailed, installed, problem,
  * points (as sent by the tablet), location (one stored point: { at, lat, lon, accuracy }) and located (the stored points changed).
  */
 export class Devices extends EventEmitter {
   constructor(store, enrollments) {
     super();
+    this.setMaxListeners(30); // many parts of the server listen
     this.store = store;
     this.enrollments = enrollments;
     this.keys = new TabletKeys(store);
@@ -157,6 +158,7 @@ export class Devices extends EventEmitter {
     this.store.audit(d.name, 'Tablet enrolled', e.createdBy);
     this.enrollments.purge();
     this.store.flush();
+    this.emit('described', id);
     this.emit('change', id);
     return { deviceId: id, deviceToken };
   }
@@ -219,6 +221,7 @@ export class Devices extends EventEmitter {
       d.info = cleanInfo(m.info);
       // The configuration was already sent when the tablet connected, before this was known.
       if (!nested !== !d.info.features?.includes('nestedSettings') && this.config(d).appSettings.some(isNested)) this.pushConfig(id);
+      this.emit('described', id);
       if (before && before !== d.info.versionCode) this.installs.delete(id);
     } else if (m.type === 'state') {
       d.state = cleanState(m.state);
@@ -412,13 +415,14 @@ export class Devices extends EventEmitter {
     if (!clean) throw new HttpError(400, 'The name cannot be empty');
     this.get(id).name = clean;
     this.store.flush();
+    this.emit('described', id);
     this.emit('change', id);
   }
 
   remove(id) {
     this.get(id);
     delete this.store.data.devices[id];
-    for (const u of this.store.data.users) if (u.devices !== 'all') u.devices = u.devices.filter((x) => x !== id);
+    for (const u of [...this.store.data.users, ...this.store.data.tokens]) if (u.devices !== 'all') u.devices = u.devices.filter((x) => x !== id);
     for (const p of this.store.data.profiles) if (p.except) p.except = p.except.filter((x) => x !== id);
     this.store.flush();
     this.conns.get(id)?.ws.close(4001, 'removed');

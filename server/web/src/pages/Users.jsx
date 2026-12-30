@@ -2,14 +2,15 @@ import { useState } from 'react';
 import { Box, Button, FormControl, FormGroup, FormLabel, Link, Typography } from '@mui/material';
 import Delete from '@mui/icons-material/Delete';
 import { api, reload } from '../api.js';
+import { ByRulesWarning, groupLabel } from '../components/GroupRules.jsx';
 import { Check, DataTable, Dim, Field, Form, IconAction, Page, PageTitle, Row, Section, Submit } from '../components/ui.jsx';
 import { msg, t } from '../i18n.js';
 import { byName, go, groupNames, useDb, useRoute } from '../store.js';
 
-const SHORT = { control: msg('Control'), remote: msg('Screen'), files: msg('Files'), apps: msg('Apps'), config: msg('Settings') };
+const SHORT = { control: msg('Control'), remote: msg('Screen'), files: msg('Files'), apps: msg('Apps'), config: msg('Settings'), location: msg('Location') };
 
-const rights = (list) => (list.length ? list.map((p) => t(SHORT[p])).join(', ') : t('View only'));
-const Permissions = ({ all, chosen }) => <FormGroup>{Object.entries(all).map(([k, l]) => <Check key={k} name="perm" value={k} label={t(l)} defaultChecked={chosen.includes(k)} />)}</FormGroup>;
+export const rights = (list) => (list.length ? list.map((p) => t(SHORT[p])).join(', ') : t('View only'));
+export const Permissions = ({ all, chosen }) => <FormGroup>{Object.entries(all).map(([k, l]) => <Check key={k} name="perm" value={k} label={t(l)} defaultChecked={chosen.includes(k)} />)}</FormGroup>;
 
 function RoleForm({ r }) {
   const db = useDb();
@@ -75,7 +76,8 @@ function UserForm({ u }) {
               {db.groups.length > 0 && (
                 <Box sx={hide(all)}>
                   <Dim small>{t('All tablets in these groups, future ones included')}</Dim>
-                  <FormGroup>{byName(db.groups).map((g) => <Check key={g.id} name="group" value={g.id} label={g.name} defaultChecked={v.groups?.includes(g.id)} />)}</FormGroup>
+                  <FormGroup>{byName(db.groups).map((g) => <Check key={g.id} name="group" value={g.id} label={groupLabel(g)} defaultChecked={v.groups?.includes(g.id)} />)}</FormGroup>
+                  <ByRulesWarning groups={db.groups} />
                   <Dim small>{t('These tablets as well')}</Dim>
                 </Box>
               )}

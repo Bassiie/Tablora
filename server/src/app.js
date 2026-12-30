@@ -35,6 +35,7 @@ import { Attestation } from './attestation.js';
 import { LANGUAGES, translate } from './i18n.js';
 import { COMMANDS, HomeAssistant, testMqtt } from './mqtt.js';
 import { forwardedHttps, fromLocalNetwork, inRanges, suggestRange } from './network.js';
+import { Tokens } from './tokens.js';
 import { Vault } from './vault.js';
 import { csp, webui } from './webui.js';
 
@@ -65,6 +66,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
   const auth = new Auth(store);
   const can = auth.can.bind(auth);
   await auth.init(adminPassword);
+  const tokens = new Tokens(store, auth);
   const settings = new Settings(store);
   const tls = useTls ? new Tls(dataDir, vault) : null;
   /** Fingerprint only if the address leads straight to us and uses our own certificate. */
@@ -105,6 +107,12 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     within(failLog, () => (user ? store.audit(user.username, 'Login failed', ip) : store.audit('Tablora', 'Login failed: unknown user name', ip)));
     if (last) within(failAlerts, () => (user ? alerts.event('too many failed logins for {name}, last from {ip}', { name: user.username, ip }, undefined, { event: 'login' })
       : alerts.event('too many failed logins from {ip}', { ip }, undefined, { event: 'login' })));
+  };
+  // Something that keeps trying with an old token must not use up the room for other failures.
+  const tokenLog = new Limiter(20, 60), tokenAlerts = new Limiter(1, 60);
+  tokens.onFail = (token, ip, last) => {
+    within(tokenLog, () => (token ? store.audit(token.name, 'API token has expired', ip) : store.audit('Tablora', 'Unknown API token', ip)));
+    if (last) within(tokenAlerts, () => alerts.event('too many attempts with an invalid API token from {ip}', { ip }, undefined, { event: 'login' }));
   };
   /** Without a list of addresses any machine that connects to us directly counts as the proxy. */
   const isProxy = (address) => settings.all.trustProxy && (!settings.all.proxies.length || inRanges(address, settings.all.proxies));
@@ -220,9 +228,18 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
   });
 
   // ---------- management ----------
+  // Another system: its token decides who this is, whatever cookies came along. A browser never sends this header by itself, so CSRF is not possible.
+  app.use('/api', (req, res, next) => {
+    const user = tokens.user(req);
+    if (user) {
+      req.user = user;
+      delete req.headers.cookie;
+    }
+    next();
+  });
   // Changes need our own header: together with SameSite=Strict this prevents CSRF.
   app.use('/api', (req, res, next) => {
-    if (req.method !== 'GET' && req.headers['x-mdm'] !== '1') throw new HttpError(403, 'Request refused');
+    if (!req.user && req.method !== 'GET' && req.headers['x-mdm'] !== '1') throw new HttpError(403, 'Request refused');
     res.set('Cache-Control', 'no-store'); // nothing of this belongs in a browser that somebody else uses later
     next();
   });
@@ -293,6 +310,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     res.json({ ok: true });
   });
   app.use('/api', (req, res, next) => {
+    if (req.user) return next(); // an API token
     const sid = auth.sid(req);
     req.user = auth.user(sid);
     if (req.user) auth.seen(sid, req.ip, req.headers['user-agent']);
@@ -305,7 +323,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     next();
   });
 
-  const mustSetup = (user) => settings.all.require2fa && !user.totp;
+  const mustSetup = (user) => settings.all.require2fa && !user.totp && !user.token;
   // Required two-factor authentication: until it is set up, only the own account is available.
   app.use('/api', (req, res, next) => {
     if (!mustSetup(req.user) || req.path === '/logout' || req.path.startsWith('/me/')) return next();
@@ -315,6 +333,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
 
   /** For what does the most damage: whoever takes over an open browser or a session still has to know the password. */
   const mustBeRecent = (req) => {
+    if (req.user.token) throw new HttpError(403, 'Not possible with an API token');
     if (!auth.recent(auth.sid(req))) throw new HttpError(403, 'Confirm that it is you', { needConfirm: true, twofa: !!req.user.totp });
   };
   const recent = (req, res, next) => {
@@ -450,7 +469,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
       httpsUrl: settings.all.httpsUrl,
       map: settings.all.location.map,
       ...(admin && store.data.setup && { setup: true }),
-      ...(admin && { users: auth.users.map((u) => auth.view(u)), roles: auth.roles, enrollments: enrollments.views(), rollouts: store.data.rollouts, workflows: workflows.view(), areas: areas.list, files: store.data.files, scripts: scripts.list, sources: Object.entries(SOURCES).map(([key, { msg, unit = '', kind }]) => ({ key, msg, unit, kind })) }),
+      ...(admin && { users: auth.users.map((u) => auth.view(u)), roles: auth.roles, tokens: tokens.view(), enrollments: enrollments.views(), rollouts: store.data.rollouts, workflows: workflows.view(), areas: areas.list, files: store.data.files, scripts: scripts.list, sources: Object.entries(SOURCES).map(([key, { msg, unit = '', kind }]) => ({ key, msg, unit, kind })) }),
     });
   });
 
@@ -549,6 +568,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     workflows.load();
     areas.load();
     metrics.load();
+    groups.refresh();
     await applySettings();
     auth.sessions.clear();
     auth.pending.clear();
@@ -619,6 +639,15 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     log(req, 'Deleted role', auth.removeRole(req.params.id).name);
     res.json({ ok: true });
   });
+  app.post('/api/tokens', adminOnly, recent, json, (req, res) => {
+    const t = tokens.create(req.body || {}, req.user.username);
+    log(req, 'Created API token', t.name);
+    res.json(t);
+  });
+  app.delete('/api/tokens/:id', adminOnly, (req, res) => {
+    log(req, 'Revoked API token', tokens.remove(req.params.id).name);
+    res.json({ ok: true });
+  });
   app.post('/api/enrollments', adminOnly, recent, json, async (req, res) => {
     if (settings.all.httpsOnly && !/^https:/i.test(req.body?.server)) throw new HttpError(400, HTTPS_ONLY);
     const e = await enrollments.create(req.body || {}, req.user.username);
@@ -665,6 +694,17 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     broadcast((u) => ({ type: 'groups', groups: groups.visible(u) }));
     return result;
   };
+  groups.around = regroup;
+  /** Which tablets fit rules that are not saved yet. */
+  app.get('/api/groups/preview', adminOnly, (req, res) => {
+    let rules;
+    try {
+      rules = JSON.parse(req.query.rules);
+    } catch {
+      throw new HttpError(400, 'Invalid request');
+    }
+    res.json({ devices: groups.preview(rules || {}) });
+  });
   app.post('/api/groups', adminOnly, json, (req, res) => {
     const g = regroup(() => groups.save(null, req.body || {}));
     log(req, 'Created group', g.name);
@@ -750,6 +790,8 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
   });
 
   // ---------- tablets ----------
+  app.get('/api/devices', ({ user }, res) => res.json(Object.keys(store.data.devices).filter((id) => can(user, id)).map((id) => deviceView(user, id))));
+  app.get('/api/devices/:id', allowed(), (req, res) => res.json(deviceView(req.user, req.params.id)));
   /** Only administrators, because a group can give users access to the tablet. */
   app.put('/api/devices/:id/groups', adminOnly, json, (req, res) => {
     const d = devices.get(req.params.id);
@@ -763,6 +805,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     // Assigning a profile shows its contents, so that is only possible with profiles that this user already sees.
     const known = knownProfiles(req.user);
     if (Array.isArray(profileIds) && profileIds.some((p) => !known.has(p) && store.data.profiles.some((x) => x.id === p))) throw new HttpError(403, 'Only administrators can assign a profile that is on none of your tablets');
+    if (name !== undefined) groups.checkRename(req.user, d, name);
     if (config || profileIds !== undefined) devices.setConfig(d.id, config, profileIds);
     if (name !== undefined) devices.rename(d.id, name);
     log(req, 'Changed settings', d.name);
@@ -1149,6 +1192,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     } catch (e) {
       console.error('Saving measurements failed', e); // a full disk, for example; the rest has to go on
     }
+    groups.refresh();
     workflows.tick();
     rollouts.tick();
     queue.tick();
@@ -1174,5 +1218,6 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     wss.clients.forEach((c) => c.terminate());
     store.close();
   });
-  return { server, httpsServer, store, database, devices, scripts, auth, enrollments, settings, mailer, webhook, alerts, backups, tls, queue, rollouts, software, resources, history, metrics, locations, workflows, areas, attestation, homeAssistant, applySettings };
+  groups.refresh(); // what became too old while the server was off
+  return { server, httpsServer, store, groups, tokens, database, devices, scripts, auth, enrollments, settings, mailer, webhook, alerts, backups, tls, queue, rollouts, software, resources, history, metrics, locations, workflows, areas, attestation, homeAssistant, applySettings };
 }
