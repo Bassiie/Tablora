@@ -22,7 +22,7 @@ const INFO = new Map([
   ['features', features], ['packages', packages],
 ]);
 const STATE = new Map([
-  ...kinds(text, 'motionError proximityError currentUrl ip'),
+  ...kinds(text, 'motionError proximityError currentUrl ip apn'),
   ...kinds(number, 'battery batteryTemp batteryVoltage brightness volume lostAt relockAt wifiRssi wifiSpeed wifiFrequency storageFree storageTotal ramFree ramTotal pendingUpdate uptime pinFails pinBlockedUntil'),
   ...kinds(bool, 'charging screen locked lostAlarm unlocked unlockedRemotely setupDone motion near black networkTrial lockSecure lockSufficient lockToken'),
   ['networkProblems', (v) => v], ['policyProblems', (v) => v], ['lockProblems', (v) => v], // always read through readProblems, which accepts anything

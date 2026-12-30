@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { readApns, tabletApns, viewApn } from './apns.js';
 import { randomToken } from './store.js';
 import { HttpError } from './errors.js';
 import { readCert, readClientCert, readClientCerts, readEnterprise, tabletSecrets, viewClientCert } from './certificates.js';
@@ -13,7 +14,7 @@ const IMAGES = SCHEMA.filter((f) => f.type === 'image').map((f) => f.key);
 const IMAGE = /\.(png|jpe?g|webp|gif)$/i;
 const bad = (message, params) => { throw new HttpError(400, message, { params }); };
 
-/** Files, wifi networks, certificates and scripts that belong to a profile. */
+/** Files, wifi networks, APNs, certificates and scripts that belong to a profile. */
 export class Resources {
   constructor(store, devices) {
     Object.assign(this, { store, devices, busy: new Map() });
@@ -21,7 +22,7 @@ export class Resources {
   }
 
   /** Validates what the browser sent; returns the values to store in the profile. */
-  read({ files, wifi, certs, clientCerts, scripts }, old = {}) {
+  read({ files, wifi, apns, certs, clientCerts, scripts }, old = {}) {
     const out = {};
     if (files !== undefined) {
       if (!Array.isArray(files) || files.length > 200) bad('Invalid list of files');
@@ -49,6 +50,7 @@ export class Resources {
       });
       if (new Set(out.wifi.map((w) => w.ssid)).size !== out.wifi.length) bad('A wifi network is in the list twice');
     }
+    if (apns !== undefined) out.apns = readApns(apns, old.apns);
     if (certs !== undefined) {
       if (!Array.isArray(certs) || certs.length > 20) bad('Invalid list of certificates');
       out.certs = [...new Map(certs.map((c) => old.certs?.find((o) => o.id === c.id) || readCert(c.data)).map((c) => [c.id, c])).values()];
@@ -64,6 +66,7 @@ export class Resources {
       ...p,
       files: p.files || [],
       wifi: (p.wifi || []).map(({ password, ca, ...w }) => ({ ...w, passwordSet: !!password, ...(ca && { ca: { id: ca.id, subject: ca.subject, validTo: ca.validTo } }) })),
+      apns: (p.apns || []).map(viewApn),
       certs: (p.certs || []).map(({ der, ...c }) => c),
       clientCerts: (p.clientCerts || []).map(viewClientCert),
       scripts: p.scripts || [],
@@ -116,11 +119,13 @@ export class Resources {
     const d = this.devices.get(id);
     const p = this.devices.merged(d);
     const config = this.devices.config(d);
+    const secrets = tabletSecrets(d, p.wifi, this.clientCerts(d, p));
+    const { apns, problems } = tabletApns(d, p.apns);
     // The app looks for them under this name.
     const images = [...new Set(IMAGES.map((k) => config[k]).filter(Boolean))].map((fileId) => ({ fileId, path: `.tablora/${fileId}` }));
     return {
       certs: p.certs.map((c) => ({ id: c.id, der: c.der })),
-      ...tabletSecrets(d, p.wifi, this.clientCerts(d, p)),
+      ...secrets, apns, problems: [...secrets.problems, ...problems],
       files: [...p.files, ...images].flatMap(({ fileId, path }) => {
         const f = this.store.data.files.find((x) => x.id === fileId);
         return f ? [{ id: f.id, path, size: f.size, sha256: f.sha256 }] : [];
