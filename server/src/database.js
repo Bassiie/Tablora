@@ -44,8 +44,25 @@ const TABLES = {
   },
 };
 
+/**
+ * After a power failure in the middle of writing, SQLite undoes the half of it as soon as somebody opens the database who may write. Whoever may only
+ * read gets an error instead, so this has to come first. A file that is really damaged stays as it is.
+ */
+function finish(file) {
+  if (!fs.existsSync(`${file}-journal`)) return;
+  let db;
+  try {
+    db = new DatabaseSync(file);
+    db.exec('PRAGMA trusted_schema = OFF; PRAGMA busy_timeout = 5000');
+    db.prepare('SELECT count(*) FROM sqlite_schema').get();
+  } catch { /* whoever opens it next gets the error */ } finally {
+    db?.close();
+  }
+}
+
 /** Whether the file is an undamaged database. */
 export function intact(file) {
+  finish(file);
   let db;
   try {
     db = new DatabaseSync(file, { readOnly: true });
@@ -107,6 +124,7 @@ function load(db, vault) {
 
 /** The users in a database that another server keeps up to date. */
 export function readUsers(file, vault) {
+  finish(file);
   const db = new DatabaseSync(file, { readOnly: true });
   try {
     db.exec('PRAGMA trusted_schema = OFF; PRAGMA busy_timeout = 5000');
@@ -119,6 +137,7 @@ export function readUsers(file, vault) {
 
 /** The ids of the tablets in a database that is not in use. They are readable without the key. */
 export function deviceIds(file) {
+  finish(file);
   const db = new DatabaseSync(file, { readOnly: true });
   try {
     return db.prepare('SELECT id FROM devices').all().map((r) => r.id);
@@ -129,6 +148,7 @@ export function deviceIds(file) {
 
 /** Everything that a backup holds, apart from the measurements: those are taken over by `restore`. `max` is how much of it may be read into memory. */
 export function readBackup(file, vault, max) {
+  finish(file);
   const db = new DatabaseSync(file, { readOnly: true });
   try {
     db.exec('PRAGMA trusted_schema = OFF; PRAGMA busy_timeout = 5000');
@@ -168,13 +188,7 @@ export class Database {
   /** Until 0.9.0 there was a separate database, with only measurements and locations. */
   adopt(old) {
     if (!fs.existsSync(old)) return;
-    // Finishes what an unexpected stop interrupted; the file with that has the old name.
-    const db = new DatabaseSync(old);
-    try {
-      db.prepare('SELECT count(*) FROM sqlite_schema').get();
-    } catch { /* damaged, see below */ } finally {
-      db.close();
-    }
+    // This also finishes what an unexpected stop interrupted; the file with that has the old name.
     if (intact(old)) return fs.renameSync(old, this.file);
     console.warn('The old database with measurements is damaged; it is kept as metrics.db.damaged and a new one is started');
     fs.renameSync(old, `${old}.damaged`);
