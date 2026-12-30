@@ -35,6 +35,7 @@ import { Attestation } from './attestation.js';
 import { LANGUAGES, translate } from './i18n.js';
 import { COMMANDS, HomeAssistant, testMqtt } from './mqtt.js';
 import { forwardedHttps, fromLocalNetwork, inRanges, suggestRange } from './network.js';
+import { Oidc } from './oidc.js';
 import { Vault } from './vault.js';
 import { csp, webui } from './webui.js';
 
@@ -66,6 +67,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
   const can = auth.can.bind(auth);
   await auth.init(adminPassword);
   const settings = new Settings(store);
+  const oidc = new Oidc(auth, settings);
   const tls = useTls ? new Tls(dataDir, vault) : null;
   /** Fingerprint only if the address leads straight to us and uses our own certificate. */
   const ownCert = () => !!tls?.own && !settings.all.trustProxy; // behind a proxy, tablets see the certificate of the proxy
@@ -100,9 +102,10 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     } catch { return; }
     fn();
   };
-  auth.onFail = (user, ip, last) => {
+  auth.onFail = (user, ip, last, why) => {
     // What was typed can be a password in the wrong field, so an unknown name is not stored.
-    within(failLog, () => (user ? store.audit(user.username, 'Login failed', ip) : store.audit('Tablora', 'Login failed: unknown user name', ip)));
+    if (why) within(failLog, () => store.audit(user?.username || 'Tablora', 'Login through the provider failed: {$reason}', ip, why));
+    else within(failLog, () => (user ? store.audit(user.username, 'Login failed', ip) : store.audit('Tablora', 'Login failed: unknown user name', ip)));
     if (last) within(failAlerts, () => (user ? alerts.event('too many failed logins for {name}, last from {ip}', { name: user.username, ip }, undefined, { event: 'login' })
       : alerts.event('too many failed logins from {ip}', { ip }, undefined, { event: 'login' })));
   };
@@ -220,7 +223,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     auth.seen(sid, req.ip, req.headers['user-agent']);
     const options = { httpOnly: true, sameSite: 'strict', secure: req.secure };
     res.cookie('mdm_sid', sid, { ...options, maxAge });
-    res.cookie('mdm_known', auth.knownBrowser(user), { ...options, maxAge: 365 * 86400_000, path: '/api/login' });
+    if (user.password) res.cookie('mdm_known', auth.knownBrowser(user), { ...options, maxAge: 365 * 86400_000, path: '/api/login' });
   };
   app.post('/api/login', json, async (req, res) => {
     const r = await auth.login(req.ip, req.body?.username, req.body?.password, req.body?.code, /(?:^|;\s*)mdm_known=([\w.-]+)/.exec(req.headers.cookie || '')?.[1]);
@@ -234,6 +237,27 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     store.audit(r.user.username, 'Logged in with a passkey', req.ip);
     startSession(req, res, r);
     res.json({ ok: true });
+  });
+  // Logging in with OpenID Connect. The browser comes back from another site, so this cookie cannot be SameSite=Strict.
+  const FLOW = '__Host-mdm_oidc';
+  const flowOptions = { httpOnly: true, sameSite: 'lax', secure: true, path: '/' };
+  const flowId = (req) => new RegExp(`(?:^|;\\s*)${FLOW}=([\\w-]+)`).exec(req.headers.cookie || '')?.[1];
+  const startFlow = async (purpose, req, res) => {
+    const { id, url, maxAge } = await oidc.start(purpose, { ip: req.ip, origin: req.headers.origin, user: req.user, sid: auth.sid(req) });
+    res.cookie(FLOW, id, { ...flowOptions, maxAge }).json({ url });
+  };
+  app.get('/api/login/oidc', (req, res) => res.json({ name: oidc.name }));
+  app.post('/api/login/oidc', (req, res) => startFlow('login', req, res));
+  app.get('/api/login/oidc/callback', async (req, res) => {
+    const session = await oidc.finish(req.ip, flowId(req), new URL(req.originalUrl, 'http://x').searchParams);
+    if (session) startSession(req, res, session);
+    kick((c) => !auth.sessions.has(c.sid) || c.userId === session?.user.id);
+    if (session) changed();
+    res.redirect(302, '/#/oidc'); // the page asks for the result
+  });
+  app.get('/api/login/oidc/result', (req, res) => {
+    const result = oidc.result(flowId(req));
+    res.clearCookie(FLOW, flowOptions).json(result);
   });
   // A new server has no users yet: whoever is on the home network and can read the log of the server creates the first administrator.
   app.get('/api/setup', (req, res) => res.json({ needed: auth.needsSetup, allowed: fromLocalNetwork(req) }));
@@ -295,10 +319,11 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     next();
   });
 
-  const mustSetup = (user) => settings.all.require2fa && !user.totp;
+  /** Whoever logged in through the provider has two-factor authentication there. */
+  const mustSetup = (user, sid) => settings.all.require2fa && !user.totp && !(user.oidc && auth.sessions.get(sid)?.provider);
   // Required two-factor authentication: until it is set up, only the own account is available.
   app.use('/api', (req, res, next) => {
-    if (!mustSetup(req.user) || req.path === '/logout' || req.path.startsWith('/me/')) return next();
+    if (!mustSetup(req.user, auth.sid(req)) || req.path === '/logout' || req.path.startsWith('/me/')) return next();
     if (req.path === '/overview') return res.json({ me: auth.view(req.user), mustSetup2fa: true });
     throw new HttpError(403, 'Set up two-factor authentication first');
   });
@@ -370,6 +395,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     res.json({ ok: true });
   });
   app.post('/api/me/confirm/options', (req, res) => res.json(auth.passkeys.request(req.headers.origin, req.user)));
+  app.post('/api/me/confirm/oidc', (req, res) => startFlow('confirm', req, res));
   const accountView = (req) => ({ sessions: auth.sessionsOf(req.user, auth.sid(req)), passkeys: auth.passkeys.view(req.user) });
   app.get('/api/me/security', (req, res) => res.json(accountView(req)));
   /** Closes the screens that belong to a session that was ended. */
@@ -394,6 +420,13 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
   app.delete('/api/me/passkeys/:id', recent, (req, res) => {
     log(req, 'Removed a passkey', auth.passkeys.remove(req.user, req.params.id).name);
     res.json(accountView(req));
+  });
+  app.post('/api/me/oidc', recent, (req, res) => startFlow('link', req, res));
+  app.delete('/api/me/oidc', recent, (req, res) => {
+    oidc.unlink(req.user, auth.sid(req));
+    kickEnded();
+    log(req, 'Unlinked the account at the provider');
+    res.json({ ok: true });
   });
   app.post('/api/me/password', json, async (req, res) => {
     await auth.changeOwn(req.user, auth.sid(req), req.body?.current, req.body?.next);
@@ -439,6 +472,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
       agentPackage: AGENT_PACKAGE,
       httpsUrl: settings.all.httpsUrl,
       map: settings.all.location.map,
+      provider: oidc.name,
       ...(admin && store.data.setup && { setup: true }),
       ...(admin && { users: auth.users.map((u) => auth.view(u)), roles: auth.roles, enrollments: enrollments.views(), rollouts: store.data.rollouts, workflows: workflows.view(), areas: areas.list, files: store.data.files, scripts: scripts.list, sources: Object.entries(SOURCES).map(([key, { msg, unit = '', kind }]) => ({ key, msg, unit, kind })) }),
     });
@@ -463,6 +497,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     tls: tls && { own: ownCert(), ca: ownCert() && !!tls.ca, custom: tls.custom && { subject: tls.custom.subject, names: tls.custom.names, validTo: tls.custom.validTo } },
     onHttp: Object.values(store.data.devices).filter((d) => d.secure === false).map((d) => d.name),
     homeAssistant: homeAssistant.view(), commands: COMMANDS,
+    oidcRedirect: oidc.redirect,
     mail: mailer.status, webhookStatus: webhook.status,
     attestationStatus: attestation.status, backupStatus: backups.status, backups: backups.list(),
   });
@@ -483,11 +518,13 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     }
     const { map } = settings.all.location;
     settings.save(patch);
+    oidc.apply(auth.sid(req));
+    kickEnded();
     await applySettings();
     if (next.httpsOnly) devices.disconnectInsecure();
     log(req, 'Changed server settings', Object.keys(req.body || {}).join(', '));
     if (patch.language) devices.emit('reset'); // names in Home Assistant
-    kick((c) => map !== next.location.map || mustSetup(auth.get(c.userId))); // open pages fetch the overview again and follow the map
+    kick((c) => map !== next.location.map || mustSetup(auth.get(c.userId), c.sid)); // open pages fetch the overview again and follow the map
     res.json(settingsView(req));
   });
   app.post('/api/settings/testmail', adminOnly, json, async (req, res) => {
@@ -508,6 +545,10 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     } catch (e) {
       throw new HttpError(502, 'Sending failed: {reason}', { params: { reason: e.message } });
     }
+    res.json({ ok: true });
+  });
+  app.post('/api/settings/testoidc', adminOnly, json, async (req, res) => {
+    await oidc.test(settings.merged({ oidc: { ...req.body, enabled: true } }).oidc);
     res.json({ ok: true });
   });
   app.get('/api/settings/mqtt', adminOnly, (req, res) => res.json(homeAssistant.view()));
@@ -542,6 +583,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     await applySettings();
     auth.sessions.clear();
     auth.pending.clear();
+    oidc.reset();
     devices.disconnectAll();
     kick(() => true);
     devices.emit('reset');
@@ -1057,7 +1099,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
       } catch { /* no valid Origin */ }
       const sid = auth.sid(req);
       const user = auth.user(sid);
-      if (!sameOrigin || !user || mustSetup(user) || !(secure || allowHttp)) return deny(socket);
+      if (!sameOrigin || !user || mustSetup(user, sid) || !(secure || allowHttp)) return deny(socket);
       return wss.handleUpgrade(req, socket, head, (ws) => attachUi(ws, sid, user.id));
     }
     deny(socket);
@@ -1080,7 +1122,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
       try {
         const m = JSON.parse(data.toString());
         const user = auth.user(sid);
-        if (!user || mustSetup(user)) return ws.close(4003, 'session expired');
+        if (!user || mustSetup(user, sid)) return ws.close(4003, 'session expired');
         if (m.type === 'watch') {
           stop();
           const d = devices.get(m.device);
@@ -1162,5 +1204,5 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     wss.clients.forEach((c) => c.terminate());
     store.close();
   });
-  return { server, httpsServer, store, database, devices, scripts, auth, enrollments, settings, mailer, webhook, alerts, backups, tls, queue, rollouts, software, resources, history, metrics, locations, workflows, areas, attestation, homeAssistant, applySettings };
+  return { server, httpsServer, store, database, devices, scripts, auth, oidc, enrollments, settings, mailer, webhook, alerts, backups, tls, queue, rollouts, software, resources, history, metrics, locations, workflows, areas, attestation, homeAssistant, applySettings };
 }

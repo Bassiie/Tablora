@@ -56,6 +56,7 @@ export class Passkeys {
   /** What the browser needs to make a passkey. */
   creation(origin, user) {
     const id = this.site(origin);
+    if (!user.password) throw new HttpError(400, 'Without a password you can only log in through the provider');
     if (this.list(user).length >= MAX) throw new HttpError(409, 'You can have at most {max} passkeys', { params: { max: MAX } });
     return {
       challenge: encode(this.nonces.make(`create ${user.id}`)), rp: { id, name: 'Tablora' }, user: { id: encode(user.id), name: user.username, displayName: user.username },
