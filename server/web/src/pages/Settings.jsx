@@ -6,6 +6,8 @@ import Restore from '@mui/icons-material/SettingsBackupRestore';
 import { api, confirmFirst, reload, useRun } from '../api.js';
 import { Check, DataTable, Dim, Field, Fields, FileButton, Form, IconAction, Note, Page, PageTitle, Row, RunButton, Section, Submit } from '../components/ui.jsx';
 import { LANGUAGES, size, t, when } from '../i18n.js';
+import { CompanyLogo } from '../components/Logo.jsx';
+import { toLogo } from '../logo.js';
 import { toLogin } from '../session.js';
 import { ask, askText, toast, useDb, useRoute } from '../store.js';
 import { HomeAssistantPanel, ServerPanel, names } from './Connect.jsx';
@@ -26,6 +28,20 @@ function General({ s, save }) {
           </Page>
         )}
       </Form>
+    </Section>
+  );
+}
+
+function Company({ s, save }) {
+  const [busy, go] = useRun();
+  return (
+    <Section title={t('Company logo')}>
+      <Dim small>{t('Shown at the top of every page and on the login page, so also to people who have not logged in. A large image is scaled down by itself.')}</Dim>
+      {s.logo && <Row><CompanyLogo src={s.logo} height={80} width={320} sx={{ border: 1, borderColor: 'divider' }} /></Row>}
+      <Row>
+        <FileButton accept="image/png,image/jpeg,image/webp,image/svg+xml" loading={busy} onFiles={([file]) => go(async () => save({ logo: await toLogo(file) }), t('Saved'))}>{t('Choose file')}</FileButton>
+        {s.logo && <RunButton danger ok={t('Saved')} onRun={() => save({ logo: '' })}>{t('Remove')}</RunButton>}
+      </Row>
     </Section>
   );
 }
@@ -277,6 +293,7 @@ export function Settings() {
       {Object.hasOwn(tabs, tab ?? '') ? tabs[tab] : (
         <>
           <General key={key('general')} s={s} save={save('general')} />
+          <Company s={s} save={save('company')} />
           <Location key={key('location')} s={s} save={save('location')} />
           <Usage key={key('usage')} s={s} save={save('usage')} />
           <Log key={key('log')} s={s} save={save('log')} />

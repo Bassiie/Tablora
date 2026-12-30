@@ -1,18 +1,21 @@
 import { useEffect, useRef, useState } from 'react';
-import { Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, Divider, ListItemIcon, ListItemText, Menu, MenuItem, createSvgIcon } from '@mui/material';
+import { Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, Divider, IconButton, ListItemIcon, ListItemText, Menu, MenuItem, Popover, Tooltip, createSvgIcon } from '@mui/material';
 import BlackIcon from '@mui/icons-material/VisibilityOff';
 import Lock from '@mui/icons-material/LockOutlined';
 import LockOpen from '@mui/icons-material/LockOpenOutlined';
 import MoreVert from '@mui/icons-material/MoreVert';
 import ScreenOff from '@mui/icons-material/PowerSettingsNew';
 import ScreenOn from '@mui/icons-material/LightModeOutlined';
+import Restart from '@mui/icons-material/RestartAlt';
+import Images from '@mui/icons-material/BurstMode';
+import Video from '@mui/icons-material/Videocam';
 import { act, run } from '../../api.js';
 import { Code, Dim, Field, Note, Page, Row, RunButton, Section } from '../../components/ui.jsx';
 import { t } from '../../i18n.js';
 import { imagesOnly, send, watchAgain, watchScreen } from '../../session.js';
-import { may, useDb } from '../../store.js';
+import { ask, may, useDb } from '../../store.js';
 import { painter, videoSupport } from '../../video.js';
-import { UnlockFields } from './Overview.jsx';
+import { UnlockFields, restartQuestion } from './Overview.jsx';
 
 const KEYS = { Enter: 'enter', Backspace: 'backspace', Delete: 'delete', Tab: 'tab', Escape: 'back', ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' };
 const pressKey = (key) => send({ type: 'input.key', args: { key } });
@@ -81,6 +84,9 @@ function ActionMenu({ d, at, onClose, onUnlock }) {
     </MenuItem>
   );
   const go = (action, args) => () => run(() => act(d.id, action, args));
+  const restart = async () => {
+    if (await ask(restartQuestion(d), { action: t('Restart tablet'), danger: true })) run(() => act(d.id, 'reboot'), t('Tablet is restarting'));
+  };
   const noKiosk = kiosk ? undefined : t('Kiosk mode is off in the settings');
   return (
     <Menu open={!!at} onClose={onClose} {...(at?.element ? { anchorEl: at.element } : { anchorReference: 'anchorPosition', anchorPosition: at || { top: 0, left: 0 } })}>
@@ -94,27 +100,20 @@ function ActionMenu({ d, at, onClose, onUnlock }) {
         item(ScreenOff, t('Screen off'), false, go('screen', { on: false })),
       ]}
       {item(BlackIcon, black ? t('End black screen') : t('Black screen'), !canBlack, go('screen.black', { on: !black }), canBlack ? undefined : t('Needs Android 14 and the latest MDM app'))}
+      {may(db, 'control') && [<Divider key="restart-line" />, item(Restart, t('Restart tablet'), false, restart)]}
     </Menu>
   );
 }
 
-/** Which way the screen comes in, and what is needed for the smooth one. `way` is null until something was shown; `broken` when this browser gave up on the video. */
+/** An icon for the way the screen comes in; a click tells why, and what is needed for the smooth one. `way` is null until something was shown; `broken` when this browser gave up on the video. */
 function Way({ d, way, broken }) {
+  const [anchor, setAnchor] = useState(null);
   const [supported, setSupported] = useState(true);
   useEffect(() => { videoSupport().then((v) => setSupported(!!v)); }, []);
-  if (way === 'video') return <Dim small>{t('Smooth video')}</Dim>;
   const { video, videoError, black } = d.state;
   const permission = video === 'permission' || video === 'refused';
-  if (permission && d.online && supported && !broken) {
-    return (
-      <Note action={<RunButton size="small" color="inherit" onRun={() => act(d.id, 'screen.video')}>{t('Ask at the tablet')}</RunButton>}>
-        {video === 'refused' ? t('Smooth video was not approved at the tablet.') : t('You see about 3 images per second. For smooth video, Android needs a permission once.')}{' '}
-        {t('Somebody at the tablet can approve it, until the tablet locks or restarts. Or give it for good over USB, and open this tab again:')}
-        <Code>adb shell appops set nl.tablora.agent PROJECT_MEDIA allow</Code>
-      </Note>
-    );
-  }
-  if (!way) return null;
+  const needed = permission && d.online && supported && !broken && way !== 'video';
+  if (!way && !needed) return null;
   const why = !d.info.features?.includes('screenVideo') ? t('Update the MDM app for smooth video.')
     : d.config && !d.config.remoteVideo ? t('Smooth video is turned off in the settings, under Remote management.')
       : !window.isSecureContext ? t('Browsers only show the smooth video over https.')
@@ -123,7 +122,25 @@ function Way({ d, way, broken }) {
             : video === 'failed' ? t('The tablet cannot make the smooth video: {reason}', { reason: videoError || '?' })
               : video === 'asking' ? t('Android now asks for permission at the tablet. Only somebody there can approve it; the back key cancels it.')
                 : t('Smooth video is about to start, or somebody else is watching with a browser that cannot show it.');
-  return <Dim small>{t('Separate images, about 3 per second.')} {why}</Dim>;
+  const label = way === 'video' ? t('Smooth video') : t('Separate images, about 3 per second.');
+  const Icon = way === 'video' ? Video : Images;
+  return (
+    <>
+      <Tooltip title={label}><IconButton size="small" color={needed ? 'warning' : 'default'} aria-label={label} aria-haspopup="dialog" onClick={(e) => setAnchor(e.currentTarget)}><Icon fontSize="small" /></IconButton></Tooltip>
+      <Popover open={!!anchor} anchorEl={anchor} onClose={() => setAnchor(null)} anchorOrigin={{ vertical: 'bottom', horizontal: 'left' }} slotProps={{ paper: { sx: { p: 2, maxWidth: 480 }, 'aria-label': label } }}>
+        {!needed ? <Dim small>{label} {way !== 'video' && why}</Dim> : (
+          <Page>
+            <Dim small>
+              {video === 'refused' ? t('Smooth video was not approved at the tablet.') : t('You see about 3 images per second. For smooth video, Android needs a permission once.')}{' '}
+              {t('Somebody at the tablet can approve it, until the tablet locks or restarts. Or give it for good over USB, and open this tab again:')}
+            </Dim>
+            <Code>adb shell appops set nl.tablora.agent PROJECT_MEDIA allow</Code>
+            <Box><RunButton size="small" onRun={() => act(d.id, 'screen.video')}>{t('Ask at the tablet')}</RunButton></Box>
+          </Page>
+        )}
+      </Popover>
+    </>
+  );
 }
 
 export function Screen({ d }) {
@@ -243,9 +260,9 @@ export function Screen({ d }) {
         <Button startIcon={<HomeIcon />} onClick={() => pressKey('home')}>{t('Home key')}</Button>
         <Button startIcon={<RecentsIcon />} onClick={() => pressKey('recents')}>{t('Recent apps')}</Button>
         <Button endIcon={<MoreVert />} aria-haspopup="menu" aria-expanded={!!menu} onClick={(e) => setMenu({ element: e.currentTarget })}>{t('Actions')}</Button>
+        <Way d={d} way={way} broken={broken} />
         <Dim small>{t('Click, drag, hold or scroll; right-click for the actions. You can type once a text field on the tablet is active.')}</Dim>
       </Row>
-      <Way d={d} way={way} broken={broken} />
       {d.state.black && <Note>{t('The tablet shows a black screen and does not react to touch. You still see and operate what is behind it. It ends by itself when you leave this page or do nothing for 15 minutes.')}</Note>}
       <Box component="canvas" ref={canvas} tabIndex={0} width={1280} height={800} aria-label={t('Screen of {name}', { name: d.name })}
         onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={(e) => { if (live) up(e); touch.current = null; }} onContextMenu={context} onKeyDown={key} onPaste={(e) => typeText(e.clipboardData.getData('text'))}

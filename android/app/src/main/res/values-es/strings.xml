@@ -16,7 +16,11 @@
     <string name="page_timeout">La página no responde.</string>
     <string name="page_unreachable">No se puede acceder a la página (%1$s).</string>
     <string name="page_certificate">El certificado de seguridad de esta página no es válido.</string>
-    <string name="page_retry">%1$s\nNuevo intento en %2$d segundos.</string>
+    <string name="page_error_title">No se puede abrir esta página</string>
+    <string name="page_missing">No se ha encontrado la página (error %1$d).</string>
+    <string name="page_server_error">El servidor de esta página tiene un problema (error %1$d).</string>
+    <string name="page_retry">Nuevo intento en %1$d segundos.</string>
+    <string name="retry_now">Reintentar ahora</string>
     <string name="page_loading">Cargando página</string>
     <string name="page_forbidden">Este sitio web no está permitido</string>
     <string name="not_set_up">Tablora aún no está configurado.\nEjecute provision.ps1 en su PC.</string>

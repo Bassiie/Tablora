@@ -376,7 +376,14 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
   });
   // A new server has no users yet: whoever is on the home network and can read the log of the server creates the first administrator.
   // Another organization has a link instead, that says where it is for. `organizations` lets the login page ask for the name of one.
-  app.get('/api/setup', (req, res) => res.json(organization ? { needed: false } : { needed: auth.needsSetup, allowed: fromLocalNetwork(req), ...(organizations.list.length && { organizations: true }) }));
+  // The login page shows the logo. Not for an organization that was typed in: that would tell that it exists.
+  app.get('/api/setup', (req, res) => {
+    const { logo } = settings.all;
+    res.json({
+      ...(organization ? { needed: false } : { needed: auth.needsSetup, allowed: fromLocalNetwork(req), ...(organizations.list.length && { organizations: true }) }),
+      ...(logo && !req.chosen && { logo }),
+    });
+  });
   const maySetup = (req, code) => {
     if (!auth.needsSetup) throw organization ? new HttpError(403, NO_INVITE) : new HttpError(409, 'This server has already been set up');
     if (!organization && !fromLocalNetwork(req)) throw new HttpError(403, 'The first setup is only possible from your own network');
@@ -594,11 +601,19 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
       httpsUrl: settings.all.httpsUrl,
       ...(organization && { organization: { name: organization.name } }),
       ...(organizations && admin && { organizations: organizations.list.length }),
+      logo: settings.logoId,
       map: settings.all.location.map,
       provider: oidc.name,
       ...(admin && store.data.setup && { setup: true }),
       ...(admin && { users: auth.users.map((u) => auth.view(u)), roles: auth.roles, tokens: tokens.view(), enrollments: enrollments.views(), rollouts: store.data.rollouts, workflows: workflows.view(), areas: areas.list, files: store.data.files, scripts: scripts.list, sources: Object.entries(SOURCES).map(([key, { msg, unit = '', kind }]) => ({ key, msg, unit, kind })) }),
     });
+  });
+
+  // The id in the address makes browsers fetch a new logo; the answer is always the logo of now.
+  app.get('/api/logo/:id', (req, res) => {
+    const [, type, data] = /^data:(image\/\w+);base64,(.+)$/.exec(settings.all.logo) || [];
+    if (!type) throw new HttpError(404, 'Not found');
+    res.type(type).send(Buffer.from(data, 'base64'));
   });
 
   const startedAt = Date.now();

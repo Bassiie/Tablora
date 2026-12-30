@@ -17,6 +17,7 @@ import { run } from '../api.js';
 import { LANGUAGES, t } from '../i18n.js';
 import { chooseLanguage, logout } from '../session.js';
 import { may, useRoute, useStore } from '../store.js';
+import { CompanyLogo, Logo } from './Logo.jsx';
 
 const WIDTH = 232;
 
@@ -37,11 +38,13 @@ export function LanguageMenu() {
   );
 }
 
-const Bar = ({ children, onMenu, organization }) => (
+const Bar = ({ children, onMenu, organization, company }) => (
   <AppBar position="fixed" sx={{ zIndex: (th) => th.zIndex.drawer + 1 }}>
     <Toolbar sx={{ gap: 1 }}>
       {onMenu && <IconButton color="inherit" edge="start" aria-label={t('Menu')} onClick={onMenu} sx={{ display: { md: 'none' } }}><MenuIcon /></IconButton>}
-      <Typography variant="h6" component="strong" sx={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{['Tablora', organization?.name].filter(Boolean).join(' · ')}</Typography>
+      <Logo />
+      <Typography variant="h6" component="strong" sx={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', visibility: { xs: company ? 'hidden' : 'visible', sm: 'visible' } }}>{['Tablora', organization?.name].filter(Boolean).join(' · ')}</Typography>
+      {company && <CompanyLogo src={`/api/logo/${company}`} width={{ xs: 72, sm: 160 }} />}
       <LanguageMenu />
       {children}
     </Toolbar>
@@ -146,7 +149,7 @@ export function Layout({ children, bare }) {
   const paper = { sx: { width: WIDTH, boxSizing: 'border-box' } };
   return (
     <Box sx={{ display: 'flex' }}>
-      <Bar organization={db?.organization} onMenu={bare ? undefined : () => setOpen(true)}>
+      <Bar organization={db?.organization} company={db?.logo} onMenu={bare ? undefined : () => setOpen(true)}>
         <AccountMenu bare={bare} />
       </Bar>
       {!bare && (

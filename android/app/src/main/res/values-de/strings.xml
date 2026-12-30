@@ -16,7 +16,11 @@
     <string name="page_timeout">Die Seite antwortet nicht.</string>
     <string name="page_unreachable">Die Seite ist nicht erreichbar (%1$s).</string>
     <string name="page_certificate">Das Sicherheitszertifikat dieser Seite ist ungültig.</string>
-    <string name="page_retry">%1$s\nNeuer Versuch in %2$d Sekunden.</string>
+    <string name="page_error_title">Diese Seite kann nicht geöffnet werden</string>
+    <string name="page_missing">Die Seite wurde nicht gefunden (Fehler %1$d).</string>
+    <string name="page_server_error">Der Server dieser Seite hat ein Problem (Fehler %1$d).</string>
+    <string name="page_retry">Neuer Versuch in %1$d Sekunden.</string>
+    <string name="retry_now">Jetzt erneut versuchen</string>
     <string name="page_loading">Seite wird geladen</string>
     <string name="page_forbidden">Diese Website ist nicht erlaubt</string>
     <string name="not_set_up">Tablora ist noch nicht eingerichtet.\nFühren Sie provision.ps1 auf Ihrem PC aus.</string>

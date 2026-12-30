@@ -234,6 +234,8 @@ Rollouts and workflows go on where they were. An alert can be sent twice.
 - **Logged-in browsers** are on the same page, with the place and time of their last use. Log out one of them, or all others. A login ends after 7 days.
 - **Users with permission to change settings** see the contents of the profiles on their own tablets only, and can assign only those.
 - The **log** shows who did what. It is kept for a year, unless you choose another number of days under **Settings > General**. **Two-factor authentication** is turned on under your user name at the top of the page, **Account**, and can be made mandatory under Settings.
+- **Company logo:** choose an image under **Settings > General**. It is shown at the top of every page and on the login page, so also to people who have not logged in.
+  Each organization has its own. If its users log in at the address of the server, the login page shows the logo of the main organization.
 - **Languages:** English, Dutch, German, French and Spanish, chosen per user at the top of the page. The language of alerts and of
   names in Home Assistant is set under Settings. Texts on the tablet itself follow the language of Android.
   The texts are in `server/public/i18n/`; the English text is the key. A new file there needs an entry in `LANGUAGES` in
@@ -433,6 +435,9 @@ happen again with every update. To install it anyway, somebody has to be at the 
 3. Tap **More details** and then **Install anyway** on the tablet. Play Protect ignores taps from the remote screen.
 
 Or connect the tablet over USB with USB debugging on, and run `adb install -r dist/tablora.apk`. So try an update on one tablet first, before you roll it out.
+
+**When a page cannot be opened**, for example because its server is off, the tablet shows a page with the reason and a button to try again. It also tries again by
+itself. For the start page this includes the errors 404, 410 and 500 and higher of its server. You can set your own message and the time between attempts in the profile.
 
 Android's own updates are planned in the profile, under Android updates: a time window, postponing, and a yearly period without updates.
 
@@ -672,11 +677,12 @@ The buttons above the screen are those of Android: back, home and recent apps. T
   To turn kiosk mode off for good, change the settings.
 - **Screen on** and **Screen off**.
 - **Black screen**, see below.
+- **Restart tablet**. A tablet with a lock code stays offline afterwards, until somebody enters the code on it.
 
 ### Smooth video
 
 Without anything else you see about 3 separate images per second. With a permission of Android for recording the screen, the tablet sends smooth video
-instead. The line above the screen tells which of the two you see, and why.
+instead. The icon next to **Actions** tells which of the two you see. Click it to see why, and to ask for the permission.
 
 - **Once, over USB:** `adb shell appops set nl.tablora.agent PROJECT_MEDIA allow`. Nobody at the tablet has to approve anything after that, also not
   after a restart or an update of the app. `scripts/provision.ps1` does this by itself; for a tablet that you set up with a QR code or before this

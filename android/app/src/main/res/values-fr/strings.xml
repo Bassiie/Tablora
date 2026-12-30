@@ -16,7 +16,11 @@
     <string name="page_timeout">La page ne répond pas.</string>
     <string name="page_unreachable">La page est inaccessible (%1$s).</string>
     <string name="page_certificate">Le certificat de sécurité de cette page n’est pas valide.</string>
-    <string name="page_retry">%1$s\nNouvelle tentative dans %2$d secondes.</string>
+    <string name="page_error_title">Impossible d’ouvrir cette page</string>
+    <string name="page_missing">La page est introuvable (erreur %1$d).</string>
+    <string name="page_server_error">Le serveur de cette page a un problème (erreur %1$d).</string>
+    <string name="page_retry">Nouvelle tentative dans %1$d secondes.</string>
+    <string name="retry_now">Réessayer maintenant</string>
     <string name="page_loading">Chargement de la page</string>
     <string name="page_forbidden">Ce site web n’est pas autorisé</string>
     <string name="not_set_up">Tablora n’est pas encore configuré.\nExécutez provision.ps1 sur votre PC.</string>

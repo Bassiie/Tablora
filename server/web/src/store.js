@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react';
 
-/** State that the whole app shares. `db` is the overview of the server; `phase` is loading, setup, join, login or app. `organizations`: there are several on this server. */
-let state = { phase: 'loading', setupAllowed: false, organizations: false, join: null, db: null, language: 'en', toast: null, dialog: null, uploads: [] };
+/** State that the whole app shares. `db` is the overview of the server; `phase` is loading, setup, join, login or app. `organizations`: there are several on this server. `logo`: of the company, for the login page. */
+let state = { phase: 'loading', setupAllowed: false, organizations: false, logo: null, join: null, db: null, language: 'en', toast: null, dialog: null, uploads: [] };
 const listeners = new Set();
 
 export const getState = () => state;
