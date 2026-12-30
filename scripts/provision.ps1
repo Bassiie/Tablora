@@ -50,6 +50,7 @@ if ($owners -match [regex]::Escape($pkg)) {
     Write-Host 'OK  Device Owner set'
 }
 Assert-Adb 'Permission: remote screen' (Invoke-Adb shell pm grant $pkg android.permission.WRITE_SECURE_SETTINGS)
+Assert-Adb 'Permission: smooth remote screen' (Invoke-Adb shell appops set $pkg PROJECT_MEDIA allow)
 Assert-Adb 'Permission: files' (Invoke-Adb shell appops set $pkg MANAGE_EXTERNAL_STORAGE allow)
 Assert-Adb 'Permission: fixed orientation' (Invoke-Adb shell appops set $pkg WRITE_SETTINGS allow)
 Assert-Adb 'Excluded from battery saving' (Invoke-Adb shell cmd deviceidle whitelist "+$pkg")

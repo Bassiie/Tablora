@@ -3,8 +3,8 @@ package nl.tablora.agent
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.graphics.Bitmap
-import android.graphics.Path
 import android.graphics.Point
+import android.graphics.PointF
 import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.Handler
@@ -21,8 +21,8 @@ import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 
 /**
- * Screen images and input through accessibility. Unlike MediaProjection this needs no permission
- * per session; Android does limit it to about 3 images per second.
+ * Input and separate images of the screen through accessibility. The images need no further permission, but Android
+ * limits them to about 3 per second; see [ScreenVideo] for the smooth way.
  */
 class RemoteService : AccessibilityService() {
     private val worker = Executors.newSingleThreadScheduledExecutor()
@@ -33,6 +33,11 @@ class RemoteService : AccessibilityService() {
     @Volatile private var black: BlackScreen? = null
     private val endBlack = Runnable { setBlack(false) }
 
+    private val finger = Finger(this, main)
+    /** The black screen lets a gesture through as a whole, so then it is kept until the pointer goes up. */
+    private val held = mutableListOf<Pair<Double, Double>>()
+    private var heldMs = 0L
+
     val isBlack get() = black != null
 
     /** On the main thread. Never stays on by itself: it ends when nobody is watching, and [BLACK_MS] after the last input. */
@@ -40,11 +45,16 @@ class RemoteService : AccessibilityService() {
         main.removeCallbacks(endBlack)
         if (on && black == null) {
             check(Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) { "The black screen needs Android 14 or newer" }
-            black = BlackScreen(this, worker).also { it.show() }
+            val cover = BlackScreen(this, worker)
+            finger.up()
+            black = cover
+            MdmService.instance?.updateWatching() // video would show the cover, so that stops first
+            cover.show()
         } else if (!on) {
             val old = black ?: return
             black = null
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) old.remove()
+            MdmService.instance?.updateWatching()
             MdmService.instance?.stateSoon()
         }
         if (on) main.postDelayed(endBlack, BLACK_MS)
@@ -76,8 +86,12 @@ class RemoteService : AccessibilityService() {
         schedule(0)
     }
 
+    /** Video takes over. */
+    fun stopImages() { sink = null }
+
     fun stopCapture() {
-        sink = null
+        stopImages()
+        finger.up()
         setBlack(false)
     }
 
@@ -146,20 +160,36 @@ class RemoteService : AccessibilityService() {
                 val p = a.getJSONArray("points")
                 gesture(List(p.length()) { p.getJSONArray(it).run { getDouble(0) to getDouble(1) } }, a.getLong("ms").coerceIn(50, 5000))
             }
+            "input.down" -> {
+                held.clear()
+                heldMs = 0
+                val at = a.getDouble("x") to a.getDouble("y")
+                if (isBlack) held += at else finger.down(point(at))
+            }
+            "input.move" -> {
+                val to = a.getJSONArray("points").let { p -> List(p.length().coerceAtMost(200)) { p.getJSONArray(it).run { getDouble(0) to getDouble(1) } } }
+                val ms = a.getLong("ms").coerceIn(0, 5000)
+                if (held.isEmpty()) finger.move(to.map(::point), ms)
+                else if (held.size < 500) { held += to; heldMs += ms }
+            }
+            "input.up" -> {
+                if (held.isEmpty()) finger.up() else gesture(held, heldMs.coerceIn(60, 5000))
+                held.clear()
+            }
             "input.text" -> inputMethod?.currentInputConnection?.commitText(a.getString("text"), 1, null)
             "input.key" -> key(a.getString("key"))
         }
     }
 
+    /** From 0 to 1, to a place on the screen. */
+    private fun point(at: Pair<Double, Double>): PointF {
+        val size = displaySize()
+        return PointF((at.first * (size.x - 1)).toFloat().coerceAtLeast(0f), (at.second * (size.y - 1)).toFloat().coerceAtLeast(0f))
+    }
+
     private fun gesture(points: List<Pair<Double, Double>>, ms: Long) {
         if (points.isEmpty()) return
-        val size = displaySize()
-        val path = Path()
-        points.forEachIndexed { i, (x, y) ->
-            val px = (x * (size.x - 1)).toFloat().coerceAtLeast(0f)
-            val py = (y * (size.y - 1)).toFloat().coerceAtLeast(0f)
-            if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
-        }
+        val path = Finger.path(points.map(::point))
         val gesture = GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0, ms)).build()
         val cover = black
         if (cover != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) cover.letThrough(ms) { dispatchGesture(gesture, null, null) }

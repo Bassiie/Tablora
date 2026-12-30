@@ -272,6 +272,8 @@ object Prefs {
     val remoteQuality get() = config.optInt("remoteQuality", 65)
     val remoteMaxSide get() = config.optInt("remoteMaxSide", 1280)
     val remoteIntervalMs get() = config.optLong("remoteIntervalMs", 340)
+    val remoteVideo get() = config.optBoolean("remoteVideo", true)
+    val remoteKbps get() = config.optInt("remoteKbps", 4000)
     val filesEnabled get() = config.optBoolean("filesEnabled", true)
 
     val locationEnabled get() = config.optBoolean("locationEnabled")
