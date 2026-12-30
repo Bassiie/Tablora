@@ -31,6 +31,7 @@ import { Reports } from './reports.js';
 import { Scripts } from './scripts.js';
 import { Workflows } from './workflows.js';
 import { Areas } from './areas.js';
+import { checkLockAction } from './screenLock.js';
 import { Attestation } from './attestation.js';
 import { LANGUAGES, translate } from './i18n.js';
 import { COMMANDS, HomeAssistant, testMqtt } from './mqtt.js';
@@ -799,6 +800,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     if (permission === 'admin' && !req.user.admin) throw new HttpError(403, 'Administrators only');
     if (permission === 'admin') mustBeRecent(req);
     if (action === 'releaseOwner' && d.lost) throw new HttpError(409, 'End lost mode first');
+    if (action.startsWith('lock.')) checkLockAction(d, devices.config(d), action);
     const duration = action === 'unlock' && Number.isInteger(req.body?.minutes) && `${req.body.minutes} min`;
     const target = [d.name, req.body?.path || req.body?.package || duration].filter(Boolean).join(', ');
     const message = action === 'message' && devices.messages.add(d.id, actionArgs(action, req.body), req.user.username);

@@ -24,8 +24,8 @@ const INFO = new Map([
 const STATE = new Map([
   ...kinds(text, 'motionError proximityError currentUrl ip'),
   ...kinds(number, 'battery batteryTemp batteryVoltage brightness volume lostAt relockAt wifiRssi wifiSpeed wifiFrequency storageFree storageTotal ramFree ramTotal pendingUpdate uptime pinFails pinBlockedUntil'),
-  ...kinds(bool, 'charging screen locked lostAlarm unlocked unlockedRemotely setupDone motion near black networkTrial'),
-  ['networkProblems', (v) => v], // always read through readProblems, which accepts anything
+  ...kinds(bool, 'charging screen locked lostAlarm unlocked unlockedRemotely setupDone motion near black networkTrial lockSecure lockSufficient lockToken'),
+  ['networkProblems', (v) => v], ['lockProblems', (v) => v], // always read through readProblems, which accepts anything
 ]);
 
 const clean = (rules, data) => (isObject(data) ? Object.fromEntries(Object.entries(data).slice(0, MAX_FIELDS)

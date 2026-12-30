@@ -77,6 +77,15 @@ export const SCHEMA = [
     { key: 'orientation', type: 'choice', def: 'auto', options: { auto: 'Automatic', landscape: 'Landscape', portrait: 'Portrait', landscapeFlip: 'Landscape, upside down', portraitFlip: 'Portrait, upside down' }, label: 'Orientation' },
     { key: 'autoBrightness', type: 'bool', def: false, label: 'Automatic brightness', help: 'Setting the brightness by hand only works when this is off' },
   ]),
+  ...G('Screen lock', [
+    { key: 'lockComplexity', type: 'choice', def: 'none', options: { none: 'No lock code required', low: 'Low: a pattern or any PIN', medium: 'Medium: a PIN of 4 digits without a simple sequence, or a password', high: 'High: a PIN of 8 digits without a simple sequence, or a password of 6 characters' }, label: 'Lock code', help: 'Not together with kiosk mode: after every restart, a tablet with a lock code is unreachable and without Tablora until somebody enters the code on the tablet' },
+    { key: 'lockTimeoutSec', type: 'int', def: 0, min: 0, max: 86400, label: 'Lock after at most (seconds)', help: '0 is off; otherwise at least 10. Does nothing while Tablora itself keeps the screen on, see "Keep the screen on".' },
+    { key: 'lockWipeFails', type: 'int', def: 0, min: 0, max: 100, label: 'Erase the tablet after this many wrong lock codes', help: 'Careful: anybody at the tablet, a child too, can then erase EVERYTHING on it by guessing. It cannot be undone. 0 is off; otherwise at least 5.' },
+    { key: 'lockNoCamera', type: 'bool', def: false, label: 'No camera on the lock screen' },
+    { key: 'lockNoNotifications', type: 'bool', def: false, label: 'No notifications on the lock screen' },
+    { key: 'lockNoBiometrics', type: 'bool', def: false, label: 'Do not unlock with a fingerprint or face' },
+    { key: 'lockNoTrust', type: 'bool', def: false, label: 'Do not stay unlocked with Smart Lock', help: 'For example near a trusted device or in a trusted place' },
+  ].map((f) => ({ ...f, feature: 'screenLock' }))),
   ...G('Motion and proximity', [
     { key: 'motionEnabled', type: 'bool', def: false, label: 'Detect motion with the camera', help: 'The tablet compares the images itself; they are not stored or sent. Does not work when the camera is disabled.' },
     { key: 'motionWake', type: 'bool', def: true, label: 'Turn the screen on when the camera sees motion' },
@@ -140,6 +149,7 @@ export const SCHEMA = [
     { key: 'complyKiosk', type: 'bool', def: true, label: 'Kiosk must be locked when it is on' },
     { key: 'complySecure', type: 'bool', def: false, label: 'Connection must be encrypted (https)' },
     { key: 'complyDebugging', type: 'bool', def: false, label: 'USB debugging must be off' },
+    { key: 'complyLock', type: 'bool', def: false, feature: 'screenLock', label: 'Lock code must be as strong as required', help: 'The strength is chosen under Screen lock' },
     { key: 'complyAuthentic', type: 'bool', def: false, label: 'Tablet must be proven unmodified', help: 'The hardware has to prove that the bootloader is locked and Android is the one of the manufacturer. Not every tablet can do this, so look at Authenticity on the page of the tablet first. A system of your own, such as GrapheneOS, does not pass.' },
     { key: 'complyMinSdk', type: 'choice', def: 'any', options: { any: 'Any version', sdk33: 'Android 13', sdk34: 'Android 14', sdk35: 'Android 15', sdk36: 'Android 16' }, label: 'Oldest allowed Android version' },
     { key: 'complyPatchDays', type: 'int', def: 0, min: 0, max: 3650, label: 'Security patch at most this old (days)', help: '0 is off' },
@@ -254,6 +264,8 @@ export function validateCombination(c, wifi = []) {
   if (c.proxyMode === 'pac' && !c.proxyPac) throw new HttpError(400, 'Fill in the address of the PAC file');
   if (c.dnsMode === 'host' && !c.dnsHost) throw new HttpError(400, 'Fill in the private DNS server');
   if (c.wifiPolicy !== 'any' && !c.wifiSsids.length) throw new HttpError(400, 'Fill in the names of the wifi networks');
+  if (c.kiosk && c.lockComplexity !== 'none') throw new HttpError(400, 'Kiosk mode and a required lock code do not go together: after a restart the tablet would be unreachable until somebody enters the code');
+  if (c.lockWipeFails > 0 && c.lockWipeFails < 5) throw new HttpError(400, 'Erasing after wrong lock codes needs at least 5 attempts');
   // Android also applies these rules to the networks that we add.
   for (const { ssid, security } of wifi) {
     if (c.wifiPolicy !== 'any' && c.wifiSsids.includes(ssid) !== (c.wifiPolicy === 'allow')) throw new HttpError(400, 'Wifi network {ssid} is not allowed by the settings under Network', { params: { ssid } });

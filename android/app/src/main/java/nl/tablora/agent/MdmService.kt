@@ -407,6 +407,7 @@ class MdmService : Service() {
             "clearWebData" -> activity().clearWebData()
             "loadUrl" -> { notLost(); KioskActivity.show(this); activity().load(a.getString("url")) }
             "screen" -> setScreen(a.getBoolean("on"))
+            "lock" -> { Policy.requireOwner(this); dpm.lockNow() }
             "relock" -> relock()
             "unlock" -> {
                 notLost()
@@ -544,6 +545,11 @@ class MdmService : Service() {
         "script" -> Shell.run(this, a.getString("text"), a.getLong("seconds").coerceIn(1, 300)).let {
             JSONObject().put("code", it.code ?: JSONObject.NULL).put("output", it.output).put("timedOut", it.code == null)
         }
+        "lock.code", "lock.clear" -> {
+            ScreenLock.setCode(this, if (cmd == "lock.code") a.getString("code") else null)
+            main.post { Policy.apply(this); KioskActivity.refresh(); stateSoon() }
+            Unit
+        }
         "attest" -> Attestation.run(this, a.getString("challenge"))
         "diagnostics" -> Diagnostics.run(this, http)
         "sync" -> Sync.run(this, a) { id, file -> call(request("files/$id").build()) { r -> file.outputStream().use { r.body!!.byteStream().copyTo(it) } } }
@@ -630,7 +636,7 @@ class MdmService : Service() {
         .put("files", Environment.isExternalStorageManager()).put("proximity", presence.hasSensor)
         .put("keyLevel", TabletKey.level).put("sdk", Build.VERSION.SDK_INT).put("patch", Build.VERSION.SECURITY_PATCH)
         .put("adb", Settings.Global.getInt(contentResolver, Settings.Global.ADB_ENABLED, 0) == 1)
-        .put("features", JSONArray(listOf("sync", "lost", "messages", "location", "appPolicy", "attestation", "network", "look", "clipboard", "scripts", "androidSettings", "pinLimit", "enterpriseWifi") + if (Build.VERSION.SDK_INT >= 34) listOf("blackScreen") else emptyList())).put("packages", packages())
+        .put("features", JSONArray(listOf("sync", "lost", "messages", "location", "appPolicy", "attestation", "network", "look", "clipboard", "scripts", "androidSettings", "pinLimit", "screenLock", "enterpriseWifi") + if (Build.VERSION.SDK_INT >= 34) listOf("blackScreen") else emptyList())).put("packages", packages())
 
     /** Version per app, without the apps that came with the tablet unless they are updated or required. */
     private fun packages() = JSONObject().also { o ->
@@ -671,6 +677,7 @@ class MdmService : Service() {
             .put("storageFree", disk.availableBytes).put("storageTotal", disk.totalBytes)
             .put("ramFree", ram.availMem).put("ramTotal", ram.totalMem)
             .put("pendingUpdate", Policy.pendingUpdate(this)).put("uptime", SystemClock.elapsedRealtime() / 60_000)
+            .also { ScreenLock.report(this, it) }
     }
 
     private fun apps(): JSONArray {
@@ -692,7 +699,7 @@ class MdmService : Service() {
 
     companion object {
         private const val TAG = "Tablora"
-        private val BACKGROUND = setOf("sync", "diagnostics", "locate", "server", "apps.list", "apps.describe", "fs.list", "fs.mkdir", "fs.delete", "fs.rename", "fs.send", "fs.receive", "install", "attest", "clipboard.get", "script")
+        private val BACKGROUND = setOf("sync", "diagnostics", "locate", "server", "apps.list", "apps.describe", "fs.list", "fs.mkdir", "fs.delete", "fs.rename", "fs.send", "fs.receive", "install", "attest", "clipboard.get", "script", "lock.code", "lock.clear")
         @Volatile var instance: MdmService? = null
 
         fun start(ctx: Context, restart: Boolean = false) {

@@ -41,4 +41,6 @@
     <string name="lost_call">Veuillez appeler le %1$s</string>
     <string name="messages">Messages</string>
     <string name="message_title">Message de l’administrateur</string>
+    <string name="lock_needed">Cette tablette a besoin d\'un code de verrouillage</string>
+    <string name="lock_needed_tap">Touchez pour en choisir un</string>
 </resources>

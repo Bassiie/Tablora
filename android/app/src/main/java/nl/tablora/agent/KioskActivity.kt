@@ -175,6 +175,7 @@ class KioskActivity : Activity() {
         if (Prefs.kiosk && !locked && Policy.dpm(this).isLockTaskPermitted(packageName)) startLockTask()
         if (!Prefs.kiosk && locked) stopLockTask()
 
+        setShowWhenLocked(Prefs.kiosk || !ScreenLock.wanted)
         // A lost tablet saves its battery, so it stays reachable longer.
         if (Prefs.keepScreenOn && Prefs.lost == null) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)

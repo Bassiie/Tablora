@@ -1,4 +1,5 @@
 import { HttpError } from './errors.js';
+import { lockCode } from './screenLock.js';
 
 const pct = (v) => {
   const n = Math.round(Number(v));
@@ -41,6 +42,9 @@ export const ACTIONS = {
   speak: ['control', (a) => ({ text: text(a.text) })],
   message: ['control', (a) => ({ text: text(a.text), top: a.top === true })], // top: over everything, instead of a notification
   reboot: ['control', none],
+  lock: ['control', none],
+  'lock.code': ['admin', (a) => ({ code: lockCode(a.code) })],
+  'lock.clear': ['admin', none],
   locate: ['control', none], // the position arrives separately, for users who may see it
   loadUrl: ['config', (a) => ({ url: httpUrl(a.url) })],
   clearWebData: ['config', none],
@@ -60,7 +64,7 @@ export const ACTIONS = {
 };
 export const QUIET = new Set(['apps.list', 'apps.describe', 'fs.list', 'diagnostics']); // read only, not in the log
 
-const TIMEOUTS = { diagnostics: 45000, locate: 50000, 'apps.describe': 30000 };
+const TIMEOUTS = { diagnostics: 45000, locate: 50000, 'lock.code': 30000, 'lock.clear': 30000, 'apps.describe': 30000 };
 
 export function actionPermission(action) {
   if (!Object.hasOwn(ACTIONS, action)) throw new HttpError(400, 'Unknown command');
