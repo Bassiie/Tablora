@@ -1,12 +1,16 @@
 import crypto from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
+import net from 'node:net';
 import mqtt from 'mqtt';
 import { actionArgs, runAction } from './actions.js';
 import { AGENT_PACKAGE } from './devices.js';
 import { HttpError } from './errors.js';
 import { format, translate } from './i18n.js';
+import { PRIVATE } from './outbound.js';
 
+/** The first part of every topic. Another organization has its own, because both can use the same broker. */
 const BASE = 'tablora';
+export const baseOf = (organization) => (organization ? `${BASE}-${organization.id}` : BASE);
 const DISCOVERY = 'homeassistant';
 
 /** What Home Assistant can ask of a tablet. Whoever can write to the broker can do the same, so each can be turned off. */
@@ -15,8 +19,8 @@ export const COMMANDS = {
   reload: 'Reload page', url: 'Change the start page', kiosk: 'Turn kiosk mode on and off', reboot: 'Restart tablet', update: 'Update the MDM app',
 };
 
-export function discoveryPayload(d, language = 'en', allowed = Object.keys(COMMANDS)) {
-  const t = `${BASE}/${d.id}`;
+export function discoveryPayload(d, language = 'en', allowed = Object.keys(COMMANDS), base = BASE) {
+  const t = `${base}/${d.id}`;
   // Only a platform: that removes the entity from Home Assistant if it was there before.
   const c = (key, platform, name, extra) => [
     key,
@@ -42,7 +46,7 @@ export function discoveryPayload(d, language = 'en', allowed = Object.keys(COMMA
     origin: { name: 'Tablora' },
     state_topic: `${t}/state`,
     availability_mode: 'all',
-    availability: [{ topic: `${BASE}/status` }, { topic: `${t}/availability` }],
+    availability: [{ topic: `${base}/status` }, { topic: `${t}/availability` }],
     components: Object.fromEntries([
       sensor('battery', 'Battery', { device_class: 'battery', unit_of_measurement: '%', state_class: 'measurement' }),
       sensor('batteryTemp', 'Battery temperature', {
@@ -111,6 +115,7 @@ export function explain(e, { host, port }) {
   if (code === 'ECONNREFUSED') return { msg: 'Nothing answers on {host} port {port}. Is the MQTT broker running?', params };
   if ([4, 5, 134, 135].includes(code)) return { msg: 'The broker refuses the user name or password', params: {} };
   if (['ETIMEDOUT', 'EHOSTUNREACH', 'ENETUNREACH', 'TIMEOUT'].includes(code) || /connack timeout/.test(e.message)) return { msg: 'No answer from {host} port {port}', params };
+  if (code === PRIVATE) return { msg: 'This organization may not connect to addresses in the network of the server', params: {} };
   if (CERT.test(code)) return { msg: 'The certificate of the broker is not trusted: {reason}', params: { reason: e.message } };
   return { msg: 'Connecting failed: {reason}', params: { reason: e.message || String(code) } };
 }
@@ -120,10 +125,23 @@ const options = (m) => ({
   ...(m.user && { username: m.user, password: m.password }),
 });
 
+/** Without encryption the library makes the connection itself, so then the address has to be checked here. */
+function open(m, outbound, extra) {
+  const o = { ...options(m), ...extra };
+  const checked = outbound?.options(m.host) || {};
+  return checked.lookup && !m.tls ? new mqtt.MqttClient(() => net.connect({ host: m.host, port: m.port, ...checked }), o) : mqtt.connect({ ...o, ...checked });
+}
+
 /** Tries settings that are not saved yet: logs in, and sends itself a message to check the permissions of the user. */
-export async function testMqtt(m, timeout = TIMEOUT) {
-  const topic = `${BASE}/test/${crypto.randomBytes(6).toString('hex')}`;
-  const client = mqtt.connect({ ...options(m), reconnectPeriod: 0 });
+export async function testMqtt(m, timeout = TIMEOUT, { outbound, base = BASE } = {}) {
+  const topic = `${base}/test/${crypto.randomBytes(6).toString('hex')}`;
+  let client;
+  try {
+    client = open(m, outbound, { reconnectPeriod: 0 });
+  } catch (e) {
+    const { msg, params } = explain(e, m);
+    throw new HttpError(502, msg, { params });
+  }
   let connected = false;
   let timer;
   try {
@@ -138,7 +156,7 @@ export async function testMqtt(m, timeout = TIMEOUT) {
       });
     });
   } catch (e) {
-    const { msg, params } = connected ? { msg: 'Logged in, but this user may not read and write topics under tablora/' } : explain(e, m);
+    const { msg, params } = connected ? { msg: 'Logged in, but this user may not read and write topics under {topic}/', params: { topic: base } } : explain(e, m);
     throw new HttpError(502, msg, { params });
   } finally {
     clearTimeout(timer);
@@ -148,8 +166,8 @@ export async function testMqtt(m, timeout = TIMEOUT) {
 
 /** Connection with Home Assistant over MQTT; follows the settings while the server runs. */
 export class HomeAssistant {
-  constructor(devices, store, settings) {
-    Object.assign(this, { devices, store, settings, client: null, now: null, state: 'off', error: null, since: null, seen: null, announced: new Map() });
+  constructor(devices, store, settings, { outbound, base = BASE } = {}) {
+    Object.assign(this, { devices, store, settings, outbound, base, client: null, now: null, state: 'off', error: null, since: null, seen: null, announced: new Map() });
     devices.on('change', (id) => this.publish(id));
     devices.on('reset', () => this.publishAll());
     devices.on('removed', (id) => this.client?.connected && this.forget(this.client, id));
@@ -173,7 +191,13 @@ export class HomeAssistant {
   }
 
   connect(m) {
-    const client = mqtt.connect({ ...options(m), reconnectPeriod: 5000, will: { topic: `${BASE}/status`, payload: 'offline', retain: true, qos: 1 } });
+    let client;
+    try {
+      client = open(m, this.outbound, { reconnectPeriod: 5000, will: { topic: `${this.base}/status`, payload: 'offline', retain: true, qos: 1 } });
+    } catch (e) {
+      Object.assign(this, { state: 'error', since: Date.now(), error: explain(e, m) });
+      return;
+    }
     const set = (state, error = null) => {
       if (this.client !== client) return;
       if (error && error.msg !== this.error?.msg) console.warn(`MQTT: ${format(error.msg, error.params)}`);
@@ -186,8 +210,8 @@ export class HomeAssistant {
       if (this.client !== client) return;
       console.log('MQTT connected');
       set('connected');
-      client.subscribe([`${BASE}/+/set/+`, `${DISCOVERY}/status`]);
-      this.pub(client, `${BASE}/status`, 'online');
+      client.subscribe([`${this.base}/+/set/+`, `${DISCOVERY}/status`]);
+      this.pub(client, `${this.base}/status`, 'online');
       this.publishAll();
     });
     client.on('error', (e) => set('error', explain(e, m)));
@@ -218,7 +242,7 @@ export class HomeAssistant {
     client.on('error', () => {});
     if (client.connected) {
       if (remove) Object.keys(this.store.data.devices).forEach((id) => this.forget(client, id));
-      this.pub(client, `${BASE}/status`, remove ? '' : 'offline');
+      this.pub(client, `${this.base}/status`, remove ? '' : 'offline');
       // Waits until everything has been sent, but not forever.
       await Promise.race([client.endAsync(), new Promise((r) => setTimeout(r, 3000).unref())]);
     }
@@ -232,19 +256,19 @@ export class HomeAssistant {
   forget(client, id) {
     this.announced.delete(id);
     this.pub(client, `${DISCOVERY}/device/tablora_${id}/config`, '');
-    for (const s of ['availability', 'state', 'update']) this.pub(client, `${BASE}/${id}/${s}`, '');
+    for (const s of ['availability', 'state', 'update']) this.pub(client, `${this.base}/${id}/${s}`, '');
   }
 
   publish(id) {
     const { client } = this;
     if (!client?.connected) return;
     const d = this.devices.view(id);
-    const discovery = JSON.stringify(discoveryPayload(d, this.settings.all.language, this.settings.all.mqtt.commands));
+    const discovery = JSON.stringify(discoveryPayload(d, this.settings.all.language, this.settings.all.mqtt.commands, this.base));
     if (this.announced.get(id) !== discovery) {
       this.pub(client, `${DISCOVERY}/device/tablora_${id}/config`, discovery);
       this.announced.set(id, discovery);
     }
-    const t = `${BASE}/${id}`;
+    const t = `${this.base}/${id}`;
     this.pub(client, `${t}/availability`, d.online ? 'online' : 'offline');
     this.pub(client, `${t}/state`, { ...d.state, problem: !!d.compliance?.length, kiosk: d.config.kiosk, url: d.config.url.slice(0, 255) });
     this.pub(client, `${t}/update`, {

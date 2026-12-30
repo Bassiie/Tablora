@@ -10,8 +10,10 @@ export const isSealed = (text) => typeof text === 'string' && text.startsWith(PR
  * AES-256-GCM. `place` says where the text belongs, so an encrypted text cannot be moved to another place.
  */
 export class Vault {
-  constructor(secret) {
-    this.key = Buffer.from(crypto.hkdfSync('sha256', secret, '', 'tablora database', 32));
+  constructor(secret, purpose = 'tablora database') {
+    this.key = Buffer.from(crypto.hkdfSync('sha256', secret, '', purpose, 32));
+    // A key of its own for every organization, so what was encrypted for one can never be opened in another.
+    this.derive = (id) => new Vault(secret, `tablora database ${id}`);
   }
 
   /** From a file with at least 32 characters, or null without a file name. */

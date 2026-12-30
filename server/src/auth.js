@@ -10,6 +10,7 @@ import { checkTotp, newSecret } from './totp.js';
 
 const scrypt = promisify(crypto.scrypt);
 export const RESET_FILE = 'reset.json';
+export const NO_INVITE = 'This link does not work any more. Ask the administrator of the server for a new one';
 const SESSION_MS = 7 * 24 * 3600 * 1000;
 const MIN = 60_000;
 /** For so long after logging in or confirming, sensitive actions are possible without entering the password again. */
@@ -39,6 +40,12 @@ export class Limiter {
     if (blocked) throw new HttpError(429, 'Too many attempts, try again in {minutes} minutes', { params: { minutes: this.minutes } });
   }
 
+  /** An attempt that turned out to be right does not count. */
+  undo(key) {
+    const f = this.keys.get(key);
+    if (f) f.count--;
+  }
+
   clear(...keys) {
     for (const k of keys) this.keys.delete(k);
   }
@@ -61,24 +68,36 @@ export const PERMISSIONS = {
 /** Takes 64 MB and part of a second, so guessing the passwords from a stolen database is slow. */
 const COST = { N: 2 ** 16, r: 8, p: 2, maxmem: 128 * 1024 * 1024 };
 const STRONG = 'scrypt16:';
-let line = Promise.resolve();
-/** One at a time: many people logging in at once must not use up the memory. */
-const derive = (password, salt, cost) => {
-  const job = line.then(() => scrypt(password, salt, 32, cost));
-  line = job.catch(() => {});
-  return job;
-};
+const lines = new Map(); // owner -> what waits
+let working = false;
+/** One at a time: many people logging in at once must not use up the memory. The organizations (`owner`) take turns, so none of them holds up the others. */
+const derive = (password, salt, cost, owner = '') => new Promise((resolve, reject) => {
+  if (!lines.has(owner)) lines.set(owner, []);
+  lines.get(owner).push(() => scrypt(password, salt, 32, cost).then(resolve, reject));
+  if (!working) work();
+});
+async function work() {
+  working = true;
+  while (lines.size) {
+    const [[owner, jobs]] = lines;
+    lines.delete(owner);
+    const job = jobs.shift();
+    if (jobs.length) lines.set(owner, jobs); // at the back
+    await job();
+  }
+  working = false;
+}
 
-export async function hash(password, salt = crypto.randomBytes(16).toString('base64url')) {
-  return `${STRONG}${salt}:${(await derive(password, salt, COST)).toString('base64url')}`;
+export async function hash(password, salt = crypto.randomBytes(16).toString('base64url'), owner) {
+  return `${STRONG}${salt}:${(await derive(password, salt, COST, owner)).toString('base64url')}`;
 }
 /** Until 0.9.1 the cost was that of Node. Those are replaced when the user logs in; `better` is the hash for that. */
-async function verify(password, stored) {
+async function verify(password, stored, owner) {
   const old = !stored.startsWith(STRONG);
   const [salt, key] = stored.slice(old ? 0 : STRONG.length).split(':');
   // Also for an old one, so the time does not tell which users exist.
-  const strong = await hash(password, old ? undefined : salt);
-  const [a, b] = old ? [await derive(password, salt, {}), Buffer.from(key, 'base64url')] : [Buffer.from(strong), Buffer.from(stored)];
+  const strong = await hash(password, old ? undefined : salt, owner);
+  const [a, b] = old ? [await derive(password, salt, {}, owner), Buffer.from(key, 'base64url')] : [Buffer.from(strong), Buffer.from(stored)];
   const ok = a.length === b.length && crypto.timingSafeEqual(a, b);
   return { ok, ...(ok && old && { better: strong }) };
 }
@@ -91,8 +110,9 @@ const newSetupCode = () => Array.from({ length: 9 }, (_, i) => (i === 4 ? '-' : 
 export const permissionsOf = (user, roles) => (user.role ? roles.find((r) => r.id === user.role)?.permissions || [] : user.permissions);
 
 export class Auth {
-  constructor(store) {
-    this.store = store;
+  /** `organization` is only there for another organization than the main one; see Organizations. */
+  constructor(store, organization = null) {
+    Object.assign(this, { store, organization });
     this.sessions = new Map(); // sid -> { userId, exp, id, at, seenAt, provenAt, ip, agent, provider }
     this.passkeys = new Passkeys(this);
     this.byAddress = new Limiter(8, 5);
@@ -159,7 +179,9 @@ export class Auth {
 
   checkSetupCode(ip, code) {
     this.byAddress.hit(ip);
-    if (!safeEqual(String(code ?? '').toUpperCase().replace(/[^A-Z0-9]/g, ''), this.setupCode.replace('-', ''))) throw new HttpError(403, 'The setup code is incorrect. It is in the log of the server');
+    if (this.organization) {
+      if (!this.organization.invited(code)) throw new HttpError(403, NO_INVITE);
+    } else if (!safeEqual(String(code ?? '').toUpperCase().replace(/[^A-Z0-9]/g, ''), this.setupCode.replace('-', ''))) throw new HttpError(403, 'The setup code is incorrect. It is in the log of the server');
     this.byAddress.clear(ip);
   }
 
@@ -202,7 +224,7 @@ export class Auth {
       this.onFail(user, ip, last);
       return new HttpError(401, message, extra);
     };
-    const { ok, better } = await verify(String(password ?? '').slice(0, 200), user?.password || this.dummy);
+    const { ok, better } = await verify(String(password ?? '').slice(0, 200), user?.password || this.dummy, this.organization?.id);
     if (!user || !ok) throw refuse('Incorrect user name or password');
     this.checkLocal(user);
     if (user.totp) {
@@ -290,7 +312,7 @@ export class Auth {
   }
 
   async matches(user, password) {
-    return !!user.password && (await verify(String(password ?? '').slice(0, 200), user.password)).ok;
+    return !!user.password && (await verify(String(password ?? '').slice(0, 200), user.password, this.organization?.id)).ok;
   }
 
   /** Somebody with a session must not be able to keep guessing the password. */
@@ -355,7 +377,7 @@ export class Auth {
 
   async newPassword(pw) {
     if (typeof pw !== 'string' || pw.length < 8 || pw.length > 200) throw new HttpError(400, 'Choose a password of at least 8 characters');
-    return hash(pw);
+    return hash(pw, undefined, this.organization?.id);
   }
 
   async changeOwn(user, sid, current, next) {

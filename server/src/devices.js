@@ -23,8 +23,10 @@ const INSTALLED_SHOWN = 10 * 60_000;
  * points (as sent by the tablet), location (one stored point: { at, lat, lon, accuracy }) and located (the stored points changed).
  */
 export class Devices extends EventEmitter {
-  constructor(store, enrollments) {
+  /** `taken` tells whether another organization on this server has a tablet with this id. */
+  constructor(store, enrollments, taken = () => false) {
     super();
+    this.taken = taken;
     this.setMaxListeners(30); // many parts of the server listen
     this.store = store;
     this.enrollments = enrollments;
@@ -139,7 +141,8 @@ export class Devices extends EventEmitter {
     if (!e) throw new HttpError(401, 'Enrollment code is invalid, expired or already used');
     e.uses++;
     const suffix = e.maxUses > 1 ? ` ${e.uses}` : '';
-    const id = crypto.randomBytes(6).toString('hex');
+    let id;
+    do id = crypto.randomBytes(6).toString('hex'); while (Object.hasOwn(this.store.data.devices, id) || this.taken(id));
     const deviceToken = randomToken(32);
     const known = e.profileIds.filter((x) => this.store.data.profiles.some((p) => p.id === x));
     const d = {
