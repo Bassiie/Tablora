@@ -51,7 +51,7 @@ export function Tablets() {
     ...(db.scripts?.length ? [['script', t('Run script')]] : []),
     ...(may(db, 'config') ? [['rename', t('Rename')]] : []),
     ...(may(db, 'config') ? [...db.profiles.map((p) => [`add:${p.id}`, t('Add profile: {name}', { name: p.name })]), ...db.profiles.map((p) => [`drop:${p.id}`, t('Remove profile: {name}', { name: p.name })])] : []),
-    ...(db.me.admin ? [['join', msg('Add to group: {name}')], ['leave', msg('Remove from group: {name}')]].flatMap(([k, text]) => byName(db.groups).map((g) => [`${k}:${g.id}`, t(text, { name: g.name })])) : []),
+    ...(db.me.admin ? [['join', msg('Add to group: {name}')], ['leave', msg('Remove from group: {name}')]].flatMap(([k, text]) => byName(db.groups.filter((g) => !g.rules)).map((g) => [`${k}:${g.id}`, t(text, { name: g.name })])) : []),
   ];
   const choose = bulk.length > 0;
   const chosen = bulk.find(([k]) => k === action) || bulk[0];

@@ -7,10 +7,11 @@ import MoreVert from '@mui/icons-material/MoreVert';
 import ScreenOff from '@mui/icons-material/PowerSettingsNew';
 import ScreenOn from '@mui/icons-material/LightModeOutlined';
 import { act, run } from '../../api.js';
-import { Dim, Field, Note, Page, Row, RunButton, Section } from '../../components/ui.jsx';
+import { Code, Dim, Field, Note, Page, Row, RunButton, Section } from '../../components/ui.jsx';
 import { t } from '../../i18n.js';
-import { send, watchScreen } from '../../session.js';
+import { imagesOnly, send, watchScreen } from '../../session.js';
 import { may, useDb } from '../../store.js';
+import { painter, videoSupport } from '../../video.js';
 import { UnlockFields } from './Overview.jsx';
 
 const KEYS = { Enter: 'enter', Backspace: 'backspace', Delete: 'delete', Tab: 'tab', Escape: 'back', ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' };
@@ -97,20 +98,57 @@ function ActionMenu({ d, at, onClose, onUnlock }) {
   );
 }
 
+/** Which way the screen comes in, and what is needed for the smooth one. `way` is null until something was shown; `broken` when this browser gave up on the video. */
+function Way({ d, way, broken }) {
+  const [supported, setSupported] = useState(true);
+  useEffect(() => { videoSupport().then((v) => setSupported(!!v)); }, []);
+  if (way === 'video') return <Dim small>{t('Smooth video')}</Dim>;
+  const { video, videoError, black } = d.state;
+  const permission = video === 'permission' || video === 'refused';
+  if (permission && d.online && supported && !broken) {
+    return (
+      <Note action={<RunButton size="small" color="inherit" onRun={() => act(d.id, 'screen.video')}>{t('Ask at the tablet')}</RunButton>}>
+        {video === 'refused' ? t('Smooth video was not approved at the tablet.') : t('You see about 3 images per second. For smooth video, Android needs a permission once.')}{' '}
+        {t('Somebody at the tablet can approve it, until the tablet locks or restarts. Or give it for good over USB, and open this tab again:')}
+        <Code>adb shell appops set nl.tablora.agent PROJECT_MEDIA allow</Code>
+      </Note>
+    );
+  }
+  if (!way) return null;
+  const why = !d.info.features?.includes('screenVideo') ? t('Update the MDM app for smooth video.')
+    : d.config && !d.config.remoteVideo ? t('Smooth video is turned off in the settings, under Remote management.')
+      : !window.isSecureContext ? t('Browsers only show the smooth video over https.')
+        : !supported || broken ? t('This browser cannot show the smooth video.')
+          : black ? t('Smooth video returns after the black screen.')
+            : video === 'failed' ? t('The tablet cannot make the smooth video: {reason}', { reason: videoError || '?' })
+              : video === 'asking' ? t('Android now asks for permission at the tablet. Only somebody there can approve it; the back key cancels it.')
+                : t('Smooth video is about to start, or somebody else is watching with a browser that cannot show it.');
+  return <Dim small>{t('Separate images, about 3 per second.')} {why}</Dim>;
+}
+
 export function Screen({ d }) {
+  const [way, setWay] = useState(null);
+  const [broken, setBroken] = useState(false);
   const [menu, setMenu] = useState(null); // { element } or { top, left }
   const [unlocking, setUnlocking] = useState(false);
   const canvas = useRef(null);
-  const touch = useRef(null); // { points, start } while the pointer is down
-  useEffect(() => watchScreen(d.id, async (data) => {
-    const img = await createImageBitmap(new Blob([data], { type: 'image/jpeg' }));
-    const c = canvas.current;
-    if (c) {
-      if (c.width !== img.width || c.height !== img.height) { c.width = img.width; c.height = img.height; }
-      c.getContext('2d').drawImage(img, 0, 0);
-    }
-    img.close();
-  }), [d.id]);
+  const touch = useRef(null); // { points, start } while the pointer is down; { points, at, timer } if the tablet follows it live
+  const live = d.info.features?.includes('liveTouch');
+  useEffect(() => {
+    let end = null;
+    let gone = false;
+    videoSupport().then((config) => {
+      if (gone) return;
+      const paint = painter({
+        canvas: () => canvas.current, config, way: setWay,
+        seen: (n) => send({ type: 'watch.seen', n }),
+        failed: () => { setBroken(true); imagesOnly(); },
+      });
+      const stop = watchScreen(d.id, !!config, paint.draw);
+      end = () => { stop(); paint.close(); };
+    });
+    return () => { gone = true; end?.(); };
+  }, [d.id]);
 
   // The wheel becomes a swipe of the same distance. What is turned during a swipe goes into the next one, because Android does one at a time.
   useEffect(() => {
@@ -152,13 +190,34 @@ export function Screen({ d }) {
     if (e.button !== 0) return; // the right button opens the menu
     e.currentTarget.setPointerCapture(e.pointerId);
     e.currentTarget.focus();
-    touch.current = { points: [position(e)], start: e.timeStamp };
+    if (live) {
+      const [x, y] = position(e);
+      send({ type: 'input.down', args: { x, y } });
+      touch.current = { points: [], at: e.timeStamp };
+    } else touch.current = { points: [position(e)], start: e.timeStamp };
   };
-  const move = (e) => { if (touch.current?.points.length < 200) touch.current.points.push(position(e)); };
+  const flush = (to) => {
+    clearTimeout(to.timer);
+    to.timer = null;
+    const now = performance.now(); // the same clock as the time of an event
+    if (to.points.length) send({ type: 'input.move', args: { points: to.points, ms: Math.round(now - to.at) } });
+    Object.assign(to, { points: [], at: now });
+  };
+  const move = (e) => {
+    const to = touch.current;
+    if (!to || to.points.length >= 200) return;
+    to.points.push(position(e));
+    if (live) to.timer ??= setTimeout(flush, 16, to);
+  };
   const up = (e) => {
-    if (!touch.current) return;
-    const { points, start } = touch.current;
+    const to = touch.current;
+    if (!to) return;
     touch.current = null;
+    if (live) {
+      flush(to);
+      return send({ type: 'input.up', args: {} });
+    }
+    const { points, start } = to;
     points.push(position(e));
     const [a, b] = [points[0], points.at(-1)];
     const ms = Math.round(e.timeStamp - start);
@@ -186,9 +245,10 @@ export function Screen({ d }) {
         <Button endIcon={<MoreVert />} aria-haspopup="menu" aria-expanded={!!menu} onClick={(e) => setMenu({ element: e.currentTarget })}>{t('Actions')}</Button>
         <Dim small>{t('Click, drag, hold or scroll; right-click for the actions. You can type once a text field on the tablet is active.')}</Dim>
       </Row>
+      <Way d={d} way={way} broken={broken} />
       {d.state.black && <Note>{t('The tablet shows a black screen and does not react to touch. You still see and operate what is behind it. It ends by itself when you leave this page or do nothing for 15 minutes.')}</Note>}
       <Box component="canvas" ref={canvas} tabIndex={0} width={1280} height={800} aria-label={t('Screen of {name}', { name: d.name })}
-        onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={() => { touch.current = null; }} onContextMenu={context} onKeyDown={key} onPaste={(e) => typeText(e.clipboardData.getData('text'))}
+        onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={(e) => { if (live) up(e); touch.current = null; }} onContextMenu={context} onKeyDown={key} onPaste={(e) => typeText(e.clipboardData.getData('text'))}
         sx={{ display: 'block', maxWidth: '100%', maxHeight: '72vh', alignSelf: 'center', bgcolor: '#000', borderRadius: 1, touchAction: 'none', cursor: 'crosshair', '&:focus-visible': { outline: '2px solid', outlineColor: 'primary.main', outlineOffset: 2 } }} />
       <Clipboard d={d} />
       <ActionMenu d={d} at={menu} onClose={() => setMenu(null)} onUnlock={() => setUnlocking(true)} />

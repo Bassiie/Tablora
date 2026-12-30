@@ -11,6 +11,9 @@ export const PROBLEMS = {
   compliance: [msg('The tablet is not compliant'), msg('The tablet is compliant again'), 'alertCompliance'],
   unlocked: [msg('The kiosk is unlocked with the PIN'), msg('The kiosk is locked again'), 'alertUnlocked'],
   pin: [msg('A wrong PIN is entered 5 times or more'), msg('The right PIN was entered'), 'alertPinFails'],
+  clientCertificate: [msg('A client certificate expires soon'), msg('The client certificates are valid again'), 'alertCertDays'],
+  dataWarning: [msg('The warning for mobile data is reached'), msg('Mobile data is below the warning again'), 'dataWarnPercent'],
+  dataLimit: [msg('The monthly limit for mobile data is reached'), msg('Mobile data is below the limit again'), 'dataLimitMb'],
   update: [msg('Installing an app fails'), msg('The failed app is installed after all'), 'alertUpdateFailed'],
 };
 

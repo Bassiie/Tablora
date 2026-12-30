@@ -6,7 +6,7 @@ import { isSealed, unseal } from './vault.js';
 export const DB_FILE = 'tablora.db';
 
 /** Everything with an id of its own: one table per kind, with a tablet, profile, user and so on per row, as JSON. */
-export const COLLECTIONS = ['devices', 'profiles', 'groups', 'releases', 'files', 'rollouts', 'workflows', 'areas', 'scripts', 'metrics', 'users', 'roles', 'enrollments'];
+export const COLLECTIONS = ['devices', 'profiles', 'groups', 'releases', 'files', 'rollouts', 'workflows', 'areas', 'scripts', 'metrics', 'users', 'roles', 'tokens', 'enrollments'];
 /** The other parts, such as the settings of the server, are rows in the table "state". */
 const CONFIG = [
   ...COLLECTIONS.map((name) => `CREATE TABLE IF NOT EXISTS ${name} (id TEXT PRIMARY KEY, position INTEGER NOT NULL, data TEXT NOT NULL CHECK (json_valid(data))) WITHOUT ROWID`),
@@ -14,6 +14,9 @@ const CONFIG = [
   'CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, user TEXT NOT NULL, action TEXT NOT NULL, target TEXT NOT NULL, params TEXT)',
   'CREATE INDEX IF NOT EXISTS audit_at ON audit (at)',
 ];
+
+/** Bytes in one value; a backup from somebody else can have anything in it. */
+const LONGEST = 2000;
 
 /** What tablets measured. Every table has a column `device`, so everything about a tablet can be removed. */
 const TABLES = {
@@ -25,6 +28,15 @@ const TABLES = {
     columns: ['device', 'at', 'id', 'lat', 'lon', 'accuracy'],
     sql: 'device TEXT NOT NULL, at INTEGER NOT NULL, id TEXT NOT NULL, lat REAL NOT NULL, lon REAL NOT NULL, accuracy REAL NOT NULL, PRIMARY KEY (device, at, id), UNIQUE (device, id)',
   },
+  // Per calendar day of the tablet. An empty name is the whole tablet, which is more than its apps together.
+  usage_data: {
+    columns: ['device', 'day', 'app', 'mobile', 'wifi'],
+    sql: 'device TEXT NOT NULL, day TEXT NOT NULL, app TEXT NOT NULL, mobile INTEGER NOT NULL, wifi INTEGER NOT NULL, PRIMARY KEY (device, day, app)',
+  },
+  usage_screen: {
+    columns: ['device', 'day', 'app', 'seconds'],
+    sql: 'device TEXT NOT NULL, day TEXT NOT NULL, app TEXT NOT NULL, seconds INTEGER NOT NULL, PRIMARY KEY (device, day, app)',
+  },
   // The value is a number or a text, so its column has no type.
   samples: {
     columns: ['metric', 'device', 'at', 'value'],
@@ -32,12 +44,55 @@ const TABLES = {
   },
 };
 
+/**
+ * After a power failure in the middle of writing, SQLite undoes the half of it as soon as somebody opens the database who may write. Whoever may only
+ * read gets an error instead, so this has to come first. A file that is really damaged stays as it is.
+ */
+function finish(file) {
+  if (!fs.existsSync(`${file}-journal`)) return;
+  let db;
+  try {
+    db = new DatabaseSync(file);
+    db.exec('PRAGMA trusted_schema = OFF; PRAGMA busy_timeout = 5000');
+    db.prepare('SELECT count(*) FROM sqlite_schema').get();
+  } catch { /* whoever opens it next gets the error */ } finally {
+    db?.close();
+  }
+}
+
 /** Whether the file is an undamaged database. */
 export function intact(file) {
+  finish(file);
   let db;
   try {
     db = new DatabaseSync(file, { readOnly: true });
     return db.prepare('PRAGMA quick_check').get().quick_check === 'ok';
+  } catch {
+    return false;
+  } finally {
+    db?.close();
+  }
+}
+
+/** In a table: columns with a type and simple constraints. Nothing that is calculated, and no check except the one that we use ourselves. */
+const TABLE = /^CREATE TABLE (IF NOT EXISTS )?\w+ ?\([\w\s,()]+\)( WITHOUT ROWID)?$/i;
+const INDEX = /^CREATE (UNIQUE )?INDEX (IF NOT EXISTS )?\w+ ON \w+ ?\([\w\s,]+\)$/i;
+
+/**
+ * Whether a database from outside only has ordinary tables. A view, a trigger or a calculated column in it is a program that runs as soon as we read
+ * the table, and can go on forever. `max` is the largest size of the file.
+ */
+export function ordinary(file, max) {
+  if (max && fs.statSync(file).size > max) return false;
+  let db;
+  try {
+    db = new DatabaseSync(file, { readOnly: true });
+    db.exec('PRAGMA trusted_schema = OFF');
+    return db.prepare('SELECT type, name, sql FROM sqlite_schema').all().every(({ type, name, sql }) => {
+      if (sql === null) return type === 'index' && name.startsWith('sqlite_autoindex_');
+      const text = sql.replace(/ CHECK \(json_valid\(\w+\)\)/g, '');
+      return (type === 'table' && TABLE.test(text) && !/\b(check|generated|as|default|collate|references)\b/i.test(text)) || (type === 'index' && INDEX.test(text));
+    });
   } catch {
     return false;
   } finally {
@@ -67,11 +122,42 @@ function load(db, vault) {
   return data;
 }
 
-/** Everything that a backup holds, apart from the measurements: those are taken over by `restore`. */
-export function readBackup(file, vault) {
+/** The users in a database that another server keeps up to date. */
+export function readUsers(file, vault) {
+  finish(file);
   const db = new DatabaseSync(file, { readOnly: true });
   try {
     db.exec('PRAGMA trusted_schema = OFF; PRAGMA busy_timeout = 5000');
+    const { users, roles } = load(db, vault);
+    return { users, roles };
+  } finally {
+    db.close();
+  }
+}
+
+/** The ids of the tablets in a database that is not in use. They are readable without the key. */
+export function deviceIds(file) {
+  finish(file);
+  const db = new DatabaseSync(file, { readOnly: true });
+  try {
+    return db.prepare('SELECT id FROM devices').all().map((r) => r.id);
+  } finally {
+    db.close();
+  }
+}
+
+/** Everything that a backup holds, apart from the measurements: those are taken over by `restore`. `max` is how much of it may be read into memory. */
+export function readBackup(file, vault, max) {
+  finish(file);
+  const db = new DatabaseSync(file, { readOnly: true });
+  try {
+    db.exec('PRAGMA trusted_schema = OFF; PRAGMA busy_timeout = 5000');
+    if (max) {
+      const tables = new Set(db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table'").all().map((t) => t.name));
+      const sizes = [...SEALED.map(([name, id, column]) => [name, `length(CAST(${id} AS BLOB)) + length(CAST(${column} AS BLOB))`]), ['audit', "length(CAST(action || target || user || coalesce(params, '') AS BLOB)) + 50"]]
+        .filter(([name]) => tables.has(name)).map(([name, sql]) => db.prepare(`SELECT coalesce(sum(${sql}), 0) AS n FROM ${name}`).get().n);
+      if (sizes.reduce((a, b) => a + b, 0) > max) throw new Error('size');
+    }
     return { ...load(db, vault), audit: db.prepare('SELECT at, user, action, target, params FROM audit ORDER BY id').all().map(logLine) };
   } finally {
     db.close();
@@ -102,13 +188,7 @@ export class Database {
   /** Until 0.9.0 there was a separate database, with only measurements and locations. */
   adopt(old) {
     if (!fs.existsSync(old)) return;
-    // Finishes what an unexpected stop interrupted; the file with that has the old name.
-    const db = new DatabaseSync(old);
-    try {
-      db.prepare('SELECT count(*) FROM sqlite_schema').get();
-    } catch { /* damaged, see below */ } finally {
-      db.close();
-    }
+    // This also finishes what an unexpected stop interrupted; the file with that has the old name.
     if (intact(old)) return fs.renameSync(old, this.file);
     console.warn('The old database with measurements is damaged; it is kept as metrics.db.damaged and a new one is started');
     fs.renameSync(old, `${old}.damaged`);
@@ -223,7 +303,8 @@ export class Database {
             // A backup from an older version can lack a table or a column.
             const known = new Set(this.prepare(`SELECT name FROM pragma_table_info('${name}', 'backup')`).all().map((c) => c.name));
             const columns = t.columns.filter((c) => known.has(c)).join(', ');
-            if (columns) this.db.exec(`INSERT OR IGNORE INTO main.${name} (${columns}) SELECT ${columns} FROM backup.${name}`);
+            const short = t.columns.filter((c) => known.has(c)).map((c) => `coalesce(length(CAST(${c} AS BLOB)), 0) <= ${LONGEST}`).join(' AND ');
+            if (columns) this.db.exec(`INSERT OR IGNORE INTO main.${name} (${columns}) SELECT ${columns} FROM backup.${name} WHERE ${short}`);
           }
           this.prepare(`DELETE FROM main.${name} WHERE device NOT IN (SELECT value FROM json_each(?))`).run(JSON.stringify(devices));
         }
@@ -234,6 +315,8 @@ export class Database {
   }
 
   close() {
-    if (this.db.isOpen) this.db.close();
+    if (!this.db.isOpen) return;
+    this.onClose?.();
+    this.db.close();
   }
 }

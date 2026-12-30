@@ -11,7 +11,9 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.hardware.display.DisplayManager
+import android.net.Uri
 import android.os.Build
+import android.os.UserHandle
 import android.os.UserManager
 import android.provider.Settings
 import android.util.Log
@@ -22,7 +24,10 @@ import java.time.MonthDay
 import java.util.TimeZone
 
 class AdminReceiver : DeviceAdminReceiver() {
-    override fun onProfileProvisioningComplete(context: Context, intent: Intent) = Setup.provision(context, Setup.extras(intent))
+    override fun onProfileProvisioningComplete(context: Context, intent: Intent) = Setup.offer(Setup.extras(intent))
+    override fun onPasswordChanged(context: Context, intent: Intent, user: UserHandle) { MdmService.instance?.stateSoon() }
+    /** Without this an app in the kiosk could not get a certificate: the screen of Android to choose one is not allowed there. */
+    override fun onChoosePrivateKeyAlias(context: Context, intent: Intent, uid: Int, uri: Uri?, alias: String?) = Certificates.choose(Certificates.names, alias)
 }
 
 /** Everything that goes through Device Owner. */
@@ -38,6 +43,7 @@ object Policy {
     fun apply(ctx: Context) {
         LostAlarm.sync(ctx)
         Locations.sync(ctx)
+        Usage.sync(ctx)
         Setup.check(ctx)
         enableRemote(ctx)
         rotate(ctx)
@@ -73,8 +79,11 @@ object Policy {
         }
         dpm.setKeyguardDisabled(admin, kiosk)
         dpm.setStatusBarDisabled(admin, kiosk && (lost || !Prefs.showStatusBar))
+        ScreenLock.sync(ctx)
         NetworkPolicy.sync(ctx)
+        Apn.follow(ctx)
         device(ctx, dpm, admin)
+        Protection.apply(ctx)
     }
 
     private val restrictions = mapOf(
@@ -95,6 +104,19 @@ object Policy {
         "blockAirplaneMode" to UserManager.DISALLOW_AIRPLANE_MODE,
         "blockVpnConfig" to UserManager.DISALLOW_CONFIG_VPN,
         "blockExternalMedia" to UserManager.DISALLOW_MOUNT_PHYSICAL_MEDIA,
+        "blockAccounts" to UserManager.DISALLOW_MODIFY_ACCOUNTS,
+        "blockDateTime" to UserManager.DISALLOW_CONFIG_DATE_TIME,
+        "blockLanguage" to UserManager.DISALLOW_CONFIG_LOCALE,
+        "blockLocationConfig" to UserManager.DISALLOW_CONFIG_LOCATION,
+        "blockAppControl" to UserManager.DISALLOW_APPS_CONTROL,
+        "blockCredentials" to UserManager.DISALLOW_CONFIG_CREDENTIALS,
+        "blockWallpaper" to UserManager.DISALLOW_SET_WALLPAPER,
+        "blockPrinting" to UserManager.DISALLOW_PRINTING,
+        "blockBluetoothSharing" to UserManager.DISALLOW_BLUETOOTH_SHARING,
+        "blockNfc" to UserManager.DISALLOW_NEAR_FIELD_COMMUNICATION_RADIO,
+        "blockCalls" to UserManager.DISALLOW_OUTGOING_CALLS,
+        "blockSms" to UserManager.DISALLOW_SMS,
+        "block2g" to UserManager.DISALLOW_CELLULAR_2G,
     )
 
     /** One restriction that a tablet refuses must not hold up the others. */
@@ -171,12 +193,13 @@ object Policy {
     /** Time at which Android found an update that is waiting, or 0. */
     fun pendingUpdate(ctx: Context) = if (isOwner(ctx)) dpm(ctx).getPendingSystemUpdate(admin(ctx))?.receivedTime ?: 0 else 0
 
-    /** Remote factory reset. */
-    fun wipe(ctx: Context) {
+    /** Remote factory reset. Unless [keepProtection], everybody can set up the tablet afterwards. */
+    fun wipe(ctx: Context, keepProtection: Boolean) {
         requireOwner(ctx)
         val dpm = dpm(ctx)
         dpm.clearUserRestriction(admin(ctx), UserManager.DISALLOW_FACTORY_RESET)
-        if (Build.VERSION.SDK_INT >= 34) dpm.wipeDevice(0) else dpm.wipeData(0)
+        val flags = if (keepProtection) 0 else DevicePolicyManager.WIPE_RESET_PROTECTION_DATA
+        if (Build.VERSION.SDK_INT >= 34) dpm.wipeDevice(flags) else dpm.wipeData(flags)
     }
 
     /** Fixes the rotation of the device: many tablets ignore the request of an app and show black bars. */
@@ -216,10 +239,15 @@ object Policy {
         // Undo all restrictions first, otherwise they stay behind without an administrator.
         Prefs.setLost(null)
         Prefs.network = JSONObject()
+        Prefs.lockCodeSet = false
         Prefs.config = JSONObject().put("url", Prefs.url).put("pin", Prefs.pin)
         apply(ctx)
         AppPolicy.apply(ctx)
         AndroidSettings.apply(ctx)
+        Certificates.release(ctx)
+        try { Usage.release(ctx) } catch (e: Exception) { Log.w(TAG, "Mobile data stays blocked: ${e.message}") }
+        try { Apn.release(ctx) } catch (e: Exception) { Log.w(TAG, "The APNs stay behind: ${e.message}") }
+        try { ScreenLock.forget(ctx) } catch (e: Exception) { Log.w(TAG, "Removing the token for the lock code failed: ${e.message}") }
         dpm(ctx).setUserControlDisabledPackages(admin(ctx), emptyList())
         dpm(ctx).clearDeviceOwnerApp(ctx.packageName)
         Log.i(TAG, "Device Owner was given up")

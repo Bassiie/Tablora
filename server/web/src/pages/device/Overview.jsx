@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Box, Slider, Typography } from '@mui/material';
 import { act, api, run } from '../../api.js';
+import { ScreenLock } from '../../components/ScreenLock.jsx';
 import { Facts, Field, Row, RunButton, Section } from '../../components/ui.jsx';
 import { msg, size, t, when } from '../../i18n.js';
 import { may, useDb } from '../../store.js';
@@ -19,6 +20,12 @@ const loginKey = (d) => {
   return `${t(KEYS[d.info.keyLevel] || KEYS.software)} (${why})`;
 };
 
+/** What the tablet does with the APNs of its profiles. */
+const APN = {
+  active: msg('In use'), trial: msg('Being tried out'), waiting: msg('Set, will be tried out as soon as the tablet uses mobile data'), otherSim: msg('Not in use: there is none for this SIM card'),
+  noTelephony: msg('Not applicable: this tablet has no mobile network'), failed: msg('Refused, the previous ones are in use'),
+};
+
 function Status({ d }) {
   const s = d.state, i = d.info;
   const yes = (v) => (v ? t('Yes') : t('No'));
@@ -27,6 +34,7 @@ function Status({ d }) {
     [t('Battery'), s.battery != null && `${s.battery}%${s.charging ? `, ${t('charging')}` : ''}`],
     [t('Screen'), s.screen != null && (s.screen ? t('On') : t('Off'))],
     [t('Kiosk'), s.locked != null && (s.locked ? t('Locked') : t('Not locked'))],
+    [t('Lock code'), s.lockSecure != null && (!s.lockSecure ? t('None') : s.lockSufficient === false ? t('Too simple') : t('Set'))],
     [t('Motion'), d.config?.motionEnabled && !s.motionError && yes(s.motion)],
     [t('Proximity'), d.config?.proximityWake && !s.proximityError && yes(s.near)],
     [t('Proximity sensor'), i.proximity != null && (i.proximity ? t('Present') : t('Not present'))],
@@ -35,6 +43,7 @@ function Status({ d }) {
     [t('Wrong PIN attempts'), s.pinFails && `${s.pinFails}${s.pinBlockedUntil > Date.now() ? `, ${t('blocked until {time}', { time: when(s.pinBlockedUntil) })}` : ''}`],
     [t('Page'), s.currentUrl], [t('IP address'), s.ip], [t('Wifi'), s.wifiRssi > -127 && s.wifiRssi && `${s.wifiRssi} dBm`],
     [t('Network settings'), s.networkTrial && t('Being tried out')],
+    [t('APNs'), Object.hasOwn(APN, s.apn) && t(APN[s.apn])],
     [t('Free storage'), free(s.storageFree, s.storageTotal)], [t('Free memory'), free(s.ramFree, s.ramTotal)],
     [t('Device'), `${i.manufacturer || ''} ${i.model || ''}`.trim()], [t('Android'), i.android], [t('Security patch'), i.patch],
     [t('Android update'), s.pendingUpdate && t('Waiting since {time}', { time: when(s.pendingUpdate) })],
@@ -89,10 +98,11 @@ export function Overview({ d }) {
           <Row>{button(t('Screen on'), 'screen', { on: true })}{button(t('Screen off'), 'screen', { on: false })}{button(t('To start screen'), 'home')}{button(t('Reload page'), 'reload')}</Row>
           <Level d={d} name="brightness" label={t('Brightness')} />
           <Level d={d} name="volume" label={t('Volume')} />
-          <Box><RunButton danger confirm={t('Restart {name} now?', { name: d.name })} ok={t('Tablet is restarting')} onRun={() => act(d.id, 'reboot')}>{t('Restart tablet')}</RunButton></Box>
+          <Box><RunButton danger confirm={d.state.lockSecure ? t('Restart {name} now? It has a lock code, so it stays offline until somebody enters that on the tablet.', { name: d.name }) : t('Restart {name} now?', { name: d.name })} ok={t('Tablet is restarting')} onRun={() => act(d.id, 'reboot')}>{t('Restart tablet')}</RunButton></Box>
         </Section>
       )}
       {may(db, 'config') && d.config?.kiosk && <Unlock d={d} />}
+      {may(db, 'control') && d.info.features?.includes('screenLock') && <ScreenLock d={d} admin={db.me.admin} />}
       {may(db, 'control') && <Messages d={d} />}
       <Authenticity d={d} />
       {db.me.admin && <Lost key={d.lost?.at} d={d} />}

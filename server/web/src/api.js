@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { t } from './i18n.js';
 import { canPasskey, usePasskey } from './passkey.js';
-import { askText, getState, newId, OTHER, setState, toast } from './store.js';
+import { ask, askText, getState, newId, OTHER, setState, toast } from './store.js';
 
 /** Sends a file and shows how far it is; fetch cannot report that. */
 function upload(method, url, file, headers) {
@@ -26,15 +26,47 @@ function upload(method, url, file, headers) {
   });
 }
 
+/** Name of the channel between windows, see fromProvider in session.js. */
+export const CONFIRM = 'tablora-confirm';
+
+/** Logs in again at the OpenID Connect provider, in another window, so that nothing on this page is lost. */
+async function confirmAtProvider() {
+  // Opened right away: later the browser no longer sees that the user asked for it.
+  const other = window.open('about:blank', '_blank', 'width=520,height=720');
+  if (!other) throw new Error(t('The browser blocked the window for logging in. Allow pop-ups for this address and try again'));
+  other.opener = null; // the page of the provider has nothing to do with this one
+  const channel = new BroadcastChannel(CONFIRM);
+  try {
+    const answer = new Promise((resolve) => { channel.onmessage = (e) => resolve(e.data); });
+    other.location = (await api('POST', 'me/confirm/oidc')).url;
+    const waiting = ask(t('Log in again in the other window. This continues by itself.'), { action: null });
+    const { error } = await Promise.race([answer, waiting.then(() => ({ error: { msg: 'Not done, because it was not confirmed' } }))]);
+    setState(({ dialog }) => ({ dialog: { ...dialog, open: false } }));
+    if (error) throw Object.assign(new Error(t(error.msg, error.params)), error);
+  } catch (e) {
+    other.close();
+    throw e;
+  } finally {
+    channel.close();
+  }
+}
+
 let confirming = null;
 /** Asks for the password, once for everything that waits for it, and again if it was wrong. */
 const confirmIdentity = (twofa) => (confirming ??= (async () => {
+  const { me, provider } = getState().db || {};
+  if (me && !me.hasPassword) {
+    if (!(await ask(t('Confirm that it is you by logging in again with {name}.', { name: provider }), { action: t('Continue') }))) throw new Error(t('Not done, because it was not confirmed'));
+    return confirmAtProvider();
+  }
   const text = twofa ? t('Confirm that it is you with your password or a code from your authenticator app.') : t('Confirm that it is you with your password.');
   const passkey = canPasskey() && !!getState().db?.me.passkeys?.includes(window.location.hostname);
+  const linked = !passkey && provider && me?.provider && t('Use {name}', { name: provider });
   for (let error = ''; ;) {
-    const secret = await askText(`${error}${text}`, { type: 'password', action: t('Confirm'), other: passkey && t('Use a passkey') });
+    const secret = await askText(`${error}${text}`, { type: 'password', action: t('Confirm'), other: passkey ? t('Use a passkey') : linked });
     if (!secret) throw new Error(t('Not done, because it was not confirmed'));
     try {
+      if (secret === OTHER && linked) return await confirmAtProvider();
       return await api('POST', 'me/confirm', secret === OTHER ? { passkey: await usePasskey('me/confirm/options') } : { secret });
     } catch (e) {
       if (getState().phase === 'login' || (!e.msg && secret !== OTHER)) throw e;
@@ -46,9 +78,17 @@ const confirmIdentity = (twofa) => (confirming ??= (async () => {
 /** Before a download or an upload: those cannot ask halfway. */
 export const confirmFirst = () => api('GET', 'me/recent');
 
+/** The organization that was filled in on this browser when logging in. Only that needs it: after that the server knows it from the session. */
+export const organization = {
+  get: () => localStorage.getItem('organization') || '',
+  set: (v) => (v ? localStorage.setItem('organization', v) : localStorage.removeItem('organization')),
+};
+const chosen = (url) => (/^(login|setup)\b/.test(url) ? getState().join?.id || (getState().organizations ? organization.get() : '') : '');
+
 export async function api(method, url, body, headers) {
   const raw = body instanceof Blob;
-  const all = { 'X-MDM': '1', ...(body && !raw && { 'Content-Type': 'application/json' }), ...headers };
+  const org = chosen(url);
+  const all = { 'X-MDM': '1', ...(org && { 'X-Organization': encodeURIComponent(org) }), ...(body && !raw && { 'Content-Type': 'application/json' }), ...headers };
   const res = raw ? await upload(method, `/api/${url}`, body, all) : await fetch(`/api/${url}`, { method, headers: all, body: body && JSON.stringify(body) });
   const data = await res.json().catch(() => ({}));
   if (res.status === 401 && !url.startsWith('login')) {

@@ -5,12 +5,14 @@
     <string name="active">Tablora est actif</string>
     <string name="motion_active">La détection de mouvement est active</string>
     <string name="location_active">Votre organisation peut voir où se trouve cette tablette</string>
+    <string name="usage_active">Votre organisation peut voir comment les applications de cette tablette sont utilisées</string>
     <string name="being_watched">Un administrateur regarde cet écran</string>
     <string name="black_screen">Un administrateur travaille sur cette tablette</string>
     <string name="step_remote">Écran à distance : activez « Tablora écran à distance »</string>
     <string name="step_files">Autoriser la gestion des fichiers</string>
     <string name="step_orientation">Autoriser une orientation fixe</string>
     <string name="step_background">Rester joignable en arrière-plan</string>
+    <string name="step_usage">Autoriser l\'accès au temps d\'écran des applications</string>
     <string name="page_timeout">La page ne répond pas.</string>
     <string name="page_unreachable">La page est inaccessible (%1$s).</string>
     <string name="page_certificate">Le certificat de sécurité de cette page n’est pas valide.</string>
@@ -20,6 +22,16 @@
     <string name="not_set_up">Tablora n’est pas encore configuré.\nExécutez provision.ps1 sur votre PC.</string>
     <string name="enrolling">Connexion à %1$s</string>
     <string name="no_start_page">Connecté.\nDéfinissez une page d’accueil dans la page d’administration.</string>
+    <string name="consent_title">Cette tablette sera gérée</string>
+    <string name="consent_who">L’administrateur de %1$s va gérer cette tablette. Ne continuez que si vous êtes d’accord.</string>
+    <string name="consent_sees_title">L’administrateur peut voir</string>
+    <string name="consent_sees">• L’état de la tablette, comme la batterie, le réseau, le stockage et les applications installées\n• La page ouverte dans Tablora\n• L’écran, le presse-papiers et les fichiers, pour le contrôle à distance\n• La position, si l’administrateur l’active ou marque la tablette comme perdue</string>
+    <string name="consent_does_title">L’administrateur peut</string>
+    <string name="consent_does">• Contrôler, verrouiller et redémarrer la tablette à distance\n• Installer, mettre à jour, masquer et supprimer des applications\n• Modifier les réglages, les réseaux et les autorisations des applications, et exécuter des scripts\n• Effacer la tablette</string>
+    <string name="consent_data">Tablora envoie ces données au serveur indiqué ci-dessus. La détection de mouvement compare les images de la caméra sur la tablette elle-même et ne les envoie pas.</string>
+    <string name="consent_agree">Accepter et continuer</string>
+    <string name="consent_decline">Refuser</string>
+    <string name="consent_decline_warning">Si vous refusez, Tablora ne se connecte pas au serveur et la configuration s’arrête. Vous devrez peut-être rétablir les paramètres d’usine de la tablette avant de pouvoir l’utiliser.</string>
     <string name="checklist_title">La tablette est connectée. Accordez encore ces autorisations :</string>
     <string name="not_available">Non disponible sur cette tablette</string>
     <string name="skip">Ignorer et terminer</string>
@@ -41,4 +53,6 @@
     <string name="lost_call">Veuillez appeler le %1$s</string>
     <string name="messages">Messages</string>
     <string name="message_title">Message de l’administrateur</string>
+    <string name="lock_needed">Cette tablette a besoin d\'un code de verrouillage</string>
+    <string name="lock_needed_tap">Touchez pour en choisir un</string>
 </resources>

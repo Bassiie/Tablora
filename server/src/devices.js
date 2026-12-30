@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { isDeepStrictEqual } from 'node:util';
-import { AGENT_PACKAGE } from './appPolicy.js';
+import { AGENT_PACKAGE, isNested } from './appPolicy.js';
 import { randomToken, sha256 } from './store.js';
 import { HttpError } from './errors.js';
 import { DEFAULTS, validateCombination, validateConfig } from './schema.js';
@@ -13,25 +13,30 @@ import { activeIds, checkIds, checkTogether, fallbackIds, merge } from './profil
 import { checkGroups } from './groups.js';
 import { cleanInfo, cleanState } from './tabletData.js';
 import { TabletKeys } from './tabletKeys.js';
+import { Screens } from './screens.js';
 
 export { AGENT_PACKAGE };
 const INSTALL_TIMEOUT = 15 * 60_000; // includes the download by the tablet
 const INSTALLED_SHOWN = 10 * 60_000;
 
 /**
- * Keeps track of tablet connections and sends commands. Events: change, removed, frame, hello, applied, installFailed, installed, problem,
- * points (as sent by the tablet), location (one stored point: { at, lat, lon, accuracy }) and located (the stored points changed).
+ * Keeps track of tablet connections and sends commands. Events: change, described (name or info is new), removed, hello, applied, installFailed, installed, problem,
+ * points (as sent by the tablet), location (one stored point: { at, lat, lon, accuracy }) and located (the stored points changed),
+ * usage (as sent by the tablet) and used (the stored usage changed).
  */
 export class Devices extends EventEmitter {
-  constructor(store, enrollments) {
+  /** `taken` tells whether another organization on this server has a tablet with this id. */
+  constructor(store, enrollments, taken = () => false) {
     super();
+    this.taken = taken;
+    this.setMaxListeners(30); // many parts of the server listen
     this.store = store;
     this.enrollments = enrollments;
     this.keys = new TabletKeys(store);
     this.resources = new Resources(store, this);
     this.messages = new Messages(store, this);
     this.conns = new Map(); // deviceId -> { ws, pending }
-    this.viewers = new Map(); // deviceId -> Set<ws>
+    this.screens = new Screens(this);
     this.installs = new Map(); // deviceId -> { at, msg, params, ok }
   }
 
@@ -105,7 +110,7 @@ export class Devices extends EventEmitter {
   }
 
   view(id) {
-    const { tokenHash, key, autoPin, queue = [], ...d } = this.get(id);
+    const { tokenHash, key, autoPin, queue = [], clientCerts, dataUse, ...d } = this.get(id);
     const latest = this.store.latest(AGENT_PACKAGE);
     const install = this.installs.get(id);
     const { config: base, from } = this.merged(d);
@@ -115,6 +120,7 @@ export class Devices extends EventEmitter {
       activeProfileIds: this.profileIds(d),
       base, from,
       config: this.config(this.get(id)),
+      clientCerts: this.resources.clientCertView(this.get(id)),
       online: this.conns.has(id),
       secure: this.conns.has(id) ? d.secure : null,
       lost: this.lostView(d),
@@ -137,7 +143,8 @@ export class Devices extends EventEmitter {
     if (!e) throw new HttpError(401, 'Enrollment code is invalid, expired or already used');
     e.uses++;
     const suffix = e.maxUses > 1 ? ` ${e.uses}` : '';
-    const id = crypto.randomBytes(6).toString('hex');
+    let id;
+    do id = crypto.randomBytes(6).toString('hex'); while (Object.hasOwn(this.store.data.devices, id) || this.taken(id));
     const deviceToken = randomToken(32);
     const known = e.profileIds.filter((x) => this.store.data.profiles.some((p) => p.id === x));
     const d = {
@@ -157,6 +164,7 @@ export class Devices extends EventEmitter {
     this.store.audit(d.name, 'Tablet enrolled', e.createdBy);
     this.enrollments.purge();
     this.store.flush();
+    this.emit('described', id);
     this.emit('change', id);
     return { deviceId: id, deviceToken };
   }
@@ -178,7 +186,7 @@ export class Devices extends EventEmitter {
     ws.on('error', () => ws.terminate());
     ws.on('message', (data, isBinary) => {
       ws.isAlive = true;
-      if (isBinary) return this.emit('frame', id, data);
+      if (isBinary) return this.screens.frame(id, data);
       try {
         this.onMessage(id, conn, JSON.parse(data.toString()));
       } catch (e) {
@@ -195,7 +203,7 @@ export class Devices extends EventEmitter {
       }
     });
     this.pushConfig(id);
-    if (this.viewers.get(id)?.size) this.send(id, 'screen.start').catch(() => {});
+    this.screens.connected(id);
   }
 
   touch(id) {
@@ -215,7 +223,11 @@ export class Devices extends EventEmitter {
     }
     if (m.type === 'hello') {
       const before = d.info.versionCode;
+      const nested = d.info.features?.includes('nestedSettings');
       d.info = cleanInfo(m.info);
+      // The configuration was already sent when the tablet connected, before this was known.
+      if (!nested !== !d.info.features?.includes('nestedSettings') && this.config(d).appSettings.some(isNested)) this.pushConfig(id);
+      this.emit('described', id);
       if (before && before !== d.info.versionCode) this.installs.delete(id);
     } else if (m.type === 'state') {
       d.state = cleanState(m.state);
@@ -227,6 +239,9 @@ export class Devices extends EventEmitter {
     } else if (m.type === 'location') {
       this.touch(id);
       return this.emit('points', id, m); // nothing of this shows in the view of the tablet
+    } else if (m.type === 'usage') {
+      this.touch(id);
+      return this.emit('usage', id, m); // the same
     } else return;
     this.touch(id);
     this.emit('change', id);
@@ -284,6 +299,8 @@ export class Devices extends EventEmitter {
     this.get(id);
     const conn = this.conns.get(id);
     if (!conn) return Promise.reject(new HttpError(409, 'Tablet is offline'));
+    // A lost tablet keeps its factory reset protection.
+    if (cmd === 'wipe') args = { ...args, lost: !!this.get(id).lost };
     const rid = randomToken(9);
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -303,9 +320,15 @@ export class Devices extends EventEmitter {
     this.conns.get(id)?.ws.send(JSON.stringify({ cmd, args }));
   }
 
+  /** Older apps would pass on a nested setting as text, so they do not get those. */
+  forTablet(d) {
+    const c = this.config(d);
+    return d.info.features?.includes('nestedSettings') ? c : { ...c, appSettings: c.appSettings.filter((s) => !isNested(s)) };
+  }
+
   pushConfig(id) {
     if (this.conns.has(id)) {
-      this.send(id, 'config', this.config(this.get(id))).catch((e) => console.warn(`[${id}] config: ${e.message}`));
+      this.send(id, 'config', this.forTablet(this.get(id))).catch((e) => console.warn(`[${id}] config: ${e.message}`));
     }
   }
 
@@ -401,13 +424,15 @@ export class Devices extends EventEmitter {
     if (!clean) throw new HttpError(400, 'The name cannot be empty');
     this.get(id).name = clean;
     this.store.flush();
+    this.emit('described', id);
     this.emit('change', id);
+    this.resources.sync(id); // the name can be the user name for wifi
   }
 
   remove(id) {
     this.get(id);
     delete this.store.data.devices[id];
-    for (const u of this.store.data.users) if (u.devices !== 'all') u.devices = u.devices.filter((x) => x !== id);
+    for (const u of [...this.store.data.users, ...this.store.data.tokens]) if (u.devices !== 'all') u.devices = u.devices.filter((x) => x !== id);
     for (const p of this.store.data.profiles) if (p.except) p.except = p.except.filter((x) => x !== id);
     this.store.flush();
     this.conns.get(id)?.ws.close(4001, 'removed');
@@ -415,35 +440,35 @@ export class Devices extends EventEmitter {
     this.emit('removed', id);
   }
 
+  /** An older app would install only the base of a bundle. Not a temporary error, so nothing tries it again by itself. */
+  canInstall(id, release) {
+    return !release.parts || !!this.get(id).info.features?.includes('splitApks');
+  }
+
+  checkRelease(id, release) {
+    if (!this.canInstall(id, release)) throw new HttpError(400, 'The MDM app on this tablet is too old for apps that consist of several APKs. Update the MDM app.');
+  }
+
+  async sendRelease(id, release) {
+    this.checkRelease(id, release);
+    const files = release.parts ? { parts: release.parts.map(({ name, size, sha256 }) => ({ name, size, sha256 })) } : { sha256: release.sha256 };
+    return this.send(id, 'install', { releaseId: release.id, package: release.package, ...files }, INSTALL_TIMEOUT);
+  }
+
   /** Resolves when the tablet has downloaded the app and handed it to Android; the result follows in onInstall. */
   async install(id, release) {
     this.installs.set(id, { at: Date.now(), msg: 'Sending {package} {version}', params: { package: release.package, version: release.versionName } });
     this.emit('change', id);
     try {
-      await this.send(id, 'install', { releaseId: release.id, sha256: release.sha256, package: release.package }, INSTALL_TIMEOUT);
+      await this.sendRelease(id, release);
     } catch (e) {
-      this.installs.set(id, { at: Date.now(), msg: '{package}: failed, {reason}', params: { package: release.package, reason: e.message } });
+      this.installs.set(id, { at: Date.now(), msg: '{package}: failed, {$reason}', params: { package: release.package, $reason: e.message } });
       if (this.store.data.devices[id]) {
         this.emit('installFailed', id, release.package, e.message, e.status);
         this.emit('change', id);
       }
       throw e;
     }
-  }
-
-  watch(id, viewer) {
-    this.get(id);
-    const set = this.viewers.get(id) || new Set();
-    this.viewers.set(id, set);
-    set.add(viewer);
-    return this.send(id, 'screen.start');
-  }
-
-  unwatch(id, viewer) {
-    const set = this.viewers.get(id);
-    if (!set?.delete(viewer) || set.size) return;
-    this.viewers.delete(id);
-    this.cast(id, 'screen.stop', {});
   }
 
   /** After restoring a backup: let everyone connect again. */

@@ -140,6 +140,7 @@ class KioskActivity : Activity() {
     override fun onResume() {
         super.onResume()
         resumed = true
+        if (Prefs.offer != null) startActivity(Intent(this, PolicyComplianceActivity::class.java))
         applyConfig()
         onUserInteraction()
         if (dialog?.isShowing != true) showMessages()
@@ -175,6 +176,7 @@ class KioskActivity : Activity() {
         if (Prefs.kiosk && !locked && Policy.dpm(this).isLockTaskPermitted(packageName)) startLockTask()
         if (!Prefs.kiosk && locked) stopLockTask()
 
+        setShowWhenLocked(Prefs.kiosk || !ScreenLock.wanted)
         // A lost tablet saves its battery, so it stays reachable longer.
         if (Prefs.keepScreenOn && Prefs.lost == null) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -609,7 +611,7 @@ class KioskActivity : Activity() {
             add(getString(R.string.to_start) to { goHome() })
             if (kiosk && !Prefs.unlocked) add(getString(R.string.unlock) to { setUnlocked(true) })
             if (kiosk && Prefs.unlocked) add(getString(R.string.relock) to { setUnlocked(false) })
-            if (!Prefs.kiosk) Setup.missing(this@KioskActivity).forEach { s -> add(s.label to { startActivity(s.intent) }) }
+            if (!Prefs.kiosk) (Setup.missing(this@KioskActivity) + Setup.optional(this@KioskActivity)).forEach { s -> add(s.label to { startActivity(s.intent) }) }
             if (!Prefs.kiosk) add(getString(R.string.android_settings) to { startActivity(Intent(Settings.ACTION_SETTINGS)) })
         }
         showDialog(

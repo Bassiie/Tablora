@@ -6,6 +6,8 @@ import { t, when } from '../i18n.js';
 
 const SOURCE = 'https://github.com/Bassiie/Tablora';
 
+const standby = (s) => (!s.near ? t('Cannot be reached, last contact: {time}', { time: when(s.contact) }) : s.synced ? t('Up to date') : t('Still copying'));
+
 export function About() {
   const [about, setAbout] = useState(null);
   useEffect(() => { run(async () => setAbout(await api('GET', 'about'))); }, []);
@@ -28,6 +30,7 @@ export function About() {
             [t('Newest app on this server'), about.app || t('None')],
             [t('Server running since'), when(about.startedAt)],
             ['Node.js', about.node],
+            ...(about.standby ? [[t('Standby server'), standby(about.standby)]] : []),
           ] : []),
         ]} />}
       </Section>

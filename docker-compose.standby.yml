@@ -1,0 +1,19 @@
+# Example for two servers, of which one is active and the other one follows it and can take over; see "Two servers" in docs/guide.md.
+# Put this file next to docker-compose.yml on both servers, change the lines with <...>, and start both with:
+#   docker compose -f docker-compose.yml -f docker-compose.standby.yml up -d
+services:
+  tablora:
+    environment:
+      # Https address of the OTHER server itself, so not the shared address and not a proxy.
+      HA_PARTNER: https://<address of the other server>:8443
+      # "active" on the server that you already have, "standby" on the new one. Only counts the first time.
+      HA_ROLE: <active or standby>
+      HA_SECRET_FILE: /run/secrets/tablora_ha
+      # Leave these out to take over by hand only. Read about both servers being active first.
+      # HA_TAKEOVER_SECONDS: 30
+      # HA_WITNESS: 192.168.1.1:80
+    secrets: [tablora_ha]
+secrets:
+  # The same file on both servers, made once with: openssl rand -base64 32
+  tablora_ha:
+    file: ./tablora-ha.secret

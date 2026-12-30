@@ -11,6 +11,16 @@ export function isLocal(address) {
   return v > 0 && LOCAL.check(ip, v === 6 ? 'ipv6' : 'ipv4');
 }
 
+const SPECIAL = new net.BlockList();
+for (const [a, n] of [['0.0.0.0', 8], ['192.0.0.0', 24], ['198.18.0.0', 15], ['224.0.0.0', 3]]) SPECIAL.addSubnet(a, n);
+for (const [a, n] of [['::', 128], ['64:ff9b::', 32], ['2002::', 16], ['ff00::', 8]]) SPECIAL.addSubnet(a, n, 'ipv6');
+
+/** On the internet: not in a private network, not this server itself and not in the network that it is part of. */
+export function isPublic(address) {
+  const v = net.isIP(address);
+  return v > 0 && !isLocal(address) && !SPECIAL.check(address, v === 6 ? 'ipv6' : 'ipv4') && !isNeighbour(address);
+}
+
 /** In a network that this server is part of itself, such as a Docker network with its own address range. */
 export function isNeighbour(address, interfaces = os.networkInterfaces()) {
   const ip = String(address || '').replace(/^::ffff:(?=\d+\.)/i, '').replace(/%.*$/, '');

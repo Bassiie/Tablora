@@ -1,21 +1,27 @@
 import net from 'node:net';
 import { HttpError } from './errors.js';
+import { checkGroups } from './groups.js';
 import { LANGUAGES } from './i18n.js';
 import { COMMANDS } from './mqtt.js';
 import { isRange } from './network.js';
+import { isMultiTenant } from './oidc.js';
 
 const DEFAULTS = {
   language: 'en', httpsUrl: '', httpUrl: '', names: [], require2fa: false, trustProxy: false, proxies: [], httpsOnly: false,
   mqtt: { enabled: false, host: '', port: 1883, tls: false, insecure: false, user: '', password: '', commands: Object.keys(COMMANDS) },
   smtp: { enabled: false, host: '', port: 587, security: 'starttls', insecure: false, user: '', password: '', from: '', to: [], recovery: true },
   webhook: { enabled: false, url: '', format: 'json', token: '', insecure: false, recovery: true },
+  oidc: { enabled: false, name: 'OpenID Connect', issuer: '', clientId: '', clientSecret: '', scopes: 'openid profile email', only: false, create: false, claim: 'groups', rules: [] },
   backup: { enabled: true, time: '03:30', keep: 14, passphrase: '', plain: false },
   location: { days: 30, map: false },
+  usage: { days: 90 },
   attestation: { revocation: false },
   log: { days: 365 },
 };
-const GROUPS = ['mqtt', 'smtp', 'webhook', 'backup', 'location', 'attestation', 'log'];
-const SECRETS = [['mqtt', 'password'], ['smtp', 'password'], ['webhook', 'token'], ['backup', 'passphrase']];
+/** What belongs to the whole server: only the main organization can change it. */
+export const SERVER = ['httpsUrl', 'httpUrl', 'names', 'trustProxy', 'proxies', 'httpsOnly'];
+const GROUPS = ['mqtt', 'smtp', 'webhook', 'oidc', 'backup', 'location', 'usage', 'attestation', 'log'];
+const SECRETS = [['mqtt', 'password'], ['smtp', 'password'], ['webhook', 'token'], ['oidc', 'clientSecret'], ['backup', 'passphrase']];
 
 const text = (max) => (v) => typeof v === 'string' && v.length <= max && !/[\r\n]/.test(v);
 const bool = (v) => typeof v === 'boolean';
@@ -24,6 +30,9 @@ const mail = (v) => typeof v === 'string' && /^[^\s@<>,;"]+@[^\s@<>,;"]+$/.test(
 const origin = (scheme) => (v) => v === '' || (typeof v === 'string' && new RegExp(`^${scheme}://[^\\s'"/?#@]+$`).test(v) && URL.canParse(v));
 /** Without a name and password in it: those belong in the token, which is kept secret. */
 const webAddress = (v) => v === '' || (typeof v === 'string' && v.length <= 2000 && /^https?:\/\/[^\s]+$/i.test(v) && URL.canParse(v) && !new URL(v).username && !new URL(v).password);
+/** For which value of the claim a new user gets which role and tablets. */
+const loginRule = (r) => r && typeof r === 'object' && Object.keys(r).length === 4 && text(200)(r.value) && r.value !== '' && typeof r.role === 'string' && bool(r.all)
+  && Array.isArray(r.groups) && r.groups.length <= 200 && r.groups.every((g) => typeof g === 'string');
 const RULES = {
   language: [(v) => LANGUAGES.includes(v), 'Language'],
   httpsUrl: [origin('https'), 'Address with https, for example https://192.168.1.10:8443'],
@@ -49,11 +58,20 @@ const RULES = {
     enabled: [bool, 'Webhook on'], url: [webAddress, 'Address of the webhook'], format: [(v) => ['json', 'ntfy'].includes(v), 'Format'],
     token: [(v) => typeof v === 'string' && /^[\x21-\x7e]{0,500}$/.test(v), 'Token'], insecure: [bool, 'Certificate check'], recovery: [bool, 'Recovery messages'],
   },
+  oidc: {
+    enabled: [bool, 'Log in through a provider'], name: [(v) => text(40)(v) && v.trim() !== '', 'Name on the button'],
+    issuer: [(v) => v === '' || (webAddress(v) && /^https:/i.test(v) && !/[?#]/.test(v)), 'Address of the provider (issuer)'],
+    clientId: [text(300), 'Client ID'], clientSecret: [text(500), 'Client secret'],
+    scopes: [(v) => typeof v === 'string' && v.length <= 300 && /^[\x21\x23-\x5b\x5d-\x7e]+( [\x21\x23-\x5b\x5d-\x7e]+)*$/.test(v) && v.split(' ').includes('openid'), 'Scopes'],
+    only: [bool, 'Linked users only through the provider'], create: [bool, 'Create users automatically'],
+    claim: [(v) => text(200)(v) && v.trim() !== '', 'Claim that decides'], rules: [(v) => Array.isArray(v) && v.length <= 50 && v.every(loginRule), 'Who gets what'],
+  },
   backup: {
     enabled: [bool, 'Daily backup'], time: [(v) => /^([01]\d|2[0-3]):[0-5]\d$/.test(v), 'Time'],
     plain: [bool, 'Without encryption'], keep: [int(1, 365), 'Number to keep'], passphrase: [(v) => v === '' || (text(200)(v) && v.length >= 8), 'Passphrase of at least 8 characters'],
   },
   location: { days: [int(1, 3650), 'Keep locations for (days)'], map: [bool, 'Show locations on a map'] },
+  usage: { days: [int(1, 3650), 'Keep the usage of apps for (days)'] },
   attestation: { revocation: [bool, 'Check for revoked keys'] },
   log: { days: [int(1, 3650), 'Keep the log for (days)'] },
 };
@@ -70,13 +88,29 @@ function check(rules, patch) {
 
 /** Settings of the server itself (not of the tablets). */
 export class Settings {
-  constructor(store) {
-    this.store = store;
+  /** `organization` is only there for another organization than the main one; that follows the server in SERVER. */
+  constructor(store, organization = null) {
+    Object.assign(this, { store, organization });
+  }
+
+  /** For a backup that somebody else can have made: leaves out what would be refused here. */
+  static clean(system) {
+    const ok = (rules, patch) => {
+      try {
+        check(rules, patch);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    const list = (rules, all) => Object.fromEntries(Object.entries(all && typeof all === 'object' ? all : {}).filter(([k, v]) => ok(rules, { [k]: v })));
+    return Object.fromEntries(Object.entries(system && typeof system === 'object' ? system : {}).filter(([k]) => Object.hasOwn(RULES, k) && !SERVER.includes(k))
+      .map(([k, v]) => (GROUPS.includes(k) ? [k, list(RULES[k], v)] : [k, v])).filter(([k, v]) => ok(RULES, { [k]: v })));
   }
 
   get all() {
     const s = this.store.data.system || {};
-    return { ...DEFAULTS, ...s, ...Object.fromEntries(GROUPS.map((g) => [g, { ...DEFAULTS[g], ...s[g] }])) };
+    return { ...DEFAULTS, ...s, ...Object.fromEntries(GROUPS.map((g) => [g, { ...DEFAULTS[g], ...s[g] }])), ...this.organization?.server };
   }
 
   /** Secrets never go back to the browser; only whether they are filled in. */
@@ -86,11 +120,14 @@ export class Settings {
       s[g][`${k}Set`] = !!s[g][k];
       delete s[g][k];
     }
+    // Which proxy and which other names the server has is none of their business.
+    if (this.organization) for (const k of ['names', 'proxies', 'trustProxy']) delete s[k];
     return s;
   }
 
   merged(patch) {
     check(RULES, patch);
+    if (this.organization && SERVER.some((k) => Object.hasOwn(patch, k))) throw new HttpError(403, 'Only the administrators of the server can change this');
     const s = this.all;
     const next = { ...s, ...patch, ...Object.fromEntries(GROUPS.map((g) => [g, { ...s[g], ...patch[g] }])) };
     if (patch.backup?.passphrase) next.backup.plain = false;
@@ -100,6 +137,14 @@ export class Settings {
     if (moved('mqtt')) throw new HttpError(400, 'Enter the MQTT password again for a different broker');
     const site = (x) => x.webhook.url && new URL(x.webhook.url).origin;
     if (patch.webhook && patch.webhook.token === undefined && s.webhook.token && site(next) !== site(s)) throw new HttpError(400, 'Enter the token of the webhook again for a different address');
+    if (patch.oidc && patch.oidc.clientSecret === undefined && s.oidc.clientSecret && next.oidc.issuer !== s.oidc.issuer) throw new HttpError(400, 'Enter the client secret again for a different provider');
+    if (next.oidc.issuer && isMultiTenant(next.oidc.issuer)) throw new HttpError(400, 'This address lets in accounts of every organization. Use the one with the ID of your own tenant: https://login.microsoftonline.com/<tenant ID>/v2.0');
+    if (next.oidc.enabled && !(next.oidc.issuer && next.oidc.clientId)) throw new HttpError(400, 'Fill in the address of the provider and the client ID');
+    if (next.oidc.enabled && !next.httpsUrl) throw new HttpError(400, 'Logging in through a provider needs the https address of this server. Fill it in under Settings first');
+    for (const r of patch.oidc?.rules || []) {
+      if (!this.store.data.roles.some((x) => x.id === r.role)) throw new HttpError(400, 'Role not found');
+      checkGroups(this.store, r.groups);
+    }
     if (next.webhook.enabled && !next.webhook.url) throw new HttpError(400, 'Fill in the address of the webhook');
     if (next.mqtt.enabled && !next.mqtt.host) throw new HttpError(400, 'Fill in the address of the MQTT broker');
     if (next.smtp.enabled && !(next.smtp.host && next.smtp.from && next.smtp.to.length)) throw new HttpError(400, 'Fill in the server, the sender and at least one recipient');
@@ -107,7 +152,9 @@ export class Settings {
   }
 
   save(patch) {
-    this.store.data.system = this.merged(patch);
+    const next = this.merged(patch);
+    if (this.organization) for (const k of SERVER) delete next[k];
+    this.store.data.system = next;
     this.store.flush();
   }
 

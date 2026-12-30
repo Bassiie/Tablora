@@ -21,15 +21,22 @@ One server in Docker, one app on the tablets, no cloud and no accounts elsewhere
 
 - **Set up with a QR code** after a factory reset; no Google account needed.
 - **Profiles:** built from modules, such as the browser or wifi networks. Combine several per tablet, for example one for wifi, one for the kiosk and one for apps.
-- **Groups and several tablets at once:** assign a profile to tablets or to a group, with exceptions, and rename, install apps or send files for a whole selection.
+- **Groups and several tablets at once:** assign a profile to tablets or to a group, with exceptions, and rename, install apps or send files for a whole selection. A group can also fill
+  itself by rules, such as the model or the version of Android.
 - **One table of all tablets:** choose the columns, sort, filter, search and export.
 - **Apps and updates:** install, update, hide and remove apps silently. Update the app itself over the air (see [limitations](#limitations)), in stages or at a planned time, and plan the
   updates of Android.
-- **App permissions and settings:** allow or refuse the permissions of apps, such as the camera, and fill in their settings from a distance.
+- **App permissions and settings:** allow or refuse the permissions of apps, such as the camera, and fill in their settings from a distance, also those of OEMConfig apps.
+- **Apps of several APKs:** upload a bundle (`.apks`, `.xapk` or `.apkm`), and every tablet gets the parts that fit.
 - **Shell scripts and Android settings:** run scripts by hand or from a profile, with the rights of the app (no root), and set the global and system settings of Android.
 - **Restrictions and network:** turn off parts of Android, and set a VPN that is always on, a proxy, allowed wifi networks and private DNS. A tablet that
   loses the server because of a network setting goes back by itself.
-- **Remote control:** watch, operate and scroll the screen, share the clipboard, restart, and manage files. Cover the tablet with a black screen while you work.
+- **Business wifi and certificates:** wifi with a user name or a client certificate (802.1X), and certificates for apps.
+- **Screen lock:** require a lock code, and lock the tablet or change the code from a distance.
+- **Factory reset protection:** after a reset through the recovery menu, only your Google accounts can set up the tablet.
+- **Mobile networks:** set the access point (APN) for tablets with a SIM card. If a tablet loses the server because of it, it goes back by itself.
+- **Remote control:** watch and operate the screen as smooth video, share the clipboard, restart, and manage files. Cover the tablet with a black screen while
+  you work. Video needs a permission once, over USB or from somebody at the tablet; without it you see separate images.
 
 **Keeping an eye on things**
 
@@ -37,6 +44,7 @@ One server in Docker, one app on the tablets, no cloud and no accounts elsewhere
 - **Authenticity:** the security hardware of a tablet proves that Android was not modified and the bootloader is locked. Without Google Play Services.
 - **Measurements:** choose which values of the tablets are saved and how often, such as the wifi signal or the output of a script, with charts and CSV.
 - **Reports:** tablets, availability and battery, apps, compliance and the log, per group and period, also as CSV.
+- **Data usage and screen time, if you want it:** per app and per day, and a monthly limit for mobile data that can send an alert or block it. Off by default.
 - **Lost mode:** lock a lost tablet with a message, a phone number and an alarm, or erase it.
 - **Location, if you want it:** the last position of a tablet and its history. Off by default, and only for users with permission.
 
@@ -45,7 +53,10 @@ One server in Docker, one app on the tablets, no cloud and no accounts elsewhere
 - **Workflows:** let something happen by itself, such as a message when the battery is almost empty or another profile at night.
 - **Areas:** start a workflow when a tablet enters or leaves a place, such as a building.
 - **Home Assistant:** every tablet appears by itself as a device, through MQTT.
-- **Users:** roles and permissions per tablet or group, passkeys, two-factor authentication and encrypted backups.
+- **Users:** roles and permissions per tablet or group, passkeys, two-factor authentication and encrypted backups. Log in with OpenID Connect if you like, such as Entra ID or Keycloak.
+- **API tokens:** let other systems read and control tablets, with only the permissions that they need.
+- **Several organizations on one server:** each with its own tablets, users, settings and backups.
+- **Two servers, if you like:** a second one follows the first and can take over, by hand or by itself.
 - **Languages:** English, Dutch, German, French and Spanish.
 
 | Control a tablet | Build profiles from modules |
@@ -85,6 +96,8 @@ docker compose logs tablora
 
 ![Setup page](docs/images/setup.png)
 
+Do you have a backup of another or an earlier server? Choose **Restore from a backup** in the first step.
+
 > Do the setup before you make the server reachable from outside. A restart gives a new setup code, until the administrator exists.
 
 On Linux or a NAS, first give the container its backup folder: `mkdir backups && sudo chown 1000 backups`.
@@ -121,7 +134,7 @@ Android only accepts updates that are signed with the same key, so you create yo
 
 ```powershell
 .\scripts\create-key.ps1
-.\scripts\build.ps1 -VersionCode 1 -VersionName 0.9.4
+.\scripts\build.ps1 -VersionCode 1 -VersionName 0.9.5
 ```
 
 **Keep a copy of `android/release.jks` and `android/keystore.properties` somewhere safe, and never publish them.** Without this key you
@@ -135,7 +148,7 @@ Upload `dist/tablora.apk` in the web UI under **Updates & apps > Apps**. For eve
 cd android
 keytool -genkeypair -keystore release.jks -storetype PKCS12 -alias tablora -keyalg RSA -keysize 4096 -validity 10000
 printf 'storeFile=release.jks\nstorePassword=YOUR_PASSWORD\nkeyAlias=tablora\n' > keystore.properties
-ANDROID_HOME=~/Android/Sdk ./gradlew assembleRelease -PversionCode=1 -PversionName=0.9.4
+ANDROID_HOME=~/Android/Sdk ./gradlew assembleRelease -PversionCode=1 -PversionName=0.9.5
 ```
 
 The APK ends up in `app/build/outputs/apk/release/`. This route has not been tested yet.
@@ -146,7 +159,8 @@ The APK ends up in `app/build/outputs/apk/release/`. This route has not been tes
 1. Choose **Add tablet**, pick the profiles and create the QR code.
 2. Reset the tablet to factory settings.
 3. Tap the same empty spot on the first welcome screen 6 times and scan the code.
-4. Follow the steps, and grant the last permissions that the app asks for. Android does not let an app do that by itself.
+4. Follow the steps, read what the administrator can see and do, and agree. Only then does the tablet connect to your server.
+5. Grant the last permissions that the app asks for. Android does not let an app do that by itself.
 
 Without a QR code it also works over USB, with `scripts/provision.ps1`. If Android cannot connect to the wifi from the code, try the
 checkbox for quotes around the network name.
@@ -185,14 +199,16 @@ Found a vulnerability? Please report it privately to the maintainer instead of o
 
 ## Limitations
 
-- Remote control gets about 3 images per second (a limit of Android) and carries no sound.
+- Remote control carries no sound. Without the permission for video it gets about 3 images per second (a limit of Android).
+- With two servers, one is in use at a time. If only the connection between them breaks, both can be active for a while; see the [guide](docs/guide.md).
 - Location only comes from what the tablet itself can measure; many wall tablets have no GPS.
 - The authenticity check needs security hardware that Google vouches for. An emulator or a very cheap tablet does not have it.
 - On tablets with the Google Play Store, Play Protect can block an update of the app until somebody at the tablet allows it. See the
   [guide](docs/guide.md#if-play-protect-blocks-an-update).
 - File management sees the shared storage, not the private data of other apps.
 - Camera and microphone in the web app only work if it runs over https (a browser requirement).
-- Wifi with a user name (802.1X) and client certificates are not supported.
+- Client certificates are uploaded by hand; requesting them automatically (SCEP) is not supported.
+- A tablet with a lock code is unreachable after a restart until somebody enters the code, so a lock code and kiosk mode do not go together.
 
 ## Development
 

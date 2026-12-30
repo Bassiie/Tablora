@@ -686,7 +686,7 @@ test('queue: a factory reset waits without an end date and goes first', async ()
   // A refusal is shown once and does not hold up the rest.
   t.on.wipe = () => { throw new Error('The app is not Device Owner'); };
   await t.connect();
-  await until(() => t.got('volume').length === 1 && queue().length === 1, 'the rest continues');
+  await until(() => t.got('volume').length === 1 && queue().length === 1 && !s.queue.busy.size, 'the rest continues');
   assert.equal(queue()[0].error, 'The app is not Device Owner');
   s.queue.tick();
   await until(() => wipes() === 3 && !s.queue.busy.size, 'tried again');
@@ -774,5 +774,5 @@ test('restrictions: off by default, and the app knows every one of them', () => 
   assert.ok(fields.every((f) => f.type === 'bool' && f.def === false));
   const policy = fs.readFileSync(path.join(import.meta.dirname, '../../android/app/src/main/java/nl/tablora/agent/Policy.kt'), 'utf8');
   const known = [...policy.matchAll(/"(block\w+)" to UserManager\.DISALLOW_/g)].map((m) => m[1]);
-  assert.deepEqual([...known, 'blockCamera'].sort(), fields.map((f) => f.key).sort());
+  assert.deepEqual([...known, 'blockCamera', 'blockScreenshots'].sort(), fields.map((f) => f.key).sort());
 });

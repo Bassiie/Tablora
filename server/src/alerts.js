@@ -3,8 +3,11 @@ import https from 'node:https';
 import nodemailer from 'nodemailer';
 import { translate } from './i18n.js';
 import { AGENT_PACKAGE } from './devices.js';
+import { dataUsed } from './usage.js';
+import { PRIVATE } from './outbound.js';
 
 const MIN = 60_000;
+const DAY = 24 * 60 * MIN;
 const RETRY = [1, 5, 15, 60].map((m) => m * MIN);
 const KEEP = 24 * 60 * MIN;
 const LATE = 5 * MIN;
@@ -16,13 +19,14 @@ const NON_COMPLIANT_AFTER = 10 * MIN;
 export const PROBLEMS = {
   offline: 'alertOfflineMin', battery: 'alertBatteryLow', unplugged: 'alertUnpluggedMin', temp: 'alertBatteryTemp', storage: 'alertStorageFree',
   compliance: 'alertCompliance', unlocked: 'alertUnlocked', pin: 'alertPinFails', update: 'alertUpdateFailed',
+  clientCertificate: 'alertCertDays', dataWarning: 'dataWarnPercent', dataLimit: 'dataLimitMb',
 };
 
 /** One way to send alerts, with a queue of its own. Messages are kept until they are sent, for a day at most. */
 class Channel {
   /** `name` is the group in the settings, `box` the place of the queue in the database. */
-  constructor(store, settings, name, box, delay = 15_000) {
-    Object.assign(this, { store, settings, name, box, delay, tries: 0, lastError: '', lastSent: null });
+  constructor(store, settings, name, box, delay = 15_000, outbound = null) {
+    Object.assign(this, { store, settings, name, box, delay, outbound, tries: 0, lastError: '', lastSent: null });
     if (this.queue.length) this.plan(delay);
   }
 
@@ -83,21 +87,21 @@ class Channel {
 
 /** Sends alerts by e-mail, several in one message. */
 export class Mailer extends Channel {
-  constructor(store, settings, delay) {
-    super(store, settings, 'smtp', 'outbox', delay);
+  constructor(store, settings, delay, outbound) {
+    super(store, settings, 'smtp', 'outbox', delay, outbound);
   }
 
-  transport(s) {
+  transport(s, connection) {
     return nodemailer.createTransport({
       host: s.host, port: s.port, secure: s.security === 'tls', requireTLS: s.security === 'starttls', ignoreTLS: s.security === 'none',
       tls: { rejectUnauthorized: !s.insecure }, ...(s.user && { auth: { user: s.user, pass: s.password } }),
       connectionTimeout: 10_000, greetingTimeout: 10_000, socketTimeout: 20_000,
-      disableFileAccess: true, disableUrlAccess: true,
+      disableFileAccess: true, disableUrlAccess: true, ...(connection && { connection }),
     });
   }
 
   async deliver(s, subject, text) {
-    const t = this.transport(s);
+    const t = this.transport(s, await this.outbound?.socket(s.host, s.port));
     try {
       await t.sendMail({ from: { name: 'Tablora', address: s.from }, to: s.to, subject, text });
     } finally {
@@ -114,8 +118,8 @@ export class Mailer extends Channel {
 
 /** Sends every alert to an address of the administrator, as JSON or in the way ntfy expects. */
 export class Webhook extends Channel {
-  constructor(store, settings, delay) {
-    super(store, settings, 'webhook', 'webhookBox', delay);
+  constructor(store, settings, delay, outbound) {
+    super(store, settings, 'webhook', 'webhookBox', delay, outbound);
   }
 
   request(s, m) {
@@ -136,14 +140,14 @@ export class Webhook extends Channel {
     const headers = { 'Content-Type': type, 'Content-Length': body.length, ...extra, ...(s.token && { Authorization: `Bearer ${s.token}` }) };
     return new Promise((resolve, reject) => {
       const signal = AbortSignal.timeout(WEBHOOK_WAIT);
-      const req = (/^https:/i.test(s.url) ? https : http).request(s.url, { method: 'POST', headers, signal, agent: false, rejectUnauthorized: !s.insecure }, (res) => {
+      const req = (/^https:/i.test(s.url) ? https : http).request(s.url, { method: 'POST', headers, signal, agent: false, rejectUnauthorized: !s.insecure, ...this.outbound?.options(new URL(s.url).hostname) }, (res) => {
         const { statusCode: code } = res;
         if (code >= 200 && code < 300) resolve();
         else reject(new Error(`HTTP ${code}`));
         res.on('error', () => {});
         res.destroy(); // the content does not matter
       });
-      req.on('error', (e) => reject(new Error(signal.aborted ? 'ETIMEDOUT' : e.code || 'ECONNRESET')));
+      req.on('error', (e) => reject(new Error(signal.aborted ? 'ETIMEDOUT' : e.code === PRIVATE ? e.message : e.code || 'ECONNRESET')));
       req.end(body);
     });
   }
@@ -239,6 +243,14 @@ export class Alerts {
     if (!wrong.length) this.failing.delete(id);
     else if (!this.failing.has(id)) this.failing.set(id, now);
     rule('compliance', c.alertCompliance, wrong.length && now - this.failing.get(id) >= NON_COMPLIANT_AFTER, !wrong.length, 'not compliant ({count} problem(s))', 'compliant again', { count: wrong.length });
+    const [first] = this.devices.resources.clientCerts(d).sort((x, y) => x.validTo - y.validTo);
+    const soon = !!first && first.validTo - now < c.alertCertDays * DAY;
+    rule('clientCertificate', c.alertCertDays, soon, !soon, 'client certificate {certificate} expires on {date}', 'the client certificates are valid again', { certificate: first?.name, date: first && new Date(first.validTo).toISOString().slice(0, 10) });
+    // The amount itself is only for users who may see it, so it is not in these texts.
+    const used = c.dataLimitMb ? dataUsed(d, c) : null;
+    const over = (key, limit, msg, params) => rule(key, limit, used && used.bytes >= limit, used && (used.bytes < limit || a[key]?.params?.start !== used.start), msg, 'mobile data is below the limit again', { ...params, start: used?.start });
+    over('dataWarning', c.dataLimitMb * 1e4 * c.dataWarnPercent, '{percent}% of the monthly limit for mobile data is used', { percent: c.dataWarnPercent });
+    over('dataLimit', c.dataLimitMb * 1e6, 'the monthly limit for mobile data was reached (month from {start})');
     if (!online || s.battery == null) return;
 
     const battery = { percent: s.battery };

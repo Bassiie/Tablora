@@ -4,7 +4,7 @@ import { HttpError } from './errors.js';
 import { DEFAULTS, LISTS, validateCombination } from './schema.js';
 
 /** Keeps the first item with the same key. */
-const unique = (items, key) => {
+export const unique = (items, key) => {
   const seen = new Set();
   return items.filter((x) => !seen.has(key(x)) && seen.add(key(x)));
 };
@@ -33,7 +33,7 @@ export function activeIds(profiles, { id, profileIds, groups = [] }) {
 
 /**
  * Combines profiles, highest priority first. A profile only stores the settings it takes care of, also when the value is the default.
- * Lists (apps, websites, permissions and settings of apps, Android settings, files, wifi, certificates, scripts) are added together, the highest profile first; for anything else the highest profile that sets it wins.
+ * Lists (apps, websites, permissions and settings of apps, Android settings, files, wifi, APNs, certificates, client certificates, scripts) are added together, the highest profile first; for anything else the highest profile that sets it wins.
  * `from` tells per setting which profiles set it.
  */
 export function merge(profiles) {
@@ -52,7 +52,9 @@ export function merge(profiles) {
     config, from,
     files: unique(all('files'), (f) => f.path.toLowerCase()),
     wifi: unique(all('wifi'), (w) => w.ssid),
+    apns: unique(all('apns'), (a) => a.name),
     certs: unique(all('certs'), (c) => c.id),
+    clientCerts: unique(all('clientCerts'), (c) => c.name),
     scripts: unique(all('scripts'), (s) => s.scriptId),
   };
 }

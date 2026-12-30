@@ -41,6 +41,11 @@ object Prefs {
         get() = sp.getBoolean("setupDone", false)
         set(v) { sp.edit().putBoolean("setupDone", v).commit() }
 
+    /** Server, token and fingerprint from the QR code, while nobody has agreed yet; see [Setup.offer]. */
+    var offer: JSONObject?
+        get() = sp.getString("offer", null)?.let(::JSONObject)
+        set(v) { sp.edit().putString("offer", v?.toString()).commit() }
+
     /** Same server and enrollment, different address. */
     fun move(server: String, pin: String) = sp.edit().putString("server", server.trimEnd('/')).putString("serverPin", pin).commit()
 
@@ -79,6 +84,11 @@ object Prefs {
         get() = JSONObject(sp.getString("network", "{}")!!)
         set(v) { sp.edit().putString("network", v.toString()).commit() }
 
+    /** See [Apn]. */
+    var apn: JSONObject
+        get() = JSONObject(sp.getString("apn", "{}")!!)
+        set(v) { sp.edit().putString("apn", v.toString()).commit() }
+
     /** Private DNS was chosen by us and has to go back to automatic later. */
     var dnsSet
         get() = sp.getBoolean("dnsSet", false)
@@ -112,10 +122,25 @@ object Prefs {
         get() = JSONArray(sp.getString("locations", "[]")!!)
         set(v) { sp.edit().putString("locations", v.toString()).commit() }
 
+    /** What [Usage] counted and until where the server has it. */
+    var usage: JSONObject
+        get() = JSONObject(sp.getString("usage", "{}")!!)
+        set(v) { sp.edit().putString("usage", v.toString()).commit() }
+
     /** Location was off in Android and we turned it on. */
     var locationSwitched
         get() = sp.getBoolean("locationSwitched", false)
         set(v) { sp.edit().putBoolean("locationSwitched", v).commit() }
+
+    /** For changing the lock code, encrypted; see [ScreenLock]. */
+    var lockToken
+        get() = str("lockToken")
+        set(v) { sp.edit().putString("lockToken", v).commit() }
+
+    /** The lock code came from the server and was not removed from there. */
+    var lockCodeSet
+        get() = sp.getBoolean("lockCodeSet", false)
+        set(v) { if (v != lockCodeSet) sp.edit().putBoolean("lockCodeSet", v).commit() }
 
     // ---------- lost mode ----------
     @Volatile private var lostCache: LostInfo? = null
@@ -238,6 +263,14 @@ object Prefs {
     val orientation get() = config.optString("orientation", "auto")
     val autoBrightness get() = config.optBoolean("autoBrightness")
 
+    val lockComplexity get() = config.optString("lockComplexity", "none")
+    val lockTimeoutSec get() = config.optLong("lockTimeoutSec")
+    val lockWipeFails get() = config.optInt("lockWipeFails")
+    val lockNoCamera get() = config.optBoolean("lockNoCamera")
+    val lockNoNotifications get() = config.optBoolean("lockNoNotifications")
+    val lockNoBiometrics get() = config.optBoolean("lockNoBiometrics")
+    val lockNoTrust get() = config.optBoolean("lockNoTrust")
+
     val motionEnabled get() = config.optBoolean("motionEnabled")
     val motionWake get() = config.optBoolean("motionWake", true)
     val motionOffSec get() = config.optLong("motionOffSec")
@@ -254,16 +287,32 @@ object Prefs {
     val remoteQuality get() = config.optInt("remoteQuality", 65)
     val remoteMaxSide get() = config.optInt("remoteMaxSide", 1280)
     val remoteIntervalMs get() = config.optLong("remoteIntervalMs", 340)
+    val remoteVideo get() = config.optBoolean("remoteVideo", true)
+    val remoteKbps get() = config.optInt("remoteKbps", 4000)
     val filesEnabled get() = config.optBoolean("filesEnabled", true)
 
     val locationEnabled get() = config.optBoolean("locationEnabled")
     val locationIntervalMin get() = config.optLong("locationIntervalMin", 15)
+
+    val usageData get() = config.optBoolean("usageData")
+    val usageScreen get() = config.optBoolean("usageScreen")
+    val dataLimitMb get() = config.optLong("dataLimitMb")
+    val dataLimitDay get() = config.optInt("dataLimitDay", 1)
+    val dataWarnPercent get() = config.optInt("dataWarnPercent", 80)
+    val dataLimitAction get() = config.optString("dataLimitAction", "alert")
+    val dataLimitExcept get() = list("dataLimitExcept")
 
     val systemUpdates get() = config.optString("systemUpdates", "default")
     val updateFrom get() = config.optString("updateFrom", "02:00")
     val updateUntil get() = config.optString("updateUntil", "05:00")
     val freezeFrom get() = config.optString("freezeFrom")
     val freezeUntil get() = config.optString("freezeUntil")
+    val frpMode get() = config.optString("frpMode", "default")
+    /** Ids of Google accounts. */
+    val frpAccounts get() = list("frpAccounts")
+    val supportMessage get() = config.optString("supportMessage")
+    val supportDetails get() = config.optString("supportDetails")
+    val lockMessage get() = config.optString("lockMessage")
     val timeZone get() = config.optString("timeZone")
     val speechLanguage get() = config.optString("speechLanguage", "en-US")
     val stateIntervalSec get() = config.optLong("stateIntervalSec", 60)

@@ -4,7 +4,10 @@ import ArrowDownward from '@mui/icons-material/ArrowDownward';
 import ArrowUpward from '@mui/icons-material/ArrowUpward';
 import Delete from '@mui/icons-material/Delete';
 import { api, reload } from '../api.js';
+import { Apns } from '../components/Apns.jsx';
 import { ModuleFields, hasRules, useProfileConfig } from '../components/ConfigFields.jsx';
+import { ClientCerts } from '../components/ClientCerts.jsx';
+import { EnterpriseWifi, enterpriseBody, readCertFile } from '../components/EnterpriseWifi.jsx';
 import { Modules } from '../components/Modules.jsx';
 import { PickMany } from '../components/PickMany.jsx';
 import { OldApp } from '../components/OldApp.jsx';
@@ -13,7 +16,7 @@ import { msg, size, t, when } from '../i18n.js';
 import { SECURE_KIOSK } from '../presets.js';
 import { byName, go, groupNames, newId, toast, useDb, useRoute } from '../store.js';
 
-const SECURITY = { wpa2: 'WPA2', wpa3: 'WPA3', open: msg('Open (no password)') };
+const SECURITY = { wpa2: 'WPA2', wpa3: 'WPA3', open: msg('Open (no password)'), enterprise: msg('Business login (802.1X)') };
 
 const Line = ({ children, onDelete }) => (
   <Row>{children}<IconAction icon={Delete} danger label={t('Delete')} onClick={onDelete} /></Row>
@@ -56,12 +59,15 @@ function Wifi({ wifi }) {
       {wifi.rows.map((w) => {
         const set = (k) => (e) => wifi.change(w.key, { [k]: e.target.value });
         return (
-          <Line key={w.key} onDelete={() => wifi.remove(w.key)}>
-            <Field sx={grow} label={t('Network name')} hideLabel placeholder={t('Network name')} value={w.ssid} onChange={set('ssid')} required htmlInput={{ maxLength: 32 }} />
-            <Field sx={grow} label={t('Security')} hideLabel value={w.security} onChange={set('security')} options={Object.entries(SECURITY).map(([k, l]) => [k, t(l)])} />
-            <Field sx={grow} label={t('Password')} hideLabel type="password" autoComplete="new-password" placeholder={w.passwordSet ? t('Set; leave empty to keep it') : t('Password')} value={w.password ?? ''} onChange={set('password')} htmlInput={{ maxLength: 63 }} />
-            <Check label={t('Hidden network')} checked={!!w.hidden} onChange={(e) => wifi.change(w.key, { hidden: e.target.checked })} />
-          </Line>
+          <Page key={w.key}>
+            <Line onDelete={() => wifi.remove(w.key)}>
+              <Field sx={grow} label={t('Network name')} hideLabel placeholder={t('Network name')} value={w.ssid} onChange={set('ssid')} required htmlInput={{ maxLength: 32 }} />
+              <Field sx={grow} label={t('Security')} hideLabel value={w.security} onChange={set('security')} options={Object.entries(SECURITY).map(([k, l]) => [k, t(l)])} />
+              {!(w.security === 'enterprise' && w.eap === 'tls') && <Field sx={grow} label={t('Password')} hideLabel type="password" autoComplete="new-password" placeholder={w.passwordSet ? t('Set; leave empty to keep it') : t('Password')} value={w.password ?? ''} onChange={set('password')} htmlInput={{ maxLength: w.security === 'enterprise' ? 200 : 63 }} />}
+              <Check label={t('Hidden network')} checked={!!w.hidden} onChange={(e) => wifi.change(w.key, { hidden: e.target.checked })} />
+            </Line>
+            {w.security === 'enterprise' && <EnterpriseWifi w={w} onChange={(patch) => wifi.change(w.key, patch)} />}
+          </Page>
         );
       })}
       <Box><Button onClick={() => wifi.add({ ssid: '', security: 'wpa2', password: '', hidden: false })}>{t('Add network')}</Button></Box>
@@ -71,9 +77,8 @@ function Wifi({ wifi }) {
 
 function Certificates({ certs }) {
   const add = async ([f]) => {
-    if (f.size > 100_000) return toast(t('This is not a valid certificate (PEM or DER)'), 'error');
-    const raw = String.fromCharCode(...new Uint8Array(await f.arrayBuffer()));
-    certs.add({ name: f.name, data: raw.includes('BEGIN CERTIFICATE') ? raw : btoa(raw) });
+    const data = await readCertFile(f);
+    if (data) certs.add({ name: f.name, data });
   };
   return (
     <>
@@ -130,7 +135,7 @@ function Assign({ to, onChange }) {
 function ProfileForm({ p, preset }) {
   const { schema, devices } = useDb();
   const config = useProfileConfig(schema, p?.config || preset || {});
-  const files = useRows(p?.files), wifi = useRows(p?.wifi), certs = useRows(p?.certs), scripts = useRows(p?.scripts);
+  const files = useRows(p?.files), wifi = useRows(p?.wifi), apns = useRows(p?.apns), certs = useRows(p?.certs), clientCerts = useRows(p?.clientCerts), scripts = useRows(p?.scripts);
   const [users] = useState(() => devices.filter((d) => p && d.activeProfileIds.includes(p.id)).map((d) => d.id));
   const [own] = useState(() => devices.filter((d) => p && d.profileIds.includes(p.id)).map((d) => d.id));
   const [to, setTo] = useState({ tablets: own, groups: p?.groups || [], except: p?.except || [] });
@@ -138,8 +143,10 @@ function ProfileForm({ p, preset }) {
     await api(p ? 'PATCH' : 'POST', p ? `profiles/${p.id}` : 'profiles', {
       name: f.get('profile-name'), config: config.read(),
       files: files.rows.map(({ fileId, path }) => ({ fileId, path })),
-      wifi: wifi.rows.map(({ ssid, security, password, hidden }) => ({ ssid, security, password: password ?? '', hidden: !!hidden })),
+      wifi: wifi.rows.map(({ ssid, security, password, hidden, ...w }) => ({ ssid, security, password: password ?? '', hidden: !!hidden, ...(security === 'enterprise' && enterpriseBody(w)) })),
+      apns: apns.rows.map(({ key, passwordSet, ...a }) => a),
       certs: certs.rows.map(({ id, data }) => (id ? { id } : { data })),
+      clientCerts: clientCerts.rows.map(({ id, name, data, password, apps }) => ({ name, apps: !!apps, ...(id ? { id } : { data, password }) })),
       scripts: scripts.rows.map(({ scriptId, when }) => ({ scriptId, when })),
       // Somebody else can have changed the profiles of a tablet in the meantime.
       ...(to.tablets !== own && { tablets: to.tablets }), groups: to.groups, except: to.except,
@@ -155,7 +162,9 @@ function ProfileForm({ p, preset }) {
     })),
     list('Files on the tablet', files, <Files files={files} />, t('Put uploaded files on the tablet and keep them up to date')),
     list('Wifi networks', wifi, <Wifi wifi={wifi} />, t('Networks that the tablet connects to by itself')),
+    list('Mobile networks (APN)', apns, <Apns apns={apns} />, t('Access points for the SIM card of the tablet')),
     list('Certificates', certs, <Certificates certs={certs} />, t('Certificate authorities (CA) that the tablets trust')),
+    list('Client certificates', clientCerts, <ClientCerts certs={clientCerts} />, t('Certificates with which a tablet logs in to wifi or a server')),
     list('Scripts', scripts, <ProfileScripts scripts={scripts} />, t('Run shell scripts on the tablet')),
   ];
   return (
@@ -181,7 +190,7 @@ function ProfileForm({ p, preset }) {
 /** What a profile takes care of, for the overview. */
 function contents(schema, p) {
   const groups = [...new Set(schema.filter((f) => Object.hasOwn(p.config, f.key)).map((f) => t(f.group)))];
-  const items = [[t('Files on the tablet'), p.files], [t('Wifi networks'), p.wifi], [t('Certificates'), p.certs], [t('Scripts'), p.scripts]].filter(([, x]) => x.length).map(([k, x]) => `${k} (${x.length})`);
+  const items = [[t('Files on the tablet'), p.files], [t('Wifi networks'), p.wifi], [t('Mobile networks (APN)'), p.apns], [t('Certificates'), p.certs], [t('Client certificates'), p.clientCerts], [t('Scripts'), p.scripts]].filter(([, x]) => x.length).map(([k, x]) => `${k} (${x.length})`);
   return [...groups, ...items].join(', ');
 }
 

@@ -17,6 +17,7 @@ const Compliance = page(() => import('./pages/Compliance.jsx'), 'Compliance');
 const Device = page(() => import('./pages/device/Device.jsx'), 'Device');
 const Groups = page(() => import('./pages/Groups.jsx'), 'Groups');
 const Metrics = page(() => import('./pages/Metrics.jsx'), 'Metrics');
+const Organizations = page(() => import('./pages/Organizations.jsx'), 'Organizations');
 const Profiles = page(() => import('./pages/Profiles.jsx'), 'Profiles');
 const ProfileFiles = page(() => import('./pages/Releases.jsx'), 'ProfileFiles');
 const Releases = page(() => import('./pages/Releases.jsx'), 'Releases');
@@ -27,13 +28,14 @@ const Settings = page(() => import('./pages/Settings.jsx'), 'Settings');
 const SetupAccount = page(() => import('./pages/Setup.jsx'), 'SetupAccount');
 const SetupSteps = page(() => import('./pages/Setup.jsx'), 'SetupSteps');
 const Tablets = page(() => import('./pages/Tablets.jsx'), 'Tablets');
+const Tokens = page(() => import('./pages/Tokens.jsx'), 'Tokens');
 const TwoFactor = page(() => import('./pages/TwoFactor.jsx'), 'TwoFactor');
 const Roles = page(() => import('./pages/Users.jsx'), 'Roles');
 const Users = page(() => import('./pages/Users.jsx'), 'Users');
 const Workflows = page(() => import('./pages/Workflows.jsx'), 'Workflows');
 
 const PAGES = { about: About, device: Device, account: Account, compliance: Compliance, reports: Reports };
-const ADMIN_PAGES = { add: AddTablet, profiles: Profiles, groups: Groups, areas: Areas, workflows: Workflows, scripts: Scripts, metrics: Metrics, rollouts: Rollouts, files: ProfileFiles, users: Users, roles: Roles, log: AuditLog, settings: Settings };
+const ADMIN_PAGES = { add: AddTablet, profiles: Profiles, groups: Groups, areas: Areas, workflows: Workflows, scripts: Scripts, metrics: Metrics, rollouts: Rollouts, files: ProfileFiles, users: Users, roles: Roles, tokens: Tokens, log: AuditLog, settings: Settings };
 
 const Loading = ({ height = '60vh' }) => <Box sx={{ display: 'grid', placeItems: 'center', height }}><CircularProgress /></Box>;
 
@@ -48,7 +50,7 @@ function Page() {
     last.current = name;
     reload().catch(() => {});
   }, [name]);
-  const Shown = PAGES[name] || (name === 'apps' && may(db, 'apps') && Releases) || (db.me.admin && ADMIN_PAGES[name]) || Tablets;
+  const Shown = PAGES[name] || (name === 'organizations' && db.organizations !== undefined && Organizations) || (name === 'apps' && may(db, 'apps') && Releases) || (db.me.admin && ADMIN_PAGES[name]) || Tablets;
   return <Suspense fallback={<Loading />}><Shown /></Suspense>;
 }
 
@@ -56,7 +58,7 @@ function Screen() {
   const { phase, db } = useStore();
   const [name] = useRoute();
   if (phase === 'loading') return <Loading height="100vh" />;
-  if (phase === 'setup') return <SetupAccount />;
+  if (phase === 'setup' || phase === 'join') return <SetupAccount />;
   if (phase === 'login' || !db) return <Login />;
   if (db.mustSetup2fa) return <Layout bare><TwoFactor must /></Layout>;
   if (db.setup || (db.me.admin && name === 'setup')) return <SetupSteps />;

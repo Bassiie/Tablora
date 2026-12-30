@@ -18,14 +18,17 @@ const kinds = (kind, keys) => keys.split(' ').map((k) => [k, kind]);
 const INFO = new Map([
   ...kinds(text, 'manufacturer model android versionName webview patch keyLevel'),
   ...kinds(number, 'versionCode sdk'),
-  ...kinds(bool, 'deviceOwner remote files proximity adb'),
+  ...kinds(bool, 'deviceOwner remote files proximity adb usageAccess'),
   ['features', features], ['packages', packages],
 ]);
+/** Whether the tablet can send its screen as video, or what is missing. */
+const VIDEO = new Set(['ready', 'permission', 'asking', 'refused', 'failed', 'off']);
 const STATE = new Map([
-  ...kinds(text, 'motionError proximityError currentUrl ip'),
+  ...kinds(text, 'motionError proximityError currentUrl ip videoError apn'),
   ...kinds(number, 'battery batteryTemp batteryVoltage brightness volume lostAt relockAt wifiRssi wifiSpeed wifiFrequency storageFree storageTotal ramFree ramTotal pendingUpdate uptime pinFails pinBlockedUntil'),
-  ...kinds(bool, 'charging screen locked lostAlarm unlocked unlockedRemotely setupDone motion near black networkTrial'),
-  ['networkProblems', (v) => v], // always read through readProblems, which accepts anything
+  ...kinds(bool, 'charging screen locked lostAlarm unlocked unlockedRemotely setupDone motion near black networkTrial lockSecure lockSufficient lockToken'),
+  ['video', (v) => (VIDEO.has(v) ? v : undefined)],
+  ['networkProblems', (v) => v], ['policyProblems', (v) => v], ['lockProblems', (v) => v], // always read through readProblems, which accepts anything
 ]);
 
 const clean = (rules, data) => (isObject(data) ? Object.fromEntries(Object.entries(data).slice(0, MAX_FIELDS)

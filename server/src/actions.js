@@ -1,4 +1,5 @@
 import { HttpError } from './errors.js';
+import { lockCode } from './screenLock.js';
 
 const pct = (v) => {
   const n = Math.round(Number(v));
@@ -34,6 +35,7 @@ export const ACTIONS = {
   home: ['control', none],
   screen: ['control', (a) => ({ on: a.on === true })],
   'screen.black': ['remote', (a) => ({ on: a.on === true })], // only while someone is watching
+  'screen.video': ['remote', none], // Android asks whoever is at the tablet
   'clipboard.get': ['remote', none],
   'clipboard.set': ['remote', (a) => ({ text: clip(a.text) })],
   brightness: ['control', (a) => ({ value: pct(a.value) })],
@@ -41,7 +43,11 @@ export const ACTIONS = {
   speak: ['control', (a) => ({ text: text(a.text) })],
   message: ['control', (a) => ({ text: text(a.text), top: a.top === true })], // top: over everything, instead of a notification
   reboot: ['control', none],
+  lock: ['control', none],
+  'lock.code': ['admin', (a) => ({ code: lockCode(a.code) })],
+  'lock.clear': ['admin', none],
   locate: ['control', none], // the position arrives separately, for users who may see it
+  usage: ['usage', none], // the same
   loadUrl: ['config', (a) => ({ url: httpUrl(a.url) })],
   clearWebData: ['config', none],
   relock: ['config', none],
@@ -60,7 +66,7 @@ export const ACTIONS = {
 };
 export const QUIET = new Set(['apps.list', 'apps.describe', 'fs.list', 'diagnostics']); // read only, not in the log
 
-const TIMEOUTS = { diagnostics: 45000, locate: 50000, 'apps.describe': 30000 };
+const TIMEOUTS = { diagnostics: 45000, locate: 50000, usage: 60000, 'lock.code': 30000, 'lock.clear': 30000, 'apps.describe': 30000 };
 
 export function actionPermission(action) {
   if (!Object.hasOwn(ACTIONS, action)) throw new HttpError(400, 'Unknown command');

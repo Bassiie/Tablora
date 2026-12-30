@@ -5,12 +5,14 @@
     <string name="active">Tablora ist aktiv</string>
     <string name="motion_active">Bewegungserkennung ist aktiv</string>
     <string name="location_active">Ihre Organisation kann sehen, wo dieses Tablet ist</string>
+    <string name="usage_active">Ihre Organisation kann sehen, wie Apps auf diesem Tablet genutzt werden</string>
     <string name="being_watched">Ein Administrator sieht diesen Bildschirm</string>
     <string name="black_screen">Ein Administrator arbeitet an diesem Tablet</string>
     <string name="step_remote">Fernzugriff: \"Tablora Fernzugriff\" einschalten</string>
     <string name="step_files">Dateiverwaltung erlauben</string>
     <string name="step_orientation">Feste Ausrichtung erlauben</string>
     <string name="step_background">Im Hintergrund erreichbar bleiben</string>
+    <string name="step_usage">Zugriff auf die Bildschirmzeit von Apps erlauben</string>
     <string name="page_timeout">Die Seite antwortet nicht.</string>
     <string name="page_unreachable">Die Seite ist nicht erreichbar (%1$s).</string>
     <string name="page_certificate">Das Sicherheitszertifikat dieser Seite ist ungültig.</string>
@@ -20,6 +22,16 @@
     <string name="not_set_up">Tablora ist noch nicht eingerichtet.\nFühren Sie provision.ps1 auf Ihrem PC aus.</string>
     <string name="enrolling">Anmeldung bei %1$s</string>
     <string name="no_start_page">Angemeldet.\nLegen Sie auf der Verwaltungsseite eine Startseite fest.</string>
+    <string name="consent_title">Dieses Tablet wird verwaltet</string>
+    <string name="consent_who">Der Administrator von %1$s wird dieses Tablet verwalten. Fahren Sie nur fort, wenn Sie damit einverstanden sind.</string>
+    <string name="consent_sees_title">Der Administrator kann sehen</string>
+    <string name="consent_sees">• Den Zustand des Tablets, etwa Akku, Netzwerk, Speicher und installierte Apps\n• Die Seite, die in Tablora geöffnet ist\n• Den Bildschirm, die Zwischenablage und die Dateien, für die Fernsteuerung\n• Den Standort, wenn der Administrator das einschaltet oder das Tablet als verloren markiert</string>
+    <string name="consent_does_title">Der Administrator kann</string>
+    <string name="consent_does">• Das Tablet aus der Ferne steuern, sperren und neu starten\n• Apps installieren, aktualisieren, ausblenden und entfernen\n• Einstellungen, Netzwerke und Berechtigungen von Apps ändern und Skripte ausführen\n• Das Tablet löschen</string>
+    <string name="consent_data">Tablora sendet diese Daten an den oben genannten Server. Die Bewegungserkennung vergleicht die Kamerabilder auf dem Tablet selbst und sendet sie nicht.</string>
+    <string name="consent_agree">Zustimmen und weiter</string>
+    <string name="consent_decline">Nicht zustimmen</string>
+    <string name="consent_decline_warning">Wenn Sie nicht zustimmen, verbindet sich Tablora nicht mit dem Server und die Einrichtung wird beendet. Möglicherweise müssen Sie das Tablet auf die Werkseinstellungen zurücksetzen, bevor Sie es verwenden können.</string>
     <string name="checklist_title">Das Tablet ist angemeldet. Bitte noch diese Berechtigungen erteilen:</string>
     <string name="not_available">Auf diesem Tablet nicht verfügbar</string>
     <string name="skip">Überspringen und abschließen</string>
@@ -41,4 +53,6 @@
     <string name="lost_call">Bitte rufen Sie %1$s an</string>
     <string name="messages">Nachrichten</string>
     <string name="message_title">Nachricht vom Administrator</string>
+    <string name="lock_needed">Dieses Tablet braucht einen Sperrcode</string>
+    <string name="lock_needed_tap">Tippen, um einen festzulegen</string>
 </resources>

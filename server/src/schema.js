@@ -77,6 +77,15 @@ export const SCHEMA = [
     { key: 'orientation', type: 'choice', def: 'auto', options: { auto: 'Automatic', landscape: 'Landscape', portrait: 'Portrait', landscapeFlip: 'Landscape, upside down', portraitFlip: 'Portrait, upside down' }, label: 'Orientation' },
     { key: 'autoBrightness', type: 'bool', def: false, label: 'Automatic brightness', help: 'Setting the brightness by hand only works when this is off' },
   ]),
+  ...G('Screen lock', [
+    { key: 'lockComplexity', type: 'choice', def: 'none', options: { none: 'No lock code required', low: 'Low: a pattern or any PIN', medium: 'Medium: a PIN of 4 digits without a simple sequence, or a password', high: 'High: a PIN of 8 digits without a simple sequence, or a password of 6 characters' }, label: 'Lock code', help: 'Not together with kiosk mode: after every restart, a tablet with a lock code is unreachable and without Tablora until somebody enters the code on the tablet' },
+    { key: 'lockTimeoutSec', type: 'int', def: 0, min: 0, max: 86400, label: 'Lock after at most (seconds)', help: '0 is off; otherwise at least 10. Does nothing while Tablora itself keeps the screen on, see "Keep the screen on".' },
+    { key: 'lockWipeFails', type: 'int', def: 0, min: 0, max: 100, label: 'Erase the tablet after this many wrong lock codes', help: 'Careful: anybody at the tablet, a child too, can then erase EVERYTHING on it by guessing. It cannot be undone. 0 is off; otherwise at least 5.' },
+    { key: 'lockNoCamera', type: 'bool', def: false, label: 'No camera on the lock screen' },
+    { key: 'lockNoNotifications', type: 'bool', def: false, label: 'No notifications on the lock screen' },
+    { key: 'lockNoBiometrics', type: 'bool', def: false, label: 'Do not unlock with a fingerprint or face' },
+    { key: 'lockNoTrust', type: 'bool', def: false, label: 'Do not stay unlocked with Smart Lock', help: 'For example near a trusted device or in a trusted place' },
+  ].map((f) => ({ ...f, feature: 'screenLock' }))),
   ...G('Motion and proximity', [
     { key: 'motionEnabled', type: 'bool', def: false, label: 'Detect motion with the camera', help: 'The tablet compares the images itself; they are not stored or sent. Does not work when the camera is disabled.' },
     { key: 'motionWake', type: 'bool', def: true, label: 'Turn the screen on when the camera sees motion' },
@@ -92,15 +101,26 @@ export const SCHEMA = [
     { key: 'remoteEnabled', type: 'bool', def: true, label: 'Allow remote screen' },
     { key: 'remoteNotice', type: 'bool', def: false, label: 'Show a notice on the tablet when someone is watching' },
     { key: 'remoteClipboard', type: 'bool', def: false, feature: 'clipboard', label: 'Allow the clipboard', help: 'Whoever may use the remote screen can then read and replace the text on the clipboard while watching' },
-    { key: 'remoteQuality', type: 'int', def: 65, min: 20, max: 95, label: 'Image quality (%)' },
+    { key: 'remoteQuality', type: 'int', def: 65, min: 20, max: 95, label: 'Image quality (%)', help: 'Only for separate images, not for video' },
     { key: 'remoteMaxSide', type: 'int', def: 1280, min: 480, max: 2560, label: 'Maximum image width (pixels)' },
-    { key: 'remoteIntervalMs', type: 'int', def: 340, min: 340, max: 10000, label: 'Time between images (milliseconds)' },
+    { key: 'remoteIntervalMs', type: 'int', def: 340, min: 340, max: 10000, label: 'Time between images (milliseconds)', help: 'Only for separate images, not for video' },
+    { key: 'remoteVideo', type: 'bool', def: true, feature: 'screenVideo', label: 'Smooth video if possible', help: 'Otherwise about 3 separate images per second. Video needs a permission of Android, once; the Screen tab tells how.' },
+    { key: 'remoteKbps', type: 'int', def: 4000, min: 300, max: 20000, feature: 'screenVideo', label: 'Maximum for video (kilobits per second)', help: 'A slow connection gets less by itself, and a screen without changes uses almost nothing' },
     { key: 'filesEnabled', type: 'bool', def: true, label: 'Allow file management' },
   ]),
   ...G('Location', [
     { key: 'locationEnabled', type: 'bool', def: false, label: 'Report the location of the tablet', help: 'Turns on location in Android as well. Only users with permission for it see where the tablet is. A lost tablet always reports its location.' },
     { key: 'locationIntervalMin', type: 'int', def: 15, min: 1, max: 1440, label: 'Report the location every (minutes)', help: 'More often uses more battery' },
   ]),
+  ...G('Usage and mobile data', [
+    { key: 'usageData', type: 'bool', def: false, label: 'Report data usage per app', help: 'How much every app sends and receives per day, over mobile data and wifi. Only users with permission for it see this. Tell whoever uses the tablet.' },
+    { key: 'usageScreen', type: 'bool', def: false, label: 'Report screen time per app', help: 'How long every app is in front per day. This shows how somebody uses the tablet, so only turn it on if you need it and tell them. The tablet needs a permission for it, see the page of the tablet under Usage.' },
+    { key: 'dataLimitMb', type: 'int', def: 0, min: 0, max: 100_000_000, label: 'Monthly limit for mobile data (MB)', help: '0 is off. The tablet counts by itself, which can differ from what the provider counts, so stay below your subscription. Works without the reports above.' },
+    { key: 'dataLimitDay', type: 'int', def: 1, min: 1, max: 28, label: 'Day on which a new month of mobile data starts' },
+    { key: 'dataWarnPercent', type: 'int', def: 80, min: 0, max: 99, label: 'Warn at (% of the limit)', help: '0 is off' },
+    { key: 'dataLimitAction', type: 'choice', def: 'alert', options: { alert: 'Only send an alert', block: 'Block mobile data for apps' }, label: 'When the limit is reached', help: 'Blocking lasts until the new month, also without a connection to this server. It also applies to wifi that Android sees as metered, such as a hotspot. Tablora itself, with the web pages in the kiosk, keeps working and using data.' },
+    { key: 'dataLimitExcept', type: 'packages', def: [], label: 'Apps that may always use mobile data', help: 'Package names, separated by commas. VPN apps are never blocked, because the tablet may need one to reach this server.' },
+  ].map((f) => ({ ...f, feature: 'usage' }))),
   ...G('Network', [
     { key: 'vpnPackage', type: 'package', def: '', label: 'VPN app that is always on', help: 'Package name. The VPN has to be set up in that app, which you can install under Apps. Empty is off.' },
     { key: 'vpnLockdown', type: 'bool', def: false, label: 'No network without the VPN', help: 'Except for Tablora itself, with the web pages in the kiosk. Otherwise you could not manage the tablet when the VPN does not work.' },
@@ -140,6 +160,7 @@ export const SCHEMA = [
     { key: 'complyKiosk', type: 'bool', def: true, label: 'Kiosk must be locked when it is on' },
     { key: 'complySecure', type: 'bool', def: false, label: 'Connection must be encrypted (https)' },
     { key: 'complyDebugging', type: 'bool', def: false, label: 'USB debugging must be off' },
+    { key: 'complyLock', type: 'bool', def: false, feature: 'screenLock', label: 'Lock code must be as strong as required', help: 'The strength is chosen under Screen lock' },
     { key: 'complyAuthentic', type: 'bool', def: false, label: 'Tablet must be proven unmodified', help: 'The hardware has to prove that the bootloader is locked and Android is the one of the manufacturer. Not every tablet can do this, so look at Authenticity on the page of the tablet first. A system of your own, such as GrapheneOS, does not pass.' },
     { key: 'complyMinSdk', type: 'choice', def: 'any', options: { any: 'Any version', sdk33: 'Android 13', sdk34: 'Android 14', sdk35: 'Android 15', sdk36: 'Android 16' }, label: 'Oldest allowed Android version' },
     { key: 'complyPatchDays', type: 'int', def: 0, min: 0, max: 3650, label: 'Security patch at most this old (days)', help: '0 is off' },
@@ -154,6 +175,7 @@ export const SCHEMA = [
     { key: 'alertUpdateFailed', type: 'bool', def: true, label: 'Installation or update failed' },
     { key: 'alertPinFails', type: 'bool', def: true, feature: 'pinLimit', label: 'Wrong PIN entered 5 times or more' },
     { key: 'alertUnlocked', type: 'bool', def: false, label: 'Kiosk unlocked with the PIN' },
+    { key: 'alertCertDays', type: 'int', def: 30, min: 0, max: 365, label: 'Client certificate expires within (days)' },
     { key: 'alertCompliance', type: 'bool', def: false, label: 'Tablet not compliant for more than 10 minutes' },
   ]),
   ...G('Restrictions', [
@@ -175,7 +197,30 @@ export const SCHEMA = [
     { key: 'blockAirplaneMode', type: 'bool', def: false, label: 'Block airplane mode' },
     { key: 'blockVpnConfig', type: 'bool', def: false, label: 'Block VPN connections and settings', help: 'Also stops a VPN that is in use. Do not turn this on if the tablet reaches this server through a VPN. The VPN app under Network keeps working.' },
     { key: 'blockExternalMedia', type: 'bool', def: false, label: 'Block SD cards and USB storage' },
+    { key: 'blockAccounts', type: 'bool', def: false, feature: 'protection', label: 'Block adding and removing accounts', help: 'Such as a Google account' },
+    { key: 'blockDateTime', type: 'bool', def: false, feature: 'protection', label: 'Block changing the date and time' },
+    { key: 'blockLanguage', type: 'bool', def: false, feature: 'protection', label: 'Block changing the language' },
+    { key: 'blockLocationConfig', type: 'bool', def: false, feature: 'protection', label: 'Block changing location settings' },
+    { key: 'blockAppControl', type: 'bool', def: false, feature: 'protection', label: 'Block changing apps in the settings', help: 'Such as clearing data, forcing to stop and choosing default apps' },
+    { key: 'blockCredentials', type: 'bool', def: false, feature: 'protection', label: 'Block changing certificates and keys', help: 'Certificates from the profile are still installed' },
+    { key: 'blockWallpaper', type: 'bool', def: false, feature: 'protection', label: 'Block changing the wallpaper' },
+    { key: 'blockPrinting', type: 'bool', def: false, feature: 'protection', label: 'Block printing' },
+    { key: 'blockBluetoothSharing', type: 'bool', def: false, feature: 'protection', label: 'Block sending files over Bluetooth' },
+    { key: 'blockScreenshots', type: 'bool', def: false, feature: 'protection', label: 'Block screenshots and recording the screen', help: 'They are allowed for as long as somebody watches the remote screen, because that is made of screenshots' },
+    { key: 'blockNfc', type: 'bool', def: false, feature: 'protection', label: 'Turn off NFC completely', help: 'Needs Android 15 or newer' },
+    { key: 'blockCalls', type: 'bool', def: false, feature: 'protection', label: 'Block making phone calls', help: 'Emergency calls keep working' },
+    { key: 'blockSms', type: 'bool', def: false, feature: 'protection', label: 'Block text messages (SMS)' },
+    { key: 'block2g', type: 'bool', def: false, feature: 'protection', label: 'Block 2G networks', help: 'Needs Android 14 or newer. Old mobile networks are easy to eavesdrop on.' },
   ]),
+  ...G('Factory reset protection', [
+    { key: 'frpMode', type: 'choice', def: 'default', options: { default: 'Android decides', accounts: 'Only the Google accounts below', off: 'Off' }, label: 'After a reset through the recovery menu, the tablet can be set up by', help: 'Needs Google Play Services. With accounts, a stolen tablet is of no use after a reset. Try it on one tablet first: without such an account you cannot use the tablet either.' },
+    { key: 'frpAccounts', type: 'accounts', def: [], label: 'Ids of the Google accounts', help: 'The long number of an account, not the e-mail address, separated by commas. The guide tells how to find it.' },
+  ].map((f) => ({ ...f, feature: 'protection' }))),
+  ...G('Texts of Android', [
+    { key: 'lockMessage', type: 'text', def: '', max: 200, label: 'Text on the lock screen', help: 'For example whose tablet this is. In kiosk mode there is no lock screen.' },
+    { key: 'supportMessage', type: 'text', def: '', max: 200, label: 'Text when something is blocked', help: 'Android shows this when somebody tries to change a blocked setting' },
+    { key: 'supportDetails', type: 'text', def: '', max: 1000, label: 'Longer text about the management', help: 'Android shows this in the settings, with the app that manages the tablet' },
+  ].map((f) => ({ ...f, feature: 'protection' }))),
 ];
 
 const FIELDS = new Map(SCHEMA.map((f) => [f.key, f]));
@@ -213,6 +258,7 @@ const TYPES = {
   zone: zoneOk,
   package: str(/^\w+(\.\w+)+$/),
   packages: list(/^\w+(\.\w+)+$/),
+  accounts: list(/^\d{10,30}$/, 20),
   host: str(/^(?=.{1,253}$)[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/i),
   wildcards: list(/^(\*\.)?[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/i),
   ssids: (v) => Array.isArray(v) && v.length <= 50 && v.every(ssidOk),
@@ -252,10 +298,13 @@ export function validateCombination(c, wifi = []) {
   if (c.proxyMode === 'host' && !c.proxyHost) throw new HttpError(400, 'Fill in the address of the proxy');
   if (c.proxyMode === 'pac' && !c.proxyPac) throw new HttpError(400, 'Fill in the address of the PAC file');
   if (c.dnsMode === 'host' && !c.dnsHost) throw new HttpError(400, 'Fill in the private DNS server');
+  if (c.frpMode === 'accounts' && !c.frpAccounts.length) throw new HttpError(400, 'Fill in the ids of the Google accounts that may set up the tablet after a reset');
   if (c.wifiPolicy !== 'any' && !c.wifiSsids.length) throw new HttpError(400, 'Fill in the names of the wifi networks');
+  if (c.kiosk && c.lockComplexity !== 'none') throw new HttpError(400, 'Kiosk mode and a required lock code do not go together: after a restart the tablet would be unreachable until somebody enters the code');
+  if (c.lockWipeFails > 0 && c.lockWipeFails < 5) throw new HttpError(400, 'Erasing after wrong lock codes needs at least 5 attempts');
   // Android also applies these rules to the networks that we add.
   for (const { ssid, security } of wifi) {
     if (c.wifiPolicy !== 'any' && c.wifiSsids.includes(ssid) !== (c.wifiPolicy === 'allow')) throw new HttpError(400, 'Wifi network {ssid} is not allowed by the settings under Network', { params: { ssid } });
-    if (c.wifiMinSecurity === 'enterprise' || (c.wifiMinSecurity === 'personal' && security === 'open')) throw new HttpError(400, 'Wifi network {ssid} is less secure than the settings under Network allow', { params: { ssid } });
+    if ((c.wifiMinSecurity === 'enterprise' && security !== 'enterprise') || (c.wifiMinSecurity === 'personal' && security === 'open')) throw new HttpError(400, 'Wifi network {ssid} is less secure than the settings under Network allow', { params: { ssid } });
   }
 }

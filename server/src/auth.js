@@ -10,6 +10,7 @@ import { checkTotp, newSecret } from './totp.js';
 
 const scrypt = promisify(crypto.scrypt);
 export const RESET_FILE = 'reset.json';
+export const NO_INVITE = 'This link does not work any more. Ask the administrator of the server for a new one';
 const SESSION_MS = 7 * 24 * 3600 * 1000;
 const MIN = 60_000;
 /** For so long after logging in or confirming, sensitive actions are possible without entering the password again. */
@@ -39,6 +40,12 @@ export class Limiter {
     if (blocked) throw new HttpError(429, 'Too many attempts, try again in {minutes} minutes', { params: { minutes: this.minutes } });
   }
 
+  /** An attempt that turned out to be right does not count. */
+  undo(key) {
+    const f = this.keys.get(key);
+    if (f) f.count--;
+  }
+
   clear(...keys) {
     for (const k of keys) this.keys.delete(k);
   }
@@ -56,29 +63,42 @@ export const PERMISSIONS = {
   apps: 'Open, install and uninstall apps',
   config: 'Change settings, including the PIN, and run diagnostics',
   location: 'See where tablets are and were',
+  usage: 'See the data usage and screen time of apps',
 };
 
 /** Takes 64 MB and part of a second, so guessing the passwords from a stolen database is slow. */
 const COST = { N: 2 ** 16, r: 8, p: 2, maxmem: 128 * 1024 * 1024 };
 const STRONG = 'scrypt16:';
-let line = Promise.resolve();
-/** One at a time: many people logging in at once must not use up the memory. */
-const derive = (password, salt, cost) => {
-  const job = line.then(() => scrypt(password, salt, 32, cost));
-  line = job.catch(() => {});
-  return job;
-};
+const lines = new Map(); // owner -> what waits
+let working = false;
+/** One at a time: many people logging in at once must not use up the memory. The organizations (`owner`) take turns, so none of them holds up the others. */
+const derive = (password, salt, cost, owner = '') => new Promise((resolve, reject) => {
+  if (!lines.has(owner)) lines.set(owner, []);
+  lines.get(owner).push(() => scrypt(password, salt, 32, cost).then(resolve, reject));
+  if (!working) work();
+});
+async function work() {
+  working = true;
+  while (lines.size) {
+    const [[owner, jobs]] = lines;
+    lines.delete(owner);
+    const job = jobs.shift();
+    if (jobs.length) lines.set(owner, jobs); // at the back
+    await job();
+  }
+  working = false;
+}
 
-export async function hash(password, salt = crypto.randomBytes(16).toString('base64url')) {
-  return `${STRONG}${salt}:${(await derive(password, salt, COST)).toString('base64url')}`;
+export async function hash(password, salt = crypto.randomBytes(16).toString('base64url'), owner) {
+  return `${STRONG}${salt}:${(await derive(password, salt, COST, owner)).toString('base64url')}`;
 }
 /** Until 0.9.1 the cost was that of Node. Those are replaced when the user logs in; `better` is the hash for that. */
-async function verify(password, stored) {
+async function verify(password, stored, owner) {
   const old = !stored.startsWith(STRONG);
   const [salt, key] = stored.slice(old ? 0 : STRONG.length).split(':');
   // Also for an old one, so the time does not tell which users exist.
-  const strong = await hash(password, old ? undefined : salt);
-  const [a, b] = old ? [await derive(password, salt, {}), Buffer.from(key, 'base64url')] : [Buffer.from(strong), Buffer.from(stored)];
+  const strong = await hash(password, old ? undefined : salt, owner);
+  const [a, b] = old ? [await derive(password, salt, {}, owner), Buffer.from(key, 'base64url')] : [Buffer.from(strong), Buffer.from(stored)];
   const ok = a.length === b.length && crypto.timingSafeEqual(a, b);
   return { ok, ...(ok && old && { better: strong }) };
 }
@@ -91,14 +111,16 @@ const newSetupCode = () => Array.from({ length: 9 }, (_, i) => (i === 4 ? '-' : 
 export const permissionsOf = (user, roles) => (user.role ? roles.find((r) => r.id === user.role)?.permissions || [] : user.permissions);
 
 export class Auth {
-  constructor(store) {
-    this.store = store;
-    this.sessions = new Map(); // sid -> { userId, exp, id, at, seenAt, provenAt, ip, agent }
+  /** `organization` is only there for another organization than the main one; see Organizations. */
+  constructor(store, organization = null) {
+    Object.assign(this, { store, organization });
+    this.sessions = new Map(); // sid -> { userId, exp, id, at, seenAt, provenAt, ip, agent, provider }
     this.passkeys = new Passkeys(this);
     this.byAddress = new Limiter(8, 5);
     // An address can be changed or forged, a user name cannot.
     this.byUser = new Limiter(20, 15);
-    this.onFail = () => {}; // (user, ip, last) after a failed login; `last` if the next attempt is refused
+    this.onFail = () => {}; // (user, ip, last, why) after a failed login; `last` if the next attempt is refused, `why` only from Oidc
+    this.mustUseProvider = () => false; // set by Oidc
     this.pending = new Map(); // userId -> 2FA secret that is not confirmed yet
   }
 
@@ -136,6 +158,7 @@ export class Auth {
       Object.assign(user, { password, admin: true });
       delete user.totp; // also the way back when the phone is lost
       delete user.passkeys;
+      delete user.oidc;
       this.store.audit(username, 'Password reset on the server');
       this.store.flush();
     }
@@ -157,23 +180,30 @@ export class Auth {
 
   checkSetupCode(ip, code) {
     this.byAddress.hit(ip);
-    if (!safeEqual(String(code ?? '').toUpperCase().replace(/[^A-Z0-9]/g, ''), this.setupCode.replace('-', ''))) throw new HttpError(403, 'The setup code is incorrect. It is in the log of the server');
+    if (this.organization) {
+      if (!this.organization.invited(code)) throw new HttpError(403, NO_INVITE);
+    } else if (!safeEqual(String(code ?? '').toUpperCase().replace(/[^A-Z0-9]/g, ''), this.setupCode.replace('-', ''))) throw new HttpError(403, 'The setup code is incorrect. It is in the log of the server');
     this.byAddress.clear(ip);
   }
 
-  /** The first administrator, created on the setup page. */
-  async first({ username, password }) {
+  /** Creating the first administrator or restoring a backup: only one can win. */
+  async once(fn) {
     if (!this.needsSetup || this.creating) throw new HttpError(409, 'This server has already been set up');
     this.creating = true;
     try {
-      return await this.create({ username, password, admin: true, devices: 'all' });
+      return await fn();
     } finally {
       this.creating = false;
     }
   }
 
-  view({ password, totp, passkeys = [], ...u }) {
-    return { ...u, permissions: permissionsOf(u, this.roles), twofa: !!totp, passkeys: [...new Set(passkeys.map((p) => p.site))] };
+  /** The first administrator, created on the setup page. */
+  first({ username, password }) {
+    return this.once(() => this.create({ username, password, admin: true, devices: 'all' }));
+  }
+
+  view({ password, totp, passkeys = [], oidc, ...u }) {
+    return { ...u, hasPassword: !!password, ...(oidc && { provider: oidc.name }), permissions: permissionsOf(u, this.roles), twofa: !!totp, passkeys: [...new Set(passkeys.map((p) => p.site))] };
   }
 
   /**
@@ -188,15 +218,16 @@ export class Auth {
   async login(ip, username, password, code, known) {
     const name = String(username).trim().toLowerCase().slice(0, 100);
     const user = this.users.find((u) => u.username === name);
-    const account = user && known && safeEqual(known, this.knownBrowser(user)) ? `known ${user.id}` : `name ${name}`;
+    const account = user?.password && known && safeEqual(known, this.knownBrowser(user)) ? `known ${user.id}` : `name ${name}`;
     this.byUser.check(account);
     const last = [this.byAddress.hit(ip), this.byUser.hit(account)].some(Boolean);
     const refuse = (message, extra) => {
       this.onFail(user, ip, last);
       return new HttpError(401, message, extra);
     };
-    const { ok, better } = await verify(String(password ?? '').slice(0, 200), user?.password || this.dummy);
+    const { ok, better } = await verify(String(password ?? '').slice(0, 200), user?.password || this.dummy, this.organization?.id);
     if (!user || !ok) throw refuse('Incorrect user name or password');
+    this.checkLocal(user);
     if (user.totp) {
       if (!code) throw new HttpError(401, 'Enter the code from your authenticator app', { needCode: true });
       if (!this.checkCode(user, code)) throw refuse('The code is incorrect or was already used', { needCode: true });
@@ -220,15 +251,21 @@ export class Auth {
       this.onFail(this.passkeys.find(credential?.id)?.user, ip, last);
       throw e;
     }
+    this.checkLocal(user);
     this.byAddress.clear(ip);
     return this.session(user);
   }
 
-  session(user) {
+  checkLocal(user) {
+    if (this.mustUseProvider(user)) throw new HttpError(403, 'You can only log in through the provider');
+  }
+
+  /** `provider`: logged in through OpenID Connect, which then takes care of two-factor authentication. */
+  session(user, { provider, maxAge = SESSION_MS, provenAt = Date.now() } = {}) {
     const sid = randomToken(32);
     const now = Date.now();
-    this.sessions.set(sid, { userId: user.id, exp: now + SESSION_MS, provenAt: now, id: randomToken(9), at: now, seenAt: now });
-    return { sid, user, maxAge: SESSION_MS };
+    this.sessions.set(sid, { userId: user.id, exp: now + maxAge, provenAt, id: randomToken(9), at: now, seenAt: now, provider });
+    return { sid, user, maxAge };
   }
 
   /** From where a session is used, for the list on the page of the user. */
@@ -276,7 +313,7 @@ export class Auth {
   }
 
   async matches(user, password) {
-    return (await verify(String(password ?? '').slice(0, 200), user.password)).ok;
+    return !!user.password && (await verify(String(password ?? '').slice(0, 200), user.password, this.organization?.id)).ok;
   }
 
   /** Somebody with a session must not be able to keep guessing the password. */
@@ -341,7 +378,7 @@ export class Auth {
 
   async newPassword(pw) {
     if (typeof pw !== 'string' || pw.length < 8 || pw.length > 200) throw new HttpError(400, 'Choose a password of at least 8 characters');
-    return hash(pw);
+    return hash(pw, undefined, this.organization?.id);
   }
 
   async changeOwn(user, sid, current, next) {
@@ -379,8 +416,8 @@ export class Auth {
 
   removeRole(id) {
     const r = this.getRole(id);
-    const users = this.users.filter((u) => u.role === id);
-    if (users.length) throw new HttpError(409, 'Still in use by {names}', { params: { names: users.map((u) => u.username).join(', ') } });
+    const users = [...this.users, ...this.store.data.tokens].filter((u) => u.role === id);
+    if (users.length) throw new HttpError(409, 'Still in use by {names}', { params: { names: users.map((u) => u.username || u.name).join(', ') } });
     this.store.data.roles = this.roles.filter((x) => x !== r);
     this.store.flush();
     return r;
@@ -434,6 +471,9 @@ export class Auth {
     const patch = this.fields(body);
     const password = body.password ? await this.newPassword(body.password) : null;
     if (patch.admin === false) this.guardLastAdmin(user);
+    // Administrators must be able to log in when the provider does not work.
+    if (patch.admin && !user.password && !password) throw new HttpError(409, 'Give this user a password first. Administrators have to be able to log in without the provider');
+    if (body.unlink === true) this.unlink(user, null, password || user.password);
     Object.assign(user, patch, password && { password });
     if (body.reset2fa === true) {
       delete user.totp;
@@ -442,6 +482,14 @@ export class Auth {
     if (password || body.reset2fa === true) this.endSessions(id);
     this.store.flush();
     return user;
+  }
+
+  /** Removes the link with the account at the provider, and the logins through it except the session `keep`. */
+  unlink(user, keep, password = user.password) {
+    if (!password) throw new HttpError(409, 'Without a password this user could no longer log in. Set a password first, or delete the user');
+    delete user.oidc;
+    for (const [sid, s] of this.sessions) if (s.provider && s.userId === user.id && sid !== keep) this.sessions.delete(sid);
+    this.store.flush();
   }
 
   remove(id) {

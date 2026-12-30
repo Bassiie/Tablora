@@ -25,7 +25,7 @@ export class Software {
     const jobs = [];
     const install = (pkg, version) => {
       const release = this.store.latest(pkg, true);
-      if (release && release.versionCode > version && !this.rollouts.holds(pkg, id)) jobs.push({ key: `${id} ${release.id}`, release });
+      if (release && release.versionCode > version && this.devices.canInstall(id, release) && !this.rollouts.holds(pkg, id)) jobs.push({ key: `${id} ${release.id}`, release });
     };
     if (have) {
       for (const p of c.removedApps) if (p in have && p !== AGENT_PACKAGE) jobs.push({ key: `${id} -${p}`, remove: p });

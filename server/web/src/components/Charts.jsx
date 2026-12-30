@@ -34,8 +34,8 @@ function ticks(from, to) {
   return all.filter((_, i) => i % Math.ceil(all.length / 8) === 0).map((at) => [at, show(at)]);
 }
 
-/** Line chart of `rows` as [time, value, ...]. A longer time than `gap` between two values is a hole in the line. */
-export function Chart({ rows, series: [c, title, unit, range], gap = GAP }) {
+/** Line chart of `rows` as [time, value, ...]. A longer time than `gap` between two values is a hole in the line. `show` writes the time of a value. */
+export function Chart({ rows, series: [c, title, unit, range], gap = GAP, show = when }) {
   const [near, setNear] = useState(null);
   const pts = rows.filter((r) => r[c] != null);
   const from = rows[0][0], to = rows.at(-1)[0];
@@ -60,7 +60,7 @@ export function Chart({ rows, series: [c, title, unit, range], gap = GAP }) {
     <Box component="figure" sx={{ m: 0 }}>
       <Box component="figcaption" sx={{ display: 'flex', justifyContent: 'space-between' }}>
         <Typography variant="body2" color="textSecondary">{name}</Typography>
-        {near && <Typography variant="body2">{when(near[0])}: {near[c]} {unit}</Typography>}
+        {near && <Typography variant="body2">{show(near[0])}: {near[c]} {unit}</Typography>}
       </Box>
       <Box component="svg" viewBox={`0 0 ${W} ${H}`} role="img" aria-label={name} onPointerMove={move} onPointerLeave={() => setNear(null)}
         sx={{ display: 'block', width: '100%', '& text': { fontSize: 11, fill: 'var(--mui-palette-text-secondary)' }, '& .grid': { stroke: 'var(--mui-palette-divider)' }, '& .line': { fill: 'none', stroke: 'var(--mui-palette-primary-main)', strokeWidth: 2, strokeLinejoin: 'round', strokeLinecap: 'round' }, '& .cross': { stroke: 'var(--mui-palette-text-secondary)' }, '& .mark': { fill: 'var(--mui-palette-primary-main)', stroke: 'var(--mui-palette-background-paper)', strokeWidth: 2 } }}>
