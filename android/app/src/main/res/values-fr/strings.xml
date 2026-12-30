@@ -5,12 +5,14 @@
     <string name="active">Tablora est actif</string>
     <string name="motion_active">La détection de mouvement est active</string>
     <string name="location_active">Votre organisation peut voir où se trouve cette tablette</string>
+    <string name="usage_active">Votre organisation peut voir comment les applications de cette tablette sont utilisées</string>
     <string name="being_watched">Un administrateur regarde cet écran</string>
     <string name="black_screen">Un administrateur travaille sur cette tablette</string>
     <string name="step_remote">Écran à distance : activez « Tablora écran à distance »</string>
     <string name="step_files">Autoriser la gestion des fichiers</string>
     <string name="step_orientation">Autoriser une orientation fixe</string>
     <string name="step_background">Rester joignable en arrière-plan</string>
+    <string name="step_usage">Autoriser l\'accès au temps d\'écran des applications</string>
     <string name="page_timeout">La page ne répond pas.</string>
     <string name="page_unreachable">La page est inaccessible (%1$s).</string>
     <string name="page_certificate">Le certificat de sécurité de cette page n’est pas valide.</string>

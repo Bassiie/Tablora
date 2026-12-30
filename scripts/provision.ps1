@@ -52,6 +52,7 @@ if ($owners -match [regex]::Escape($pkg)) {
 Assert-Adb 'Permission: remote screen' (Invoke-Adb shell pm grant $pkg android.permission.WRITE_SECURE_SETTINGS)
 Assert-Adb 'Permission: files' (Invoke-Adb shell appops set $pkg MANAGE_EXTERNAL_STORAGE allow)
 Assert-Adb 'Permission: fixed orientation' (Invoke-Adb shell appops set $pkg WRITE_SETTINGS allow)
+Assert-Adb 'Permission: screen time of apps' (Invoke-Adb shell appops set $pkg GET_USAGE_STATS allow)
 Assert-Adb 'Excluded from battery saving' (Invoke-Adb shell cmd deviceidle whitelist "+$pkg")
 
 $r = Invoke-Adb shell ("am broadcast --include-stopped-packages -n $pkg/.ProvisionReceiver --es server '$Server' --es token '$Token' --es name '$Name'" + $(if ($Pin) { " --es pin '$Pin'" } else { '' }))

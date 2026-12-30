@@ -23,6 +23,8 @@
     <uses-permission android:name="android.permission.WRITE_SETTINGS" tools:ignore="ProtectedPermissions" />
     <!-- Granted over adb by provision.ps1: turns on the accessibility service. -->
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" tools:ignore="ProtectedPermissions" />
+    <!-- Granted over adb by provision.ps1 or by the user: only for screen time per app. -->
+    <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" tools:ignore="ProtectedPermissions" />
     <!-- For motion detection, and for camera and speech in the web app (https only). -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
@@ -124,6 +126,7 @@
         <receiver android:name=".InstallReceiver" android:exported="false" />
         <receiver android:name=".ScheduleReceiver" android:exported="false" />
         <receiver android:name=".LocationReceiver" android:exported="false" />
+        <receiver android:name=".UsageReceiver" android:exported="false" />
 
         <!-- Required since Android 12 for setup with a QR code; only the system may start them. -->
         <activity

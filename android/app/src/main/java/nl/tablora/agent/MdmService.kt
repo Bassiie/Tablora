@@ -1,6 +1,7 @@
 package nl.tablora.agent
 
 import android.app.ActivityManager
+import android.app.AppOpsManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -108,6 +109,9 @@ class MdmService : Service() {
         }
     }
 
+    /** Somebody allowed or refused seeing the usage of apps. */
+    private val usageAccess = AppOpsManager.OnOpChangedListener { _, _ -> main.post { hello(); Usage.sync(this) } }
+
     private fun wizardFinished() = Settings.Global.getInt(contentResolver, Settings.Global.DEVICE_PROVISIONED, 0) == 1
 
     private val systemEvents = object : BroadcastReceiver() {
@@ -184,6 +188,7 @@ class MdmService : Service() {
         getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(networkEvents)
         tts = TextToSpeech(this) { }
         contentResolver.registerContentObserver(Settings.Global.getUriFor(Settings.Global.DEVICE_PROVISIONED), false, wizardDone)
+        getSystemService(AppOpsManager::class.java).startWatchingMode(AppOpsManager.OPSTR_GET_USAGE_STATS, packageName, usageAccess)
         ScheduleReceiver.schedule(this)
         main.postDelayed(motionTask, 3000)
         scheduleRelock()
@@ -196,8 +201,9 @@ class MdmService : Service() {
     /** The notification says so while the location is reported. */
     fun foreground() {
         val reporting = Locations.reporting
+        val seen = listOfNotNull(if (reporting) R.string.location_active else null, if (Usage.reporting) R.string.usage_active else null)
         val note = Notification.Builder(this, "mdm").setSmallIcon(R.drawable.ic_launcher).setContentTitle(getString(R.string.active))
-            .setContentText(if (reporting) getString(R.string.location_active) else null).setOngoing(true).build()
+            .setContentText(seen.joinToString("\n", transform = ::getString).ifEmpty { null }).setOngoing(true).build()
         // Android refuses this type without the permission, and that must never stop the service.
         if (reporting && Locations.allowed(this)) try {
             return startForeground(1, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
@@ -226,6 +232,7 @@ class MdmService : Service() {
         unregisterReceiver(systemEvents)
         unregisterReceiver(packageEvents)
         contentResolver.unregisterContentObserver(wizardDone)
+        getSystemService(AppOpsManager::class.java).stopWatchingMode(usageAccess)
         getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(networkEvents)
         tts?.shutdown()
         if (cpuLock.isHeld) cpuLock.release()
@@ -285,6 +292,7 @@ class MdmService : Service() {
                 sendState()
                 sendReceipts()
                 sendLocations()
+                Usage.connected()
                 KioskActivity.refresh()
             }
 
@@ -338,6 +346,8 @@ class MdmService : Service() {
 
     /** The same for positions. */
     fun sendLocations() { main.post { Locations.report()?.let(::send) } }
+
+    fun sendUsage(m: JSONObject) { main.post { send(m) } }
 
     fun stateSoon() {
         main.removeCallbacks(stateTask)
@@ -446,6 +456,7 @@ class MdmService : Service() {
             }
             "message.ack" -> Messages.acknowledged(a.getString("id"))
             "location.ack" -> return Locations.acknowledged(a.getJSONArray("ids"))
+            "usage.ack" -> return Usage.acknowledged(a.getJSONArray("days"))
             "reboot" -> {
                 Policy.requireOwner(this)
                 main.postDelayed({ dpm.reboot(Policy.admin(this)) }, 500)
@@ -543,6 +554,7 @@ class MdmService : Service() {
         "apps.list" -> apps()
         "apps.describe" -> if (a.has("package")) AppPolicy.describe(this, a.getString("package")) else AppPolicy.apps(this)
         "locate" -> Locations.now(this)
+        "usage" -> Usage.now(this)
         "clipboard.get" -> Clipboard.get(clipboard())
         "script" -> Shell.run(this, a.getString("text"), a.getLong("seconds").coerceIn(1, 300)).let {
             JSONObject().put("code", it.code ?: JSONObject.NULL).put("output", it.output).put("timedOut", it.code == null)
@@ -662,8 +674,9 @@ class MdmService : Service() {
         .put("deviceOwner", Policy.isOwner(this)).put("remote", RemoteService.instance != null)
         .put("files", Environment.isExternalStorageManager()).put("proximity", presence.hasSensor)
         .put("keyLevel", TabletKey.level).put("sdk", Build.VERSION.SDK_INT).put("patch", Build.VERSION.SECURITY_PATCH)
+        .put("usageAccess", Usage.allowed(this))
         .put("adb", Settings.Global.getInt(contentResolver, Settings.Global.ADB_ENABLED, 0) == 1)
-        .put("features", JSONArray(listOf("sync", "lost", "messages", "location", "appPolicy", "attestation", "network", "look", "clipboard", "scripts", "androidSettings", "pinLimit", "protection", "splitApks", "nestedSettings", "screenLock", "enterpriseWifi") + if (Build.VERSION.SDK_INT >= 34) listOf("blackScreen") else emptyList())).put("packages", packages())
+        .put("features", JSONArray(listOf("sync", "lost", "messages", "location", "appPolicy", "attestation", "network", "look", "clipboard", "scripts", "androidSettings", "pinLimit", "protection", "splitApks", "nestedSettings", "screenLock", "enterpriseWifi", "usage") + if (Build.VERSION.SDK_INT >= 34) listOf("blackScreen") else emptyList())).put("packages", packages())
 
     /** Version per app, without the apps that came with the tablet unless they are updated or required. */
     private fun packages() = JSONObject().also { o ->
@@ -699,7 +712,7 @@ class MdmService : Service() {
             .put("near", presence.near).put("proximityError", presence.error)
             .put("currentUrl", KioskActivity.instance?.currentUrl.orEmpty())
             .put("ip", ip).put("black", RemoteService.instance?.isBlack == true)
-            .put("policyProblems", Protection.problems()).put("networkProblems", NetworkPolicy.problems()).put("networkTrial", NetworkPolicy.onTrial)
+            .put("policyProblems", JSONArray(Protection.problems() + Usage.problems())).put("networkProblems", NetworkPolicy.problems()).put("networkTrial", NetworkPolicy.onTrial)
             .put("wifiRssi", wifi.rssi).put("wifiSpeed", wifi.linkSpeed).put("wifiFrequency", wifi.frequency)
             .put("storageFree", disk.availableBytes).put("storageTotal", disk.totalBytes)
             .put("ramFree", ram.availMem).put("ramTotal", ram.totalMem)
@@ -726,7 +739,7 @@ class MdmService : Service() {
 
     companion object {
         private const val TAG = "Tablora"
-        private val BACKGROUND = setOf("sync", "diagnostics", "locate", "server", "apps.list", "apps.describe", "fs.list", "fs.mkdir", "fs.delete", "fs.rename", "fs.send", "fs.receive", "install", "attest", "clipboard.get", "script", "lock.code", "lock.clear")
+        private val BACKGROUND = setOf("sync", "diagnostics", "locate", "usage", "server", "apps.list", "apps.describe", "fs.list", "fs.mkdir", "fs.delete", "fs.rename", "fs.send", "fs.receive", "install", "attest", "clipboard.get", "script", "lock.code", "lock.clear")
         @Volatile var instance: MdmService? = null
 
         fun start(ctx: Context, restart: Boolean = false) {

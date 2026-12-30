@@ -43,6 +43,7 @@ object Policy {
     fun apply(ctx: Context) {
         LostAlarm.sync(ctx)
         Locations.sync(ctx)
+        Usage.sync(ctx)
         Setup.check(ctx)
         enableRemote(ctx)
         rotate(ctx)
@@ -243,6 +244,7 @@ object Policy {
         AppPolicy.apply(ctx)
         AndroidSettings.apply(ctx)
         Certificates.release(ctx)
+        try { Usage.release(ctx) } catch (e: Exception) { Log.w(TAG, "Mobile data stays blocked: ${e.message}") }
         try { ScreenLock.forget(ctx) } catch (e: Exception) { Log.w(TAG, "Removing the token for the lock code failed: ${e.message}") }
         dpm(ctx).setUserControlDisabledPackages(admin(ctx), emptyList())
         dpm(ctx).clearDeviceOwnerApp(ctx.packageName)

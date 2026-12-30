@@ -610,7 +610,7 @@ class KioskActivity : Activity() {
             add(getString(R.string.to_start) to { goHome() })
             if (kiosk && !Prefs.unlocked) add(getString(R.string.unlock) to { setUnlocked(true) })
             if (kiosk && Prefs.unlocked) add(getString(R.string.relock) to { setUnlocked(false) })
-            if (!Prefs.kiosk) Setup.missing(this@KioskActivity).forEach { s -> add(s.label to { startActivity(s.intent) }) }
+            if (!Prefs.kiosk) (Setup.missing(this@KioskActivity) + Setup.optional(this@KioskActivity)).forEach { s -> add(s.label to { startActivity(s.intent) }) }
             if (!Prefs.kiosk) add(getString(R.string.android_settings) to { startActivity(Intent(Settings.ACTION_SETTINGS)) })
         }
         showDialog(
