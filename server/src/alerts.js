@@ -4,6 +4,7 @@ import nodemailer from 'nodemailer';
 import { translate } from './i18n.js';
 import { AGENT_PACKAGE } from './devices.js';
 import { dataUsed } from './usage.js';
+import { PRIVATE } from './outbound.js';
 
 const MIN = 60_000;
 const DAY = 24 * 60 * MIN;
@@ -24,8 +25,8 @@ export const PROBLEMS = {
 /** One way to send alerts, with a queue of its own. Messages are kept until they are sent, for a day at most. */
 class Channel {
   /** `name` is the group in the settings, `box` the place of the queue in the database. */
-  constructor(store, settings, name, box, delay = 15_000) {
-    Object.assign(this, { store, settings, name, box, delay, tries: 0, lastError: '', lastSent: null });
+  constructor(store, settings, name, box, delay = 15_000, outbound = null) {
+    Object.assign(this, { store, settings, name, box, delay, outbound, tries: 0, lastError: '', lastSent: null });
     if (this.queue.length) this.plan(delay);
   }
 
@@ -86,21 +87,21 @@ class Channel {
 
 /** Sends alerts by e-mail, several in one message. */
 export class Mailer extends Channel {
-  constructor(store, settings, delay) {
-    super(store, settings, 'smtp', 'outbox', delay);
+  constructor(store, settings, delay, outbound) {
+    super(store, settings, 'smtp', 'outbox', delay, outbound);
   }
 
-  transport(s) {
+  transport(s, connection) {
     return nodemailer.createTransport({
       host: s.host, port: s.port, secure: s.security === 'tls', requireTLS: s.security === 'starttls', ignoreTLS: s.security === 'none',
       tls: { rejectUnauthorized: !s.insecure }, ...(s.user && { auth: { user: s.user, pass: s.password } }),
       connectionTimeout: 10_000, greetingTimeout: 10_000, socketTimeout: 20_000,
-      disableFileAccess: true, disableUrlAccess: true,
+      disableFileAccess: true, disableUrlAccess: true, ...(connection && { connection }),
     });
   }
 
   async deliver(s, subject, text) {
-    const t = this.transport(s);
+    const t = this.transport(s, await this.outbound?.socket(s.host, s.port));
     try {
       await t.sendMail({ from: { name: 'Tablora', address: s.from }, to: s.to, subject, text });
     } finally {
@@ -117,8 +118,8 @@ export class Mailer extends Channel {
 
 /** Sends every alert to an address of the administrator, as JSON or in the way ntfy expects. */
 export class Webhook extends Channel {
-  constructor(store, settings, delay) {
-    super(store, settings, 'webhook', 'webhookBox', delay);
+  constructor(store, settings, delay, outbound) {
+    super(store, settings, 'webhook', 'webhookBox', delay, outbound);
   }
 
   request(s, m) {
@@ -139,14 +140,14 @@ export class Webhook extends Channel {
     const headers = { 'Content-Type': type, 'Content-Length': body.length, ...extra, ...(s.token && { Authorization: `Bearer ${s.token}` }) };
     return new Promise((resolve, reject) => {
       const signal = AbortSignal.timeout(WEBHOOK_WAIT);
-      const req = (/^https:/i.test(s.url) ? https : http).request(s.url, { method: 'POST', headers, signal, agent: false, rejectUnauthorized: !s.insecure }, (res) => {
+      const req = (/^https:/i.test(s.url) ? https : http).request(s.url, { method: 'POST', headers, signal, agent: false, rejectUnauthorized: !s.insecure, ...this.outbound?.options(new URL(s.url).hostname) }, (res) => {
         const { statusCode: code } = res;
         if (code >= 200 && code < 300) resolve();
         else reject(new Error(`HTTP ${code}`));
         res.on('error', () => {});
         res.destroy(); // the content does not matter
       });
-      req.on('error', (e) => reject(new Error(signal.aborted ? 'ETIMEDOUT' : e.code || 'ECONNRESET')));
+      req.on('error', (e) => reject(new Error(signal.aborted ? 'ETIMEDOUT' : e.code === PRIVATE ? e.message : e.code || 'ECONNRESET')));
       req.end(body);
     });
   }

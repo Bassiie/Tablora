@@ -7,7 +7,7 @@ import { api, confirmFirst, reload, useRun } from '../api.js';
 import { Check, DataTable, Dim, Field, Fields, FileButton, Form, IconAction, Note, Page, PageTitle, Row, RunButton, Section, Submit } from '../components/ui.jsx';
 import { LANGUAGES, size, t, when } from '../i18n.js';
 import { toLogin } from '../session.js';
-import { ask, askText, toast, useRoute } from '../store.js';
+import { ask, askText, toast, useDb, useRoute } from '../store.js';
 import { HomeAssistantPanel, ServerPanel, names } from './Connect.jsx';
 import { ProviderPanel } from './Provider.jsx';
 
@@ -197,8 +197,9 @@ function Backup({ s, save }) {
 }
 
 function BackupList({ s, refresh }) {
+  const { organizations } = useDb();
   const [busy, go] = useRun();
-  const kind = (n) => (n.includes('-auto.') ? t('Automatic') : n.includes('-before-restore.') ? t('Before restore') : t('Manual'));
+  const kind = (n) => (n.includes('-auto.') ? t('Automatic') : n.includes('-before-restore.') ? t('Before restore') : n.includes('-before-removal.') ? t('Before removal') : t('Manual'));
   /** Only asks for a passphrase when the server says it is needed. */
   const restore = async (call) => {
     if (!(await ask(t('Everything on the server is replaced by the backup, users and settings included. The current state is saved first. Continue?'), { action: t('Restore'), danger: true }))) return;
@@ -216,6 +217,7 @@ function BackupList({ s, refresh }) {
   };
   return (
     <>
+      {organizations > 0 && <Note>{t('The other organizations are not in these backups. Each makes its own, as soon as one of its administrators chooses a passphrase.')}</Note>}
       <Row>
         <RunButton ok={t('Backup created')} onRun={async () => { await api('POST', 'backups'); await refresh(); }}>{t('Create a backup now')}</RunButton>
         <FileButton accept=".backup" loading={busy} onFiles={([file]) => restore((pw) => api('PUT', 'restore', file, { 'X-Passphrase': enc(pw) }))}>{t('Upload and restore a backup')}</FileButton>

@@ -1,20 +1,26 @@
 import { useEffect, useRef, useState } from 'react';
 import Key from '@mui/icons-material/Key';
 import LoginIcon from '@mui/icons-material/Login';
-import { api } from '../api.js';
+import { api, organization } from '../api.js';
 import { Field, Form, Page, PageTitle, RunButton, Section, Submit } from '../components/ui.jsx';
 import { PlainLayout } from '../components/Layout.jsx';
 import { t } from '../i18n.js';
 import { canPasskey, usePasskey } from '../passkey.js';
-import { start, toProvider } from '../session.js';
+import { entered, toProvider } from '../session.js';
+import { useStore } from '../store.js';
 
 export function Login() {
   const [needCode, setNeedCode] = useState(false);
   const [provider, setProvider] = useState(null);
   const code = useRef(null);
-  useEffect(() => { api('GET', 'login/oidc').then((r) => setProvider(r.name), () => {}); }, []);
+  const { organizations } = useStore();
+  const [org, setOrg] = useState(organization.get);
+  const choose = () => organizations && organization.set(org.trim().toLowerCase());
+  const askProvider = () => { choose(); api('GET', 'login/oidc').then((r) => setProvider(r.name), () => setProvider(null)); };
+  useEffect(askProvider, []);
   useEffect(() => { if (needCode) code.current.focus(); }, [needCode]);
   const login = async (f) => {
+    choose();
     try {
       await api('POST', 'login', { username: f.get('user'), password: f.get('pw'), code: (f.get('code') || '').trim() });
     } catch (e) {
@@ -24,11 +30,12 @@ export function Login() {
       code.current.focus();
       throw e;
     }
-    await start();
+    await entered();
   };
   const passkey = async () => {
+    choose();
     await api('POST', 'login/passkey', { credential: await usePasskey('login/passkey/options') });
-    await start();
+    await entered();
   };
   return (
     <PlainLayout width={400}>
@@ -37,12 +44,13 @@ export function Login() {
           {(busy) => (
             <Page>
               <PageTitle>{t('Log in')}</PageTitle>
+              {organizations && <Field label={t('Organization')} name="organization" value={org} onChange={(e) => { setOrg(e.target.value); setNeedCode(false); }} onBlur={() => org.trim().toLowerCase() !== organization.get() && askProvider()} autoComplete="organization" help={t('The short name of your organization. Leave it empty for the main one.')} htmlInput={{ autoCapitalize: 'none', maxLength: 40 }} />}
               <Field label={t('User name')} name="user" autoComplete="username" autoFocus required htmlInput={{ autoCapitalize: 'none' }} />
               <Field label={t('Password')} name="pw" type="password" autoComplete="current-password" required />
               {needCode && <Field label={t('Code from your authenticator app, or a recovery code')} name="code" inputRef={code} autoComplete="one-time-code" required htmlInput={{ autoCapitalize: 'none' }} />}
               <Submit busy={busy}>{t('Log in')}</Submit>
               {canPasskey() && <RunButton startIcon={<Key />} onRun={passkey}>{t('Log in with a passkey')}</RunButton>}
-              {provider && <RunButton startIcon={<LoginIcon />} onRun={() => toProvider('login/oidc')}>{t('Log in with {name}', { name: provider })}</RunButton>}
+              {provider && <RunButton startIcon={<LoginIcon />} onRun={() => { choose(); return toProvider('login/oidc'); }}>{t('Log in with {name}', { name: provider })}</RunButton>}
             </Page>
           )}
         </Form>

@@ -15,6 +15,9 @@ const CONFIG = [
   'CREATE INDEX IF NOT EXISTS audit_at ON audit (at)',
 ];
 
+/** Bytes in one value; a backup from somebody else can have anything in it. */
+const LONGEST = 2000;
+
 /** What tablets measured. Every table has a column `device`, so everything about a tablet can be removed. */
 const TABLES = {
   measurements: {
@@ -54,6 +57,32 @@ export function intact(file) {
   }
 }
 
+/** In a table: columns with a type and simple constraints. Nothing that is calculated, and no check except the one that we use ourselves. */
+const TABLE = /^CREATE TABLE (IF NOT EXISTS )?\w+ ?\([\w\s,()]+\)( WITHOUT ROWID)?$/i;
+const INDEX = /^CREATE (UNIQUE )?INDEX (IF NOT EXISTS )?\w+ ON \w+ ?\([\w\s,]+\)$/i;
+
+/**
+ * Whether a database from outside only has ordinary tables. A view, a trigger or a calculated column in it is a program that runs as soon as we read
+ * the table, and can go on forever. `max` is the largest size of the file.
+ */
+export function ordinary(file, max) {
+  if (max && fs.statSync(file).size > max) return false;
+  let db;
+  try {
+    db = new DatabaseSync(file, { readOnly: true });
+    db.exec('PRAGMA trusted_schema = OFF');
+    return db.prepare('SELECT type, name, sql FROM sqlite_schema').all().every(({ type, name, sql }) => {
+      if (sql === null) return type === 'index' && name.startsWith('sqlite_autoindex_');
+      const text = sql.replace(/ CHECK \(json_valid\(\w+\)\)/g, '');
+      return (type === 'table' && TABLE.test(text) && !/\b(check|generated|as|default|collate|references)\b/i.test(text)) || (type === 'index' && INDEX.test(text));
+    });
+  } catch {
+    return false;
+  } finally {
+    db?.close();
+  }
+}
+
 const logLine = ({ params, ...x }) => ({ ...x, ...(params && { params: JSON.parse(params) }) });
 
 /** Where the encrypted rows are: table, column with the id, column with the content. */
@@ -76,11 +105,27 @@ function load(db, vault) {
   return data;
 }
 
-/** Everything that a backup holds, apart from the measurements: those are taken over by `restore`. */
-export function readBackup(file, vault) {
+/** The ids of the tablets in a database that is not in use. They are readable without the key. */
+export function deviceIds(file) {
+  const db = new DatabaseSync(file, { readOnly: true });
+  try {
+    return db.prepare('SELECT id FROM devices').all().map((r) => r.id);
+  } finally {
+    db.close();
+  }
+}
+
+/** Everything that a backup holds, apart from the measurements: those are taken over by `restore`. `max` is how much of it may be read into memory. */
+export function readBackup(file, vault, max) {
   const db = new DatabaseSync(file, { readOnly: true });
   try {
     db.exec('PRAGMA trusted_schema = OFF; PRAGMA busy_timeout = 5000');
+    if (max) {
+      const tables = new Set(db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table'").all().map((t) => t.name));
+      const sizes = [...SEALED.map(([name, id, column]) => [name, `length(CAST(${id} AS BLOB)) + length(CAST(${column} AS BLOB))`]), ['audit', "length(CAST(action || target || user || coalesce(params, '') AS BLOB)) + 50"]]
+        .filter(([name]) => tables.has(name)).map(([name, sql]) => db.prepare(`SELECT coalesce(sum(${sql}), 0) AS n FROM ${name}`).get().n);
+      if (sizes.reduce((a, b) => a + b, 0) > max) throw new Error('size');
+    }
     return { ...load(db, vault), audit: db.prepare('SELECT at, user, action, target, params FROM audit ORDER BY id').all().map(logLine) };
   } finally {
     db.close();
@@ -232,7 +277,8 @@ export class Database {
             // A backup from an older version can lack a table or a column.
             const known = new Set(this.prepare(`SELECT name FROM pragma_table_info('${name}', 'backup')`).all().map((c) => c.name));
             const columns = t.columns.filter((c) => known.has(c)).join(', ');
-            if (columns) this.db.exec(`INSERT OR IGNORE INTO main.${name} (${columns}) SELECT ${columns} FROM backup.${name}`);
+            const short = t.columns.filter((c) => known.has(c)).map((c) => `coalesce(length(CAST(${c} AS BLOB)), 0) <= ${LONGEST}`).join(' AND ');
+            if (columns) this.db.exec(`INSERT OR IGNORE INTO main.${name} (${columns}) SELECT ${columns} FROM backup.${name} WHERE ${short}`);
           }
           this.prepare(`DELETE FROM main.${name} WHERE device NOT IN (SELECT value FROM json_each(?))`).run(JSON.stringify(devices));
         }

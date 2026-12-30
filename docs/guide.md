@@ -69,6 +69,55 @@ supports it. Current browsers do. For tablets it depends on Android and its vers
 certificates, passkeys and tablet keys are still classic (P-256, for example), because browsers and Android do not support others for this yet. Those cannot be
 forged afterwards, so recording them now is of no use.
 
+## Several organizations on one server
+
+One server can manage tablets for several organizations, such as customers or schools, that see nothing of each other. The server as it is now is the main organization. As long
+as you do not add another one, nothing changes.
+
+**Adding one.** Go to **Settings > Organizations > New organization**. Only administrators of the main organization see this page. Fill in a name and a short name, such as `north`. You
+get a link for the first administrator of that organization, which works once and for a week. If it gets lost, make a new one there. The link does not only work from your
+own network, unlike the first setup of the server, because whoever gets it is often somewhere else.
+
+**Logging in.** The login page now asks for the organization: the short name, or empty for the main one. The browser remembers it. An organization can also have an address of its own,
+such as `north.example.com`. That name has to lead to this server in DNS, and at that address nobody has to fill in the short name. The automatic certificate gets the name by itself;
+your own certificate or proxy has to know it as well. Passkeys belong to an address, so give an organization its own address before its users make them.
+
+**Tablets** need nothing special. The QR code decides which organization a tablet belongs to. Every organization uploads the MDM app itself.
+
+**What is separate:** tablets, groups, profiles, apps, files, scripts, workflows, users, roles, API tokens, settings, the log and backups. Each has its own database, in `orgs/<id>` in the
+data folder, and its own key if the [database is encrypted](#encryption-and-passwords).
+
+**What belongs to the server** is only for the main organization: the addresses, the certificate, the proxy and whether tablets need https. The others see the address and can download the
+certificate, but cannot change anything about it.
+
+| Per organization, set by the main one | |
+| --- | --- |
+| Storage | For apps, files, measurements and backups together, 10 GB by default. When it is full, uploads and backups fail for that organization only. |
+| Network of the server | Off by default: MQTT, e-mail, webhooks and login providers only work with addresses on the internet. Otherwise an administrator of an organization could look around in your network. Turn it on for an organization that uses, for example, your Home Assistant. |
+
+On the same MQTT broker, another organization uses topics that start with `tablora-<id>/` instead of `tablora/`. Give each its own user on the broker with only those topics, because
+the broker decides who may read what. The topics for discovery by Home Assistant (`homeassistant/`) are shared.
+
+**What the main administrators see:** the number of tablets and users, the storage in use and when the last backup was made. There is no button to log in with another organization.
+But whoever manages the computer itself can always reach everything on it, so an organization has to trust you. The log of an organization shows when it was suspended or opened.
+
+**Suspending** closes an organization completely, and nothing is deleted. Nobody can log in, tablets lose their connection and keep their last settings. **Removing** deletes everything
+after you type the name. A last backup is made first, unless you turn that off. That is needed if the organization never chose a passphrase, or if its database is damaged.
+
+**Backups** are separate as well. Each organization chooses its own passphrase, makes its own backups in `orgs/<id>` in the backup folder, and can download and restore them. A backup of the
+main organization does **not** contain the others, and restoring it leaves the others as they are. So for moving to a new computer:
+
+1. Copy the whole data folder while the server is stopped. That takes everything along. Or:
+2. Restore the backup of the main organization, add each organization again, and let its administrator choose **Restore from a backup** on the page of the link. The tablets connect by themselves
+   if the address and the certificate are the same, and the certificate is in the backup of the main organization.
+
+A backup cannot be restored in an organization if another one on the same server has a tablet that is in it. Delete the tablet there first.
+
+**Forgot the password** of an organization: `docker compose exec tablora node src/reset.js --organization north`, then restart.
+
+**Limits:** everything runs in one process. If the database of one organization is damaged, the others go on, and the page shows the reason. But an organization that keeps the server very
+busy does slow down the others. For organizations that do not trust each other at all, a server for each is still the strongest separation.
+
 ## Settings, profiles and users
 
 - All settings of the app are in the web UI. A **profile** applies to several tablets; settings can differ per tablet.

@@ -45,6 +45,12 @@ export class Passkeys {
     };
   }
 
+  /** What the browser shows. Several organizations can share the address of this server, and then the names of the users can be the same. */
+  label({ username }) {
+    const { organization } = this.auth;
+    return organization ? `${username} (${organization.name})` : username;
+  }
+
   list(user) {
     return user.passkeys || [];
   }
@@ -59,7 +65,7 @@ export class Passkeys {
     if (!user.password) throw new HttpError(400, 'Without a password you can only log in through the provider');
     if (this.list(user).length >= MAX) throw new HttpError(409, 'You can have at most {max} passkeys', { params: { max: MAX } });
     return {
-      challenge: encode(this.nonces.make(`create ${user.id}`)), rp: { id, name: 'Tablora' }, user: { id: encode(user.id), name: user.username, displayName: user.username },
+      challenge: encode(this.nonces.make(`create ${user.id}`)), rp: { id, name: 'Tablora' }, user: { id: encode(user.id), name: this.label(user), displayName: this.label(user) },
       pubKeyCredParams: ALGORITHMS.map((alg) => ({ type: 'public-key', alg })), attestation: 'none', timeout: MINUTES * 60_000,
       authenticatorSelection: { residentKey: 'required', requireResidentKey: true, userVerification: 'required' },
       excludeCredentials: this.list(user).filter((p) => p.site === id).map((p) => ({ type: 'public-key', id: p.id })),
