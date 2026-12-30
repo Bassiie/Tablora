@@ -146,7 +146,7 @@ export const Facts = ({ rows }) => (
 
 export const Code = ({ children, sx }) => <Box component="pre" sx={{ m: 0, p: 1.5, border: 1, borderColor: 'divider', borderRadius: 1, bgcolor: 'background.default', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', fontSize: 13, ...sx }}>{children}</Box>;
 
-export const Dot = ({ on }) => <Box component="span" sx={{ display: 'inline-block', flexShrink: 0, width: 10, height: 10, borderRadius: '50%', mr: 1, bgcolor: on ? 'success.main' : 'action.disabled' }} />;
+export const Dot = ({ on }) => <Box component="span" sx={{ display: 'inline-block', flexShrink: 0, width: 10, height: 10, borderRadius: '50%', mr: 1, bgcolor: on ? 'success.main' : 'error.main' }} />;
 
 /** Bar with the save button that stays in view under a long form. */
 export const StickyBar = ({ children }) => <Row sx={{ position: 'sticky', bottom: 0, zIndex: 2, py: 1.5, bgcolor: 'background.default' }}>{children}</Row>;

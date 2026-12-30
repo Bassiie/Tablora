@@ -76,7 +76,7 @@ object Messages {
         val swiped = Intent(ctx, MessageReceiver::class.java).setData(uri)
         manager(ctx).notify(
             m.id, NOTIFICATION,
-            Notification.Builder(ctx, CHANNEL).setSmallIcon(R.drawable.ic_launcher).setContentTitle(ctx.getString(R.string.message_title))
+            Notification.Builder(ctx, CHANNEL).setSmallIcon(R.drawable.ic_notification).setContentTitle(ctx.getString(R.string.message_title))
                 .setContentText(m.text).setStyle(Notification.BigTextStyle().bigText(m.text)).setAutoCancel(true).setOnlyAlertOnce(true)
                 .setContentIntent(PendingIntent.getActivity(ctx, 0, open, flags))
                 .setDeleteIntent(PendingIntent.getBroadcast(ctx, 0, swiped, flags)).build(),

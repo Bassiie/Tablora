@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, Typography } from '@mui/material';
 import { api, run } from '../api.js';
+import { Logo } from '../components/Logo.jsx';
 import { Dim, Facts, Page, PageTitle, Section } from '../components/ui.jsx';
 import { t, when } from '../i18n.js';
 
@@ -23,6 +24,7 @@ export function About() {
     <Page sx={{ maxWidth: 720 }}>
       <PageTitle>{t('About Tablora')}</PageTitle>
       <Section>
+        <Logo size={72} label="Tablora" />
         <Typography>{t('Management for Android tablets on your own server, without a cloud.')}</Typography>
         {about && <Facts rows={[
           [t('Version'), about.version],

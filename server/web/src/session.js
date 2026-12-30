@@ -118,8 +118,8 @@ export async function toProvider(from) {
 export async function boot() {
   const known = localStorage.getItem('language');
   await setLanguage(Object.hasOwn(LANGUAGES, known) ? known : 'en');
-  const { needed, allowed, organizations = false } = await api('GET', 'setup').catch(() => ({}));
-  setState({ organizations });
+  const { needed, allowed, organizations = false, logo = null } = await api('GET', 'setup').catch(() => ({}));
+  setState({ organizations, logo });
   if (window.location.hash === '#/oidc') await fromProvider().catch(() => {});
   const [, id, code] = /^#\/join\/(\w+)\/([\w-]+)$/.exec(window.location.hash) || [];
   if (code) return setState({ phase: 'join', join: { id, code } });

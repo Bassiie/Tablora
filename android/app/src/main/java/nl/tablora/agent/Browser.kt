@@ -17,6 +17,7 @@ import android.webkit.WebView
 import android.widget.Button
 import android.widget.EditText
 import android.widget.ImageButton
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -83,6 +84,39 @@ class BlockedScreen(ctx: Context, button: Int, close: () -> Unit) : ScrollView(c
                 setText(button)
                 isAllCaps = false
                 setOnClickListener { close() }
+            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        })
+    }
+}
+
+/** Instead of the error page of the browser, when a page cannot be opened. It goes away by itself once an attempt succeeds. */
+@SuppressLint("ViewConstructor")
+class ErrorScreen(ctx: Context, message: String, retrySec: Long, retry: () -> Unit) : ScrollView(ctx) {
+    init {
+        val dp = resources.displayMetrics.density
+        val pad = (32 * dp).toInt()
+        setBackgroundColor(Color.rgb(18, 22, 21))
+        isFillViewport = true
+        isClickable = true
+        addView(LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(pad, pad, pad, pad)
+            fun line(value: String, size: Float, color: Int, below: Int) = addView(TextView(ctx).apply {
+                text = value
+                textSize = size
+                gravity = Gravity.CENTER
+                setTextColor(color)
+                setPadding(0, 0, 0, below)
+            })
+            addView(ImageView(ctx).apply { setImageResource(R.drawable.logo); contentDescription = "Tablora" }, LinearLayout.LayoutParams((96 * dp).toInt(), (96 * dp).toInt()).apply { bottomMargin = pad })
+            line(ctx.getString(R.string.page_error_title), 26f, Color.WHITE, pad / 2)
+            line(message, 18f, Color.WHITE, pad / 2)
+            line(ctx.getString(R.string.page_retry, retrySec), 15f, Color.LTGRAY, pad)
+            addView(Button(ctx).apply {
+                setText(R.string.retry_now)
+                isAllCaps = false
+                setOnClickListener { retry() }
             }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         })
     }

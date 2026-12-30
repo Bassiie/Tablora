@@ -84,6 +84,9 @@ function Unlock({ d }) {
   );
 }
 
+/** What to ask before restarting. */
+export const restartQuestion = (d) => (d.state.lockSecure ? t('Restart {name} now? It has a lock code, so it stays offline until somebody enters that on the tablet.', { name: d.name }) : t('Restart {name} now?', { name: d.name }));
+
 export function Overview({ d }) {
   const db = useDb();
   const button = (label, action, args) => <RunButton onRun={() => act(d.id, action, args)}>{label}</RunButton>;
@@ -98,7 +101,7 @@ export function Overview({ d }) {
           <Row>{button(t('Screen on'), 'screen', { on: true })}{button(t('Screen off'), 'screen', { on: false })}{button(t('To start screen'), 'home')}{button(t('Reload page'), 'reload')}</Row>
           <Level d={d} name="brightness" label={t('Brightness')} />
           <Level d={d} name="volume" label={t('Volume')} />
-          <Box><RunButton danger confirm={d.state.lockSecure ? t('Restart {name} now? It has a lock code, so it stays offline until somebody enters that on the tablet.', { name: d.name }) : t('Restart {name} now?', { name: d.name })} ok={t('Tablet is restarting')} onRun={() => act(d.id, 'reboot')}>{t('Restart tablet')}</RunButton></Box>
+          <Box><RunButton danger confirm={restartQuestion(d)} ok={t('Tablet is restarting')} onRun={() => act(d.id, 'reboot')}>{t('Restart tablet')}</RunButton></Box>
         </Section>
       )}
       {may(db, 'config') && d.config?.kiosk && <Unlock d={d} />}

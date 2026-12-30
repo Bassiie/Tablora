@@ -46,7 +46,7 @@
     <application
         android:name=".App"
         android:allowBackup="false"
-        android:icon="@drawable/ic_launcher"
+        android:icon="@mipmap/ic_launcher"
         android:label="Tablora"
         android:theme="@style/AppTheme"
         android:networkSecurityConfig="@xml/network_security"

@@ -95,3 +95,23 @@ test('images of the menu go to the tablet', withServer(async ({ api, as, auth, d
   assert.deepEqual((await overview('helper')).images, [{ id: photo, name: 'photo.JPG' }]);
   assert.deepEqual((await overview('guest')).images, []);
 }));
+
+test('the logo of the company', withServer(async ({ api, as }) => {
+  const nobody = as('');
+  const overview = async () => (await api('GET', 'overview')).body.logo;
+  assert.equal((await nobody('GET', 'setup')).body.logo, undefined);
+  assert.equal(await overview(), null);
+  assert.equal((await api('GET', 'logo/x')).status, 404);
+  const png = 'data:image/png;base64,iVBORw0KGgo=';
+  for (const logo of ['x', 'https://a.test/x.png', 'data:image/svg+xml;base64,PHN2Zy8+', 'data:text/html;base64,PGI+', `${png}"`, `data:image/png;base64,${'A'.repeat(200_000)}`, null]) assert.equal((await api('PATCH', 'settings', { logo })).status, 400, String(logo).slice(0, 40));
+  assert.equal((await api('PATCH', 'settings', { logo: png })).status, 200);
+  const id = await overview();
+  assert.match(id, /^[0-9a-f]{16}$/);
+  assert.equal((await nobody('GET', 'setup')).body.logo, png, 'for the login page');
+  assert.equal((await nobody('GET', `logo/${id}`)).status, 401);
+  assert.equal((await api('GET', `logo/${id}`)).status, 200);
+  assert.equal((await api('PATCH', 'settings', { logo: 'data:image/png;base64,iVBORw0KGgoA' })).status, 200);
+  assert.notEqual(await overview(), id);
+  assert.equal((await api('PATCH', 'settings', { logo: '' })).status, 200);
+  assert.equal(await overview(), null);
+}));

@@ -1,3 +1,5 @@
+<img src="docs/images/logo.svg" alt="" width="96">
+
 # Tablora
 
 Self-hosted management for Android tablets, made for wall tablets that show a [Home Assistant](https://www.home-assistant.io) dashboard.
