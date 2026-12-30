@@ -23,12 +23,13 @@ object Protection {
         val found = mutableListOf<JSONObject>()
         fun attempt(msg: String, wanted: Boolean, block: () -> Unit) {
             try { block() } catch (e: Exception) {
-                Log.w(TAG, "$msg: ${e.message}")
                 // Failing to clear something that was never set is no reason to bother anyone.
-                if (wanted) found += JSONObject().put("msg", msg).put("params", JSONObject().put("reason", e.message ?: e.javaClass.simpleName))
+                if (!wanted) return
+                Log.w(TAG, "$msg: ${e.message}")
+                found += JSONObject().put("msg", msg).put("params", JSONObject().put("reason", e.message ?: e.javaClass.simpleName))
             }
         }
-        attempt("Android refused factory reset protection: {reason}", Prefs.frpMode != "default") { resetProtection(dpm, ctx) }
+        attempt("Android refused factory reset protection: {reason}", Prefs.frpMode == "accounts") { resetProtection(dpm, ctx) }
         attempt("Android refused the texts for the user: {reason}", Prefs.supportMessage.isNotEmpty() || Prefs.supportDetails.isNotEmpty() || Prefs.lockMessage.isNotEmpty()) {
             fun CharSequence?.differs(want: String) = this?.toString().orEmpty() != want
             if (dpm.getShortSupportMessage(admin).differs(Prefs.supportMessage)) dpm.setShortSupportMessage(admin, Prefs.supportMessage.ifEmpty { null })
