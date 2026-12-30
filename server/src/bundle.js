@@ -67,11 +67,12 @@ export function chooseVariant(toc, sdk = SDK) {
 }
 
 /** Writes a file from the zip to `target`; returns its size and hash. The size cannot get larger than the zip says. */
-async function extract(zip, entry, target) {
+async function extract(zip, entry, target, room) {
   const hash = crypto.createHash('sha256');
   let crc = 0;
   await pipeline(await zip.openReadStreamPromise(entry), async function* (src) {
     for await (const chunk of src) {
+      room(chunk.length);
       hash.update(chunk);
       crc = zlib.crc32(chunk, crc);
       yield chunk;
@@ -102,9 +103,9 @@ async function scan(zip) {
 
 /**
  * Reads an uploaded app. Of a bundle (.apks, .xapk, .apkm) only the APKs are kept: `file` is replaced by those APKs one after another, and
- * `parts` tells where each of them is, the base first. `tmp` gives the path of a temporary file by number.
+ * `parts` tells where each of them is, the base first. `tmp` gives the path of a temporary file by number, and `room` is told how much is written.
  */
-export async function readRelease(file, tmp) {
+export async function readRelease(file, tmp, room = () => {}) {
   const temporary = [];
   const temp = () => { temporary.push(tmp(temporary.length)); return temporary.at(-1); };
   let zip;
@@ -120,7 +121,7 @@ export async function readRelease(file, tmp) {
     if (toc) {
       if (toc.uncompressedSize > MAX_TOC) throw new Error('toc');
       const target = temp();
-      await extract(zip, toc, target);
+      await extract(zip, toc, target, room);
       const paths = chooseVariant(fs.readFileSync(target));
       if (paths) {
         const byName = new Map(apks.map((e) => [e.fileName, e]));
@@ -133,7 +134,7 @@ export async function readRelease(file, tmp) {
     const parts = [];
     for (const e of chosen) {
       const path = temp();
-      const stored = await extract(zip, e, path);
+      const stored = await extract(zip, e, path, room);
       parts.push({ ...(await readApk(path)), ...stored, path });
     }
     const bases = parts.filter((p) => !p.split);
@@ -156,6 +157,7 @@ export async function readRelease(file, tmp) {
     }
     const ordered = [base, ...parts.filter((p) => p !== base)];
     const joined = temp();
+    room(total);
     await pipeline(Readable.from((async function* () { for (const p of ordered) yield* fs.createReadStream(p.path); })()), fs.createWriteStream(joined));
     fs.renameSync(joined, file);
     let offset = 0;

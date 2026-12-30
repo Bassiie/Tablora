@@ -39,7 +39,7 @@ database is slow. Passwords from version 0.9.1 and older get the stronger hash b
 **Encrypting the database** is optional. In the database are secrets that the server has to be able to read, such as wifi passwords, PINs, the passwords for e-mail and MQTT, and
 the keys for two-factor authentication. With a key file the server encrypts the whole configuration and the private keys of its certificates (AES-256-GCM). That only
 helps if the key is not next to the data: then somebody who gets a copy of the data folder, or an old disk, has nothing. It does not help against somebody who can run commands
-on the server itself. Not encrypted are the log, measurements, locations, APKs and files.
+on the server itself. Not encrypted are the log, measurements, locations, the usage of apps, APKs and files.
 
 1. Make the key in a place that is not backed up together with the data:
    ```
@@ -69,16 +69,146 @@ supports it. Current browsers do. For tablets it depends on Android and its vers
 certificates, passkeys and tablet keys are still classic (P-256, for example), because browsers and Android do not support others for this yet. Those cannot be
 forged afterwards, so recording them now is of no use.
 
+## Several organizations on one server
+
+One server can manage tablets for several organizations, such as customers or schools, that see nothing of each other. The server as it is now is the main organization. As long
+as you do not add another one, nothing changes.
+
+**Adding one.** Go to **Settings > Organizations > New organization**. Only administrators of the main organization see this page. Fill in a name and a short name, such as `north`. You
+get a link for the first administrator of that organization, which works once and for a week. If it gets lost, make a new one there. The link does not only work from your
+own network, unlike the first setup of the server, because whoever gets it is often somewhere else.
+
+**Logging in.** The login page now asks for the organization: the short name, or empty for the main one. The browser remembers it. An organization can also have an address of its own,
+such as `north.example.com`. That name has to lead to this server in DNS, and at that address nobody has to fill in the short name. The automatic certificate gets the name by itself;
+your own certificate or proxy has to know it as well. Passkeys belong to an address, so give an organization its own address before its users make them.
+
+**Tablets** need nothing special. The QR code decides which organization a tablet belongs to. Every organization uploads the MDM app itself.
+
+**What is separate:** tablets, groups, profiles, apps, files, scripts, workflows, users, roles, API tokens, settings, the log and backups. Each has its own database, in `orgs/<id>` in the
+data folder, and its own key if the [database is encrypted](#encryption-and-passwords).
+
+**What belongs to the server** is only for the main organization: the addresses, the certificate, the proxy and whether tablets need https. The others see the address and can download the
+certificate, but cannot change anything about it.
+
+| Per organization, set by the main one | |
+| --- | --- |
+| Storage | For apps, files, measurements and backups together, 10 GB by default. When it is full, uploads and backups fail for that organization only. |
+| Network of the server | Off by default: MQTT, e-mail, webhooks and login providers only work with addresses on the internet. Otherwise an administrator of an organization could look around in your network. Turn it on for an organization that uses, for example, your Home Assistant. |
+
+On the same MQTT broker, another organization uses topics that start with `tablora-<id>/` instead of `tablora/`. Give each its own user on the broker with only those topics, because
+the broker decides who may read what. The topics for discovery by Home Assistant (`homeassistant/`) are shared.
+
+**What the main administrators see:** the number of tablets and users, the storage in use and when the last backup was made. There is no button to log in with another organization.
+But whoever manages the computer itself can always reach everything on it, so an organization has to trust you. The log of an organization shows when it was suspended or opened.
+
+**Suspending** closes an organization completely, and nothing is deleted. Nobody can log in, tablets lose their connection and keep their last settings. **Removing** deletes everything
+after you type the name. A last backup is made first, unless you turn that off. That is needed if the organization never chose a passphrase, or if its database is damaged.
+
+**Backups** are separate as well. Each organization chooses its own passphrase, makes its own backups in `orgs/<id>` in the backup folder, and can download and restore them. A backup of the
+main organization does **not** contain the others, and restoring it leaves the others as they are. So for moving to a new computer:
+
+1. Copy the whole data folder while the server is stopped. That takes everything along. Or:
+2. Restore the backup of the main organization, add each organization again, and let its administrator choose **Restore from a backup** on the page of the link. The tablets connect by themselves
+   if the address and the certificate are the same, and the certificate is in the backup of the main organization.
+
+A backup cannot be restored in an organization if another one on the same server has a tablet that is in it. Delete the tablet there first.
+
+**Forgot the password** of an organization: `docker compose exec tablora node src/reset.js --organization north`, then restart.
+
+**Limits:** everything runs in one process. If the database of one organization is damaged, the others go on, and the page shows the reason. But an organization that keeps the server very
+busy does slow down the others. For organizations that do not trust each other at all, a server for each is still the strongest separation.
+
+## Two servers
+
+With a second server, management goes on when the first one fails. One is **active**; the other one is **standby**: it copies everything continuously and can take over. This is off unless you
+set it up. The tablets themselves keep working without a server, so this is about managing them, messages, alerts and the remote screen.
+
+**What you need:** two computers with the same version of Tablora, that can reach each other on the https port (8443), and one address that leads to whichever is active. For that address there
+are two ways:
+
+- **A reverse proxy or load balancer** in front of both. Let it check `http://<server>:8080/ready`, which answers `200` only on the active server and `503` on the other one. For HAProxy:
+  ```
+  backend tablora
+    option httpchk GET /ready
+    http-check expect status 200
+    default-server check inter 2s fall 2 rise 1
+    server one 192.168.1.10:8080
+    server two 192.168.1.11:8080
+  ```
+  Everything depends on that proxy now, so it should not be on one of the two servers.
+- **A virtual IP address** that moves along, with keepalived on both servers (Linux) and this check:
+  ```
+  vrrp_script tablora {
+    script "/usr/bin/curl -fs -m 2 http://127.0.0.1:8080/ready"
+    interval 2
+    fall 2
+  }
+  ```
+  Use `state BACKUP` and the same priority on both, and add the check with `track_script`.
+
+Use that shared address under **Settings > Address and certificate**. `/health` is something else: it only says that the program works, and is fine on both.
+
+**Setting it up**
+
+1. Make a secret and put the same file on both servers: `openssl rand -base64 32 > tablora-ha.secret`. On Linux the container has to be able to read it (`chown 1000`, `chmod 400`). Whoever has it can
+   get all data. If you use `SECRET_KEY_FILE`, both need that same key as well. The servers check this, and never send either of them.
+2. Fill in [docker-compose.standby.yml](../docker-compose.standby.yml) on both. `HA_PARTNER` is the address of the other server itself. No certificate has to be copied: the servers recognize each
+   other by the secret, also with a certificate of their own, and notice it if something in between changes the connection. So there cannot be a proxy between them.
+3. Start the existing server with `HA_ROLE: active` and the new one with `HA_ROLE: standby`. The standby server shows a page at `https://<its address>:8443` that tells whether it is up to date.
+   **About Tablora** on the active one shows it too, and you get an alert if the standby server cannot be reached for five minutes.
+
+Data that the standby server already had is not lost: it moves to `ha-old` in the data folder.
+
+**What is copied:** the databases of all organizations, apps, files and the certificates. Changes follow within about a tenth of a second, uploaded files as fast as the network allows. If the active
+server fails suddenly, you lose what was changed in the last moment, normally less than half a second, and files that were still being copied. When the servers were out of contact before that, you lose everything since then.
+**Not copied** are backups: each server has its own folder for them, and only the active one makes them.
+
+**Taking over by hand**
+
+- Open the page of the standby server, log in as an administrator of the main organization and choose **Take over**. Somebody who can only log in through a provider or with a passkey uses the command.
+- Or on that server: `docker compose exec tablora node src/takeover.js`. With `--status` it only shows how it is doing.
+
+If the active server can be reached, it hands over the last changes and stops. Nothing is lost, and it becomes the standby server. That is also the way for maintenance. If it cannot be reached, first make sure that
+it is really off or cut off from the tablets, and confirm that on the page or with `--force`.
+
+**Taking over by itself** is a choice, with `HA_TAKEOVER_SECONDS` (at least 15; 30 is a good start). The standby server then takes over after so many seconds without contact, plus a few to be sure. Set it to the same on both servers.
+
+**Both active: the risk.** Two servers cannot know whether the other one is broken or only the network between them. If that network breaks while both still work, automatic takeover makes both active for a
+while. Tablets and people then change things on two servers, and only one of the two can stay. Tablora does this about it:
+
+- Every takeover gets a higher number. As soon as the servers reach each other again, the one with the lower number stops immediately, moves its own data to `ha-old/<date>` and follows the other one. Changes that were
+  made there in the meantime are **not** combined; you have to look them up in that folder. It is a complete data folder, so you can start a separate server with it. The last five are kept, and they contain the same secrets as the server.
+- With `HA_WITNESS`, an address with a port that both can reach, such as the router (`192.168.1.1:80`), a server that has lost both the other server and the witness knows that it is cut off itself. The standby server then does not take over, and the
+  active one stops before the other one takes over. This covers a broken cable or switch port, the most common case.
+- What stays possible: both reach the witness, but not each other. So connect both servers and the router to the same switch. If you never want two active servers, take over by hand only.
+- The active server that lost everything around it only starts again once it can reach the other server, or when you decide so with `takeover.js --force`.
+
+**After a takeover** everybody has to log in again, and tablets connect again by themselves. Commands that were waiting for an offline tablet still go out; one that was sent in the last moment can arrive twice, such as a message or a
+restart. After a takeover without the other server, a waiting **factory reset** is cancelled, with an alert, because it may just have been called off and erasing cannot be undone. Start it again if it is still needed.
+Rollouts and workflows go on where they were. An alert can be sent twice.
+
+**Going back:** start the old server again. It notices that it was replaced and becomes the standby server, also with `HA_ROLE: active`, because that only counts the first time. When it is up to date you can take over there, but you do not have to.
+
+**Updating both servers**
+
+1. Update the standby server, and wait until its page says that it is up to date.
+2. Take over on it. The new version is now in use.
+3. Update the other one. Until then it follows, but cannot take over, because an older version cannot read the data of a newer one.
+
+`reset.js` works on the active server. If taking over happens by itself, restart that server within the number of seconds that you chose.
+
+**Stopping with two servers:** take the `HA_` lines out on the active server and turn the other one off first. Never start both without them.
+
 ## Settings, profiles and users
 
 - All settings of the app are in the web UI. A **profile** applies to several tablets; settings can differ per tablet.
 - A tablet can have **several profiles**, for example one for wifi, one for the kiosk and one for extra apps. If two profiles set the same thing, the highest one in the list of the tablet wins. Lists
-  (apps, websites, permissions and settings of apps, Android settings, files, wifi networks, certificates, scripts) are added together. Profiles that contradict each other, such as installing
+  (apps, websites, permissions and settings of apps, Android settings, files, wifi networks, APNs, certificates, scripts) are added together. Profiles that contradict each other, such as installing
   and removing the same app, are refused.
 - A profile consists of **modules**, such as Browser, Kiosk or Wifi networks. A new profile is empty: choose **Add module** for every part that it
   has to take care of. You can search there for a module or for a single setting. A field that you leave empty is not part of the profile, so the other
   profiles of the tablet decide, or otherwise the default. A module in which nothing is filled in is not kept when you save.
-- **Users** get permissions per part (control, screen, files, apps, settings, location) and per tablet. Only administrators manage users,
+- **Users** get permissions per part (control, screen, files, apps, settings, location, usage) and per tablet. Only administrators manage users,
   profiles, new tablets, rollouts and uploads, and only they can erase a tablet.
 - A **role** is a named set of permissions for several users, made under Users > Roles. A user has a role or own permissions, not both. Changing a
   role applies right away to everyone who has it. Which tablets a user may see is still chosen per user.
@@ -416,6 +546,31 @@ The tablet tries out every change in these settings, also turning something off:
 - What breaks after the trial, for example because the VPN server changes, is not undone.
 - Giving up Device Owner clears all these settings.
 
+## Mobile networks (APN)
+
+An APN tells the modem how to reach the network of the provider. Android knows those of most providers, so you only need this for a private APN, a SIM card for
+devices, or a small provider. Add the module **Mobile networks (APN)** to a profile and fill in what the provider gave you.
+
+- **MCC and MNC** together are the first 5 or 6 digits of the number of the SIM card (IMSI). An APN is only used with a SIM card that has them, so one profile can
+  hold APNs for several providers. With two SIM cards, the one for mobile data counts.
+- **Android uses only these and no others** as soon as there is one for the SIM card. So add everything that the provider needs, for example one for MMS too. For calls
+  over the mobile network (VoLTE) that can be one for IMS. The server refuses a list without an APN for internet. With a SIM card that none of them is for, Android uses its own again.
+- **Passwords** are treated like those of wifi: never shown again, leave the field empty to keep one, and included in backups. They are only encrypted on their way to the tablet over https.
+- **Changing something** interrupts mobile data for a moment. The tablet compares, so saving a profile without a change in an APN does nothing.
+- The page of the tablet shows under **APNs** what it does with them. If Android refuses one, compliance shows which.
+- A tablet without a mobile network ignores them and says **Not applicable**. That is no problem for compliance.
+- Giving up Device Owner removes them, and Android then uses its own.
+
+### If an APN cuts off the tablet
+
+As with the [network settings](#if-a-network-setting-cuts-off-the-tablet), every change is tried out first, also removing an APN:
+
+- If the tablet reaches the server over mobile data for a minute, the change is final.
+- If mobile data does not work for about 3 minutes, the previous APNs come back. Once the server can be reached again, there is a second attempt. If that fails too, the
+  tablet refuses these APNs until you change them, and compliance shows it.
+- **Over wifi nothing can be tried out.** The trial then waits until the tablet is without wifi, even if that takes weeks. Time with mobile data turned off or in airplane mode does not count, and time without coverage only for a tenth.
+- If the tablet never reached this server over mobile data before, for example because the server is only on your own network, a working internet connection is enough.
+
 ## Lost or stolen tablet
 
 Administrators can turn on **Lost mode** on the page of a tablet, with a message, a phone number and an alarm if you like. The tablet
@@ -453,6 +608,39 @@ shows the last position and the history. The notification of the app says that t
   IP address of the browser, the address of this server and which part of the map is shown, so roughly where your tablets are. Without the
   map nothing is requested; a link opens a position in OpenStreetMap only when you click it.
 
+## Usage of apps and mobile data
+
+Under **Usage and mobile data** in a profile, or for one tablet, you choose what a tablet reports about its apps, and a limit for mobile data. Everything
+is off by default. The page of the tablet then shows it under **Usage**: a chart per day and a table per app, for a period that you choose.
+
+- **Who sees it:** administrators, and users with the permission **See the data usage and screen time of apps**. Nobody else gets that permission by
+  itself. It does not go to Home Assistant. It is part of backups, so encrypt those.
+- **Privacy:** how long somebody uses which app says a lot about that person. In many countries you need a good reason for it and have to tell the person. While one
+  of the two is on, the notification of the app says that the organization can see how apps are used. Nothing from before you turned it on is reported, except that data starts at the
+  last even hour (UTC), because Android counts data in blocks of two hours.
+- **Data usage per app** is separate for mobile data and wifi. The total comes from Android and includes the system, a hotspot and apps that were removed, so
+  it can be more than the apps together. Networks other than mobile and wifi, such as a cable, are not counted. Apps that share an id with Android show up under the name of one of them.
+- **Screen time per app** is how long an app is in front with the screen on. The kiosk and its web pages count as Tablora. Android has no way for a Device Owner to
+  allow this by itself. `scripts/provision.ps1` does it over USB. After setting up with a QR code, somebody has to do it once: unlock the kiosk, open the admin menu
+  and choose **Allow seeing the screen time of apps**, or run `adb shell appops set nl.tablora.agent GET_USAGE_STATS allow`. Until then the page of the tablet says so, and everything else works.
+- **How often:** about every hour, but only while the tablet is awake, and with **Update now**. Days are those of the time zone of the tablet. Without a connection the tablet keeps up to 40 days and sends them later.
+- **When you turn it off,** the server refuses new reports right away. What is stored stays until it is too old. Only administrators can delete it earlier, and the log mentions that.
+- **Settings > Usage of apps:** days are kept for 90 days, unless you choose another number.
+- **Reports > Usage** has the totals per tablet, and **Usage per app** every app per day as CSV.
+
+### Limit for mobile data
+
+Fill in the limit in MB (1000 MB is 1 GB) and the day on which your subscription starts a new month. The tablet counts itself, also without a connection to the server, including
+what it used earlier in that month and while roaming. Your provider can count differently, so stay a little below your subscription.
+
+- **Alerts:** one at the percentage you choose and one at the limit, once per month, by e-mail or webhook like all [alerts](#motion-alerts-and-backup). Workflows can start with them too. An alert has no amounts in it, because everybody who may see the tablet sees it.
+- **Block mobile data for apps:** Android then refuses all mobile data to all apps, in front and in the background. This ends by itself in the new month, and also when you raise the limit, turn it off
+  or give up Device Owner. A restart changes nothing. The tablet notices the limit within some megabytes, but a fast download can go over it.
+- **What keeps working:** Tablora itself, with the web pages in the kiosk, so those keep using data. Also Android itself, VPN apps, the app that makes calls over the mobile network, and the apps that you
+  except. Android does not let anybody block other apps that are a device administrator.
+- **Wifi:** Android does not block mobile data as such, but every metered network. That includes wifi that Android or the user sees as metered, such as the hotspot of a phone. Other wifi is not limited.
+- The tablet goes by its own clock. **Block changing the date and time** prevents that somebody starts a new month by hand.
+
 ## Areas
 
 An area is a circle around a place. Administrators make them under **Areas**, for all tablets or for groups, and choose the centre by typing
@@ -485,6 +673,24 @@ The buttons above the screen are those of Android: back, home and recent apps. T
 - **Screen on** and **Screen off**.
 - **Black screen**, see below.
 
+### Smooth video
+
+Without anything else you see about 3 separate images per second. With a permission of Android for recording the screen, the tablet sends smooth video
+instead. The line above the screen tells which of the two you see, and why.
+
+- **Once, over USB:** `adb shell appops set nl.tablora.agent PROJECT_MEDIA allow`. Nobody at the tablet has to approve anything after that, also not
+  after a restart or an update of the app. `scripts/provision.ps1` does this by itself; for a tablet that you set up with a QR code or before this
+  existed, run the command once and open the Screen tab again.
+- **Without USB:** choose **Ask at the tablet**. Android then asks for permission on the tablet, and somebody there has to approve it. You cannot do that from
+  a distance; the back key cancels the question. The approval stays valid when you leave the tab, and Android keeps showing on the tablet that the screen
+  is being shared. It ends when the tablet locks or restarts, when the app is updated, or when somebody stops it on the tablet.
+- **Your browser** has to support it, which recent versions of Chrome, Edge, Firefox and Safari do on a computer, and the page has to be open over https.
+  If several people watch, everybody gets separate images as soon as one of them has a browser without video.
+- **A slow connection** gets a lower quality by itself, and skips ahead instead of falling behind. Set a maximum under Remote management, or turn the video off
+  there. A screen without changes uses almost no data.
+- **Protected windows**, such as those of a bank or the page to choose a lock code, stay black. Since Android 15, notifications and other parts that Android
+  finds sensitive can also be hidden while there is video. Turn the video off if you need to see those.
+
 **Black screen** covers the tablet while you work, so nobody there sees what you do or gets in the way. The tablet then only shows that an administrator is
 working on it, and does not react to touch. Its power and volume buttons keep working. You still see the apps, but without the wallpaper, and only a
 dialog itself instead of also what is behind it.
@@ -492,6 +698,7 @@ dialog itself instead of also what is behind it.
 - It ends by itself when nobody has the Screen tab open, when the connection is lost, after 15 minutes without input from you, and when lost mode begins.
 - It needs Android 14 or newer. Older versions cannot show you what is behind it.
 - It is a screen cover, not a lock: a restart of the tablet ends it.
+- You see separate images as long as it is on, because video would only show the cover.
 
 **Clipboard**, below the screen, puts a text on the clipboard of the tablet or fetches the text that is on it. This is off by default, because people often copy
 passwords and private texts. Turn it on in the profile or the tablet, under Remote management.
@@ -597,6 +804,7 @@ Under **Reports** you choose a report and, where it applies, a period of up to 9
 - **Apps** needs the permission for apps. Apps that came with the tablet are only included if they were updated or are in a profile. A tablet
   reports the version code; the name of the version is known if that APK was uploaded.
 - **Log** is for administrators. How long it is kept is set under **Settings > General**.
+- **Usage** and **Usage per app** need the permission for the usage of apps, see [Usage of apps and mobile data](#usage-of-apps-and-mobile-data).
 - **All measurements** gives every measurement of the tablets that you tick, only as CSV.
 - **Saved values** does the same for what you save yourself, see [Measurements](#measurements).
 - **The CSV file** is UTF-8 with commas, a point in decimal numbers and times in UTC. If Excel puts everything in one column, open the file through
@@ -611,7 +819,7 @@ Under **Reports** you choose a report and, where it applies, a period of up to 9
 - **E-mail alerts:** set up the mail server (SMTP) under Settings, and the limits per profile or tablet under Alerts.
 - **Alerts to a webhook:** see [below](#alerts-to-a-webhook). E-mail and the webhook work independently of each other.
 - **Backup:** every day in `BACKUP_PATH` (see `.env.example`). Put that folder on another disk. No backups are made until you choose a passphrase to encrypt
-  them, or choose to make them without encryption. Keep the passphrase somewhere else. An installation that already made backups without one keeps doing so. They contain all data, measurements, locations, APKs, files and the certificate; after restoring on a new server with the same address the tablets
+  them, or choose to make them without encryption. Keep the passphrase somewhere else. An installation that already made backups without one keeps doing so. They contain all data, measurements, locations, the usage of apps, APKs, files and the certificate; after restoring on a new server with the same address the tablets
   connect by themselves. The signing key of the app is not in it. A backup cannot be restored on a server with an older version.
 - **Database:** everything is in one SQLite database, `tablora.db` in the data folder: tablets, profiles, users, settings, the log, measurements and
   locations. Only APKs, files and certificates are separate files. Use a backup to copy it, or stop the server first. When the server starts after an
@@ -659,7 +867,7 @@ The fields in JSON:
 | Field | Contents |
 |---|---|
 | `time` | When it happened, in UTC, such as `2026-01-31T12:00:00.000Z` |
-| `event` | `offline`, `compliance`, `battery`, `temp`, `storage`, `unplugged`, `unlocked`, `update`, `rollout`, `wipe`, `backup`, `certificate`, `clientCertificate`, `workflow`, `login`, `pin`, `test` or `other` |
+| `event` | `offline`, `compliance`, `battery`, `temp`, `storage`, `unplugged`, `unlocked`, `update`, `rollout`, `wipe`, `backup`, `certificate`, `clientCertificate`, `dataWarning`, `dataLimit`, `workflow`, `login`, `pin`, `test` or `other` |
 | `recovery` | `true` if the problem is over |
 | `tablet` | Name of the tablet, or `null` if it is about the server |
 | `message` | What happened, in the language of the server |
@@ -709,6 +917,7 @@ curl -H "$AUTH" "$URL/reports/tablets/csv?language=en" -o tablets.csv
 | `GET /devices`, `GET /devices/<id>` | none | Count on `id`, `name`, `online`, `lastSeen`, `groups`, `profileIds`, `info` (what the tablet is), `state` (how it is doing), `alerts` and `compliance`. Other fields can change. |
 | `POST /devices/<id>/actions/<action>` | control | `reload`, `home`, `reboot`, `locate`, `screen` with `{"on":true}`, `volume` and `brightness` with `{"value":50}`, `speak` and `message` with `{"text":"..."}` |
 | | settings | `loadUrl` with `{"url":"..."}`, `unlock` with `{"minutes":10}`, `relock` |
+| | usage | `usage`: asks for the usage of apps, see `GET /devices/<id>/usage` |
 | | apps | `apps.open` and `apps.uninstall` with `{"package":"com.example.app"}` |
 | `PATCH /devices/<id>` | settings | `{"name":"..."}` or `{"profileIds":[...]}`. Only profiles that are already on a tablet of this token. |
 | `GET /reports/<report>` | none, or apps | `tablets`, `availability`, `compliance` or `apps`; add `/csv` for a file. With `days`, `group` and `tablets` you choose what is in it. |

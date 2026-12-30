@@ -34,6 +34,11 @@ function reasonOf(e) {
   return String(text).slice(0, 300);
 }
 
+/** The browser that started a login has this cookie. It comes back from another site, so it cannot be SameSite=Strict. */
+export const FLOW = '__Host-mdm_oidc';
+const FLOW_COOKIE = new RegExp(`(?:^|;\\s*)${FLOW}=([\\w-]+)`);
+export const flowId = (req) => FLOW_COOKIE.exec(req.headers.cookie || '')?.[1];
+
 /** What a claim holds, as a list of texts. `realm_access.roles` finds a value inside another one. */
 export function claimValues(claims, name) {
   const inside = (o, k) => (o && typeof o === 'object' && Object.hasOwn(o, k) ? o[k] : undefined);
@@ -49,10 +54,11 @@ const labelOf = (c) => String([c.preferred_username, c.email, c.name, c.sub].fin
  * never by a name or an e-mail address. A user without a password was created here, and gets the rights that the rules give at every login.
  */
 export class Oidc {
-  constructor(auth, settings) {
+  /** `outbound` decides where the server may connect to; see Outbound. */
+  constructor(auth, settings, outbound) {
     Object.assign(this, { auth, settings, store: auth.store, starts: new Limiter(60, 5) });
     this.flows = new Map(); // value of the cookie -> { purpose, at, and state, nonce, verifier, userId, sid until the answer comes; then error }
-    this.fetch = (...args) => fetch(...args);
+    this.fetch = outbound ? (...args) => outbound.fetch(...args) : (...args) => fetch(...args);
     auth.mustUseProvider = (user) => this.required(user);
     this.apply();
   }

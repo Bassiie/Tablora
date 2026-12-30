@@ -14,10 +14,13 @@ const DEFAULTS = {
   oidc: { enabled: false, name: 'OpenID Connect', issuer: '', clientId: '', clientSecret: '', scopes: 'openid profile email', only: false, create: false, claim: 'groups', rules: [] },
   backup: { enabled: true, time: '03:30', keep: 14, passphrase: '', plain: false },
   location: { days: 30, map: false },
+  usage: { days: 90 },
   attestation: { revocation: false },
   log: { days: 365 },
 };
-const GROUPS = ['mqtt', 'smtp', 'webhook', 'oidc', 'backup', 'location', 'attestation', 'log'];
+/** What belongs to the whole server: only the main organization can change it. */
+export const SERVER = ['httpsUrl', 'httpUrl', 'names', 'trustProxy', 'proxies', 'httpsOnly'];
+const GROUPS = ['mqtt', 'smtp', 'webhook', 'oidc', 'backup', 'location', 'usage', 'attestation', 'log'];
 const SECRETS = [['mqtt', 'password'], ['smtp', 'password'], ['webhook', 'token'], ['oidc', 'clientSecret'], ['backup', 'passphrase']];
 
 const text = (max) => (v) => typeof v === 'string' && v.length <= max && !/[\r\n]/.test(v);
@@ -68,6 +71,7 @@ const RULES = {
     plain: [bool, 'Without encryption'], keep: [int(1, 365), 'Number to keep'], passphrase: [(v) => v === '' || (text(200)(v) && v.length >= 8), 'Passphrase of at least 8 characters'],
   },
   location: { days: [int(1, 3650), 'Keep locations for (days)'], map: [bool, 'Show locations on a map'] },
+  usage: { days: [int(1, 3650), 'Keep the usage of apps for (days)'] },
   attestation: { revocation: [bool, 'Check for revoked keys'] },
   log: { days: [int(1, 3650), 'Keep the log for (days)'] },
 };
@@ -84,13 +88,29 @@ function check(rules, patch) {
 
 /** Settings of the server itself (not of the tablets). */
 export class Settings {
-  constructor(store) {
-    this.store = store;
+  /** `organization` is only there for another organization than the main one; that follows the server in SERVER. */
+  constructor(store, organization = null) {
+    Object.assign(this, { store, organization });
+  }
+
+  /** For a backup that somebody else can have made: leaves out what would be refused here. */
+  static clean(system) {
+    const ok = (rules, patch) => {
+      try {
+        check(rules, patch);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    const list = (rules, all) => Object.fromEntries(Object.entries(all && typeof all === 'object' ? all : {}).filter(([k, v]) => ok(rules, { [k]: v })));
+    return Object.fromEntries(Object.entries(system && typeof system === 'object' ? system : {}).filter(([k]) => Object.hasOwn(RULES, k) && !SERVER.includes(k))
+      .map(([k, v]) => (GROUPS.includes(k) ? [k, list(RULES[k], v)] : [k, v])).filter(([k, v]) => ok(RULES, { [k]: v })));
   }
 
   get all() {
     const s = this.store.data.system || {};
-    return { ...DEFAULTS, ...s, ...Object.fromEntries(GROUPS.map((g) => [g, { ...DEFAULTS[g], ...s[g] }])) };
+    return { ...DEFAULTS, ...s, ...Object.fromEntries(GROUPS.map((g) => [g, { ...DEFAULTS[g], ...s[g] }])), ...this.organization?.server };
   }
 
   /** Secrets never go back to the browser; only whether they are filled in. */
@@ -100,11 +120,14 @@ export class Settings {
       s[g][`${k}Set`] = !!s[g][k];
       delete s[g][k];
     }
+    // Which proxy and which other names the server has is none of their business.
+    if (this.organization) for (const k of ['names', 'proxies', 'trustProxy']) delete s[k];
     return s;
   }
 
   merged(patch) {
     check(RULES, patch);
+    if (this.organization && SERVER.some((k) => Object.hasOwn(patch, k))) throw new HttpError(403, 'Only the administrators of the server can change this');
     const s = this.all;
     const next = { ...s, ...patch, ...Object.fromEntries(GROUPS.map((g) => [g, { ...s[g], ...patch[g] }])) };
     if (patch.backup?.passphrase) next.backup.plain = false;
@@ -129,7 +152,9 @@ export class Settings {
   }
 
   save(patch) {
-    this.store.data.system = this.merged(patch);
+    const next = this.merged(patch);
+    if (this.organization) for (const k of SERVER) delete next[k];
+    this.store.data.system = next;
     this.store.flush();
   }
 

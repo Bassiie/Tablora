@@ -10,6 +10,7 @@ import Certificate from '@mui/icons-material/VerifiedUserOutlined';
 import Close from '@mui/icons-material/Close';
 import Extension from '@mui/icons-material/Extension';
 import Fact from '@mui/icons-material/FactCheck';
+import DataUsage from '@mui/icons-material/DataUsage';
 import FileIcon from '@mui/icons-material/InsertDriveFileOutlined';
 import Key from '@mui/icons-material/KeyOutlined';
 import Lan from '@mui/icons-material/Lan';
@@ -24,6 +25,7 @@ import Remote from '@mui/icons-material/ScreenshotMonitor';
 import RuleIcon from '@mui/icons-material/Rule';
 import Shield from '@mui/icons-material/ShieldOutlined';
 import Sensors from '@mui/icons-material/Sensors';
+import SimCard from '@mui/icons-material/SimCard';
 import SystemUpdate from '@mui/icons-material/SystemUpdate';
 import TabletIcon from '@mui/icons-material/TabletAndroid';
 import Terminal from '@mui/icons-material/Terminal';
@@ -37,8 +39,8 @@ import { Dim, IconAction, Page, Section } from './ui.jsx';
 /** By the English name of a module, which is a group of the schema or a list such as the wifi networks. */
 const ICONS = {
   Browser: PublicIcon, 'Browser rules': RuleIcon, Kiosk: Lock, 'Look of the menu': Palette, Apps: AppsIcon, 'App permissions and app settings': Key, Screen: LightMode,
-  'Motion and proximity': Sensors, 'Remote management': Remote, Location: Place, Network: Lan, Tablet: TabletIcon, 'Android settings': Tune, 'Android updates': SystemUpdate,
-  'Factory reset protection': Shield, 'Texts of Android': Chat, Compliance: Fact, Alerts: Notifications, Restrictions: Block, 'Files on the tablet': FileIcon, 'Wifi networks': WifiIcon, Certificates: Certificate, 'Client certificates': Badge, 'Screen lock': PhoneLock, Scripts: Terminal,
+  'Motion and proximity': Sensors, 'Remote management': Remote, Location: Place, 'Usage and mobile data': DataUsage, Network: Lan, Tablet: TabletIcon, 'Android settings': Tune, 'Android updates': SystemUpdate,
+  'Factory reset protection': Shield, 'Texts of Android': Chat, Compliance: Fact, Alerts: Notifications, Restrictions: Block, 'Files on the tablet': FileIcon, 'Wifi networks': WifiIcon, 'Mobile networks (APN)': SimCard, Certificates: Certificate, 'Client certificates': Badge, 'Screen lock': PhoneLock, Scripts: Terminal,
 };
 const iconOf = (id) => ICONS[id] || AndroidIcon;
 const twoLines = { display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' };

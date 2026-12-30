@@ -5,12 +5,14 @@
     <string name="active">Tablora is actief</string>
     <string name="motion_active">Bewegingsdetectie is actief</string>
     <string name="location_active">Je organisatie kan zien waar deze tablet is</string>
+    <string name="usage_active">Je organisatie kan zien hoe apps op deze tablet worden gebruikt</string>
     <string name="being_watched">Een beheerder kijkt mee met dit scherm</string>
     <string name="black_screen">Een beheerder werkt op deze tablet</string>
     <string name="step_remote">Scherm op afstand: zet \"Tablora scherm op afstand\" aan</string>
     <string name="step_files">Bestandsbeheer toestaan</string>
     <string name="step_orientation">Vaste schermstand toestaan</string>
     <string name="step_background">Bereikbaar blijven op de achtergrond</string>
+    <string name="step_usage">Schermtijd van apps laten zien toestaan</string>
     <string name="page_timeout">Pagina reageert niet.</string>
     <string name="page_unreachable">Pagina is niet bereikbaar (%1$s).</string>
     <string name="page_certificate">Het beveiligingscertificaat van deze pagina is ongeldig.</string>

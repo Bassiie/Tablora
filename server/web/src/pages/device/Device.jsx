@@ -12,6 +12,7 @@ import { LostNotes } from './Lost.jsx';
 import { Overview } from './Overview.jsx';
 import { Screen } from './Screen.jsx';
 import { Shell } from './Shell.jsx';
+import { Usage, UsageAccess } from './Usage.jsx';
 
 /** Names for commands in the queue. */
 const COMMANDS = {
@@ -55,6 +56,7 @@ function Head({ d }) {
       {up && !d.info.deviceOwner && <Note severity="warning">{t('The app is not Device Owner. Kiosk mode and silent updates do not fully work now.')}</Note>}
       {up && !d.info.remote && <Note severity="warning">{t('The accessibility service is off, so the remote screen does not work. Turn it on in the Android settings under Accessibility, or from the admin menu after unlocking.')}</Note>}
       {up && d.state.setupDone === false && <Note severity="warning">{t('Permissions still have to be granted on the tablet. Kiosk mode starts after that.')}</Note>}
+      {d.config?.usageScreen && <UsageAccess d={d} />}
       {d.config?.kiosk && d.state.lockSecure && <Note severity="warning">{t('This kiosk tablet has a lock code. After a restart it is unreachable until somebody enters the code, so remove it from the tablet.')}</Note>}
       {up && d.state.unlocked && (
         <Note severity="warning" action={config && <NoteButton ok={t('Locked')} onRun={() => act(d.id, 'relock')}>{t('Lock again')}</NoteButton>}>
@@ -73,7 +75,7 @@ export function Device() {
   if (!d) return <Page><Typography>{t('This tablet no longer exists.')}</Typography><Box><Button href="#/">{t('Tablets')}</Button></Box></Page>;
   const tabs = [
     ['overview', t('Overview'), null, Overview], ['screen', t('Screen'), 'remote', Screen], ['files', t('Files'), 'files', Files],
-    ['apps', t('Apps'), 'apps', Apps], ['location', t('Location'), 'location', Location], ['diagnostics', t('Diagnostics'), null, Diagnostics], ['shell', t('Script'), 'admin', Shell], ['settings', t('Settings'), 'config', Config],
+    ['apps', t('Apps'), 'apps', Apps], ['location', t('Location'), 'location', Location], ['usage', t('Usage'), 'usage', Usage], ['diagnostics', t('Diagnostics'), null, Diagnostics], ['shell', t('Script'), 'admin', Shell], ['settings', t('Settings'), 'config', Config],
   ].filter(([, , need]) => !need || may(db, need)); // 'admin' is no permission, so only administrators have it
   const [tab, , , Shown] = tabs.find(([k]) => k === wanted) || tabs[0];
   return (

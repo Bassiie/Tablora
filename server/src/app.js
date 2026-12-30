@@ -8,7 +8,7 @@ import express from 'express';
 import QRCode from 'qrcode';
 import { WebSocketServer } from 'ws';
 import { Store, randomToken } from './store.js';
-import { Auth, Limiter, PERMISSIONS } from './auth.js';
+import { Auth, Limiter, NO_INVITE, PERMISSIONS } from './auth.js';
 import { AGENT_PACKAGE, Devices } from './devices.js';
 import { Enrollments } from './enrollment.js';
 import { HttpError } from './errors.js';
@@ -25,30 +25,34 @@ import { Software } from './software.js';
 import { Resources } from './resources.js';
 import { History } from './history.js';
 import { Locations } from './locations.js';
+import { Usage, isDay } from './usage.js';
 import { Groups } from './groups.js';
 import { Metrics, SOURCES } from './metrics.js';
 import { Reports } from './reports.js';
+import { Router } from './router.js';
 import { Scripts } from './scripts.js';
 import { Workflows } from './workflows.js';
 import { Areas } from './areas.js';
 import { checkLockAction } from './screenLock.js';
 import { Attestation } from './attestation.js';
 import { LANGUAGES, translate } from './i18n.js';
-import { COMMANDS, HomeAssistant, testMqtt } from './mqtt.js';
+import { COMMANDS, HomeAssistant, baseOf, testMqtt } from './mqtt.js';
 import { forwardedHttps, fromLocalNetwork, inRanges, suggestRange } from './network.js';
-import { Oidc } from './oidc.js';
+import { FLOW, Oidc, flowId } from './oidc.js';
+import { Organizations } from './organizations.js';
+import { Outbound } from './outbound.js';
 import { Tokens } from './tokens.js';
 import { Vault } from './vault.js';
 import { csp, webui } from './webui.js';
 
-const { version: VERSION } = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url)));
+export const { version: VERSION } = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url)));
 const TRANSFER_WAIT = 20000;
 const TRANSFER_MAX = 60 * 60 * 1000;
 /** Lines of the log per page. */
 const LINES = 300;
 const HTTPS_ONLY = 'This server only accepts tablets over https';
 const FORWARDED = ['x-forwarded-for', 'x-forwarded-proto', 'x-forwarded-host'];
-const INPUTS = new Set(['input.tap', 'input.path', 'input.key', 'input.text']);
+const INPUTS = new Set(['input.tap', 'input.path', 'input.down', 'input.move', 'input.up', 'input.key', 'input.text']);
 
 /** How a user wants to see the table of tablets: { columns: [names], sort: [name, 'asc' or 'desc'] or null }, or null for the standard. */
 const validGrid = (grid) => {
@@ -59,27 +63,88 @@ const validGrid = (grid) => {
 
 /**
  * `tls`: also serve https. `httpsPort` is the port as browsers see it. `allowHttp`: allow management over unencrypted http.
+ * `standby`: tells how the standby server is doing, if there is one; see Ha.
  * `keyFile`: file with the key that encrypts the database. `adminPassword`: create the account "admin" and skip the setup page.
  */
-export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls, httpsPort = 8443, allowHttp = !useTls, keyFile, mailDelay }) {
+export async function createApp({ dataDir, adminPassword, backupDir = path.join(dataDir, 'backups'), tls: useTls, httpsPort = 8443, allowHttp = !useTls, keyFile, mailDelay, standby = null }) {
   const vault = Vault.read(keyFile);
-  const store = new Store(dataDir, vault);
+  const shared = { httpsPort, allowHttp, mailDelay };
+  const organizations = new Organizations({ dataDir, backupDir, vault, make: (own) => createOrganization({ ...shared, ...own }) });
+  const main = await createOrganization({ ...shared, dataDir, backupDir, vault, adminPassword, useTls, standby, others: organizations.others(null), organizations });
+  await organizations.start(main);
+  const { tls } = main;
+  if (tls && organizations.hosts.length) await main.applySettings(); // now with the names of the others in the certificate
+  const router = new Router(main, organizations, answerError);
+  const server = http.createServer((req, res) => router.handle(req, res));
+  const httpsServer = tls && https.createServer(tls.context, (req, res) => router.handle(req, res));
+  if (httpsServer) tls.servers.add(httpsServer);
+  for (const s of [server, httpsServer].filter(Boolean)) {
+    s.requestTimeout = 0; // large files over slow wifi
+    s.on('upgrade', (req, socket, head) => {
+      socket.on('error', () => socket.destroy());
+      router.upgrade(req, socket, head);
+    });
+  }
+  const close = () => {
+    organizations.closeAll();
+    main.close();
+  };
+  server.on('close', () => {
+    close();
+    httpsServer?.close();
+    httpsServer?.closeAllConnections();
+  });
+  return { ...main, server, httpsServer, organizations, close };
+}
+
+function answerError(err, req, res) {
+  const status = err.status || 500;
+  if (status === 500) console.error(err);
+  if (res.headersSent) return res.destroy();
+  res.removeHeader('Content-Length');
+  res.removeHeader('Content-Disposition');
+  const internal = status === 500 && !err.extra?.shown;
+  const message = internal ? 'Internal error' : err.message;
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' }).end(JSON.stringify({ error: message, msg: (!internal && err.template) || message, params: err.params, ...err.extra }));
+}
+
+/**
+ * Everything of one organization. The main one is the server as it is without others: it has `useTls` and `organizations`, and manages what belongs to
+ * the whole server. Another one has `organization`, which tells about itself and the server; see Organizations. `others` has the checks against the
+ * other organizations, `disk` the room that this one may use.
+ */
+async function createOrganization(options) {
+  const store = new Store(options.dataDir, options.vault);
+  const started = [];
+  try {
+    return await build(store, started, options);
+  } catch (e) {
+    // The rest of the server can go on without this one, so nothing of it may stay behind.
+    for (const x of [...started, store]) x.close();
+    throw e;
+  }
+}
+
+async function build(store, started, { dataDir, backupDir, vault, adminPassword, useTls, httpsPort, allowHttp, mailDelay, standby = null, organizations = null, organization = null, others, disk = null }) {
   const { database } = store;
-  const auth = new Auth(store);
+  const auth = new Auth(store, organization);
   const can = auth.can.bind(auth);
   await auth.init(adminPassword);
   const tokens = new Tokens(store, auth);
-  const settings = new Settings(store);
-  const oidc = new Oidc(auth, settings);
+  const settings = new Settings(store, organization);
+  const outbound = organization && new Outbound(() => organization.local);
+  const oidc = new Oidc(auth, settings, outbound);
   const tls = useTls ? new Tls(dataDir, vault) : null;
+  const serverTls = tls || organization?.tls;
   /** Fingerprint only if the address leads straight to us and uses our own certificate. */
-  const ownCert = () => !!tls?.own && !settings.all.trustProxy; // behind a proxy, tablets see the certificate of the proxy
-  const trust = (url) => (ownCert() && url === settings.all.httpsUrl ? { pin: tls.pin, httpUrl: settings.all.httpUrl } : {});
+  const ownCert = () => !!serverTls?.own && !settings.all.trustProxy; // behind a proxy, tablets see the certificate of the proxy
+  const trust = (url) => (ownCert() && url === settings.all.httpsUrl ? { pin: serverTls.pin, httpUrl: settings.all.httpUrl } : {});
   const enrollments = new Enrollments(store, trust);
-  const devices = new Devices(store, enrollments);
-  const mailer = new Mailer(store, settings, mailDelay);
-  const webhook = new Webhook(store, settings, mailDelay);
+  const devices = new Devices(store, enrollments, others.taken);
+  const mailer = new Mailer(store, settings, mailDelay, outbound);
+  const webhook = new Webhook(store, settings, mailDelay, outbound);
   const alerts = new Alerts(store, devices, [mailer, webhook], settings);
+  started.push(alerts);
   const queue = new Queue(store, devices, (msg, params, name) => alerts.event(msg, params, name, { event: 'wipe' }));
   const rollouts = new Rollouts(store, devices, (msg, params) => alerts.event(msg, params, undefined, { event: 'rollout' }));
   const software = new Software(store, devices, rollouts);
@@ -87,13 +152,15 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
   const groups = new Groups(store, devices);
   const scripts = new Scripts(store, devices);
   const workflows = new Workflows(store, devices, queue, alerts);
-  const homeAssistant = new HomeAssistant(devices, store, settings);
+  const broker = { outbound, base: baseOf(organization) };
+  const homeAssistant = new HomeAssistant(devices, store, settings, broker);
   const history = new History(database, devices, dataDir);
   const locations = new Locations(database, devices, settings);
+  const usage = new Usage(database, devices, settings);
   const metrics = new Metrics(store, devices, scripts);
   const areas = new Areas(store, devices, locations, workflows);
   const attestation = new Attestation(store, devices, settings, dataDir);
-  const backups = new Backups(store, settings, tls, backupDir || path.join(dataDir, 'backups'));
+  const backups = new Backups(store, settings, tls, backupDir, { organization, others, disk });
   const transfers = new Map();
   const app = express();
   app.disable('x-powered-by');
@@ -121,18 +188,21 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
   /** Without a list of addresses any machine that connects to us directly counts as the proxy. */
   const isProxy = (address) => settings.all.trustProxy && (!settings.all.proxies.length || inRanges(address, settings.all.proxies));
   app.set('trust proxy', (address, hop) => hop === 0 && isProxy(address));
+  const certNames = () => [...settings.certNames(), ...(organizations?.hosts || [])];
   /** Puts the settings of the server into effect, at the start and after every change. */
   const applySettings = async () => {
-    await tls?.load(settings.certNames());
-    locations.last = 0; // the number of days can be different
+    await tls?.load(certNames());
+    locations.last = usage.last = 0; // the number of days can be different
     store.trim(Date.now() - settings.all.log.days * 86400_000);
     attestation.refresh();
     homeAssistant.apply().catch((e) => console.error('MQTT', e));
   };
   await applySettings();
+  /** A new server, which does not know its proxy yet. Another organization is only made on a server that is ready. */
+  const fresh = () => !organization && auth.needsSetup;
   app.use((req, res, next) => {
     // A proxy uses the http port. Whoever comes in over our own https is a visitor, who could otherwise pretend to have any address.
-    if (req.socket.encrypted && !auth.needsSetup) for (const h of FORWARDED) delete req.headers[h];
+    if (req.socket.encrypted && !fresh()) for (const h of FORWARDED) delete req.headers[h];
     next();
   });
   app.use((req, res, next) => {
@@ -149,10 +219,12 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     database.prepare('SELECT 1').get();
     res.json({ ok: true });
   });
+  // For a load balancer: with a standby server only the active one says yes; see Ha.
+  app.get('/ready', (req, res) => res.json({ ok: true }));
   // Management over https only; tablets and the setup wizard may use http as well.
   app.use((req, res, next) => {
-    // A new server does not know its proxy yet. The setup page may be opened through it; without users there is nothing else to reach.
-    if (auth.needsSetup && forwardedHttps(req)) return next();
+    // The setup page of a new server may be opened through it; without users there is nothing else to reach.
+    if (fresh() && forwardedHttps(req)) return next();
     if (req.secure || allowHttp || /^\/(device|enroll)\//.test(req.path)) return next();
     if (req.path.startsWith('/api/') || req.method !== 'GET') throw new HttpError(403, 'Open the admin page over https');
     const host = req.hostname?.includes(':') && !req.hostname.startsWith('[') ? `[${req.hostname}]` : req.hostname;
@@ -247,6 +319,23 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     res.set('Cache-Control', 'no-store'); // nothing of this belongs in a browser that somebody else uses later
     next();
   });
+  /** Somebody filled in an organization that is not there. The answers are those of one where this user is unknown, so nobody finds out which there are. */
+  const nobody = express.Router();
+  nobody.get('/login/oidc', (req, res) => res.json({ name: null }));
+  nobody.get('/setup', (req, res) => res.json({ needed: false }));
+  nobody.post('/login', json, async (req) => {
+    const name = String(req.headers['x-organization'] || req.headers.host || '').toLowerCase().replace(/[^\w.-]/g, '').slice(0, 40);
+    await auth.login(`${req.ip} ${name}`, `\0${name}`, req.body?.password);
+  });
+  nobody.post('/login/oidc', () => { throw new HttpError(404, 'Logging in through a provider is off'); });
+  nobody.post('/login/passkey/options', (req, res) => res.json(auth.passkeys.request(req.headers.origin)));
+  nobody.post('/login/passkey', (req) => void auth.loginWithPasskey(req.ip, null));
+  nobody.use(() => { throw new HttpError(403, NO_INVITE); });
+  app.use('/api', (req, res, next) => {
+    if (!/^\/(login|setup)(\/|$)/i.test(req.path)) return next();
+    if (req.chosen) (organizations || organization).attempt(req, res);
+    return req.nobody ? nobody(req, res, next) : next();
+  });
   const startSession = (req, res, { sid, user, maxAge }) => {
     auth.seen(sid, req.ip, req.headers['user-agent']);
     const options = { httpOnly: true, sameSite: 'strict', secure: req.secure };
@@ -266,10 +355,8 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     startSession(req, res, r);
     res.json({ ok: true });
   });
-  // Logging in with OpenID Connect. The browser comes back from another site, so this cookie cannot be SameSite=Strict.
-  const FLOW = '__Host-mdm_oidc';
+  // Logging in with OpenID Connect.
   const flowOptions = { httpOnly: true, sameSite: 'lax', secure: true, path: '/' };
-  const flowId = (req) => new RegExp(`(?:^|;\\s*)${FLOW}=([\\w-]+)`).exec(req.headers.cookie || '')?.[1];
   const startFlow = async (purpose, req, res) => {
     const { id, url, maxAge } = await oidc.start(purpose, { ip: req.ip, origin: req.headers.origin, user: req.user, sid: auth.sid(req) });
     res.cookie(FLOW, id, { ...flowOptions, maxAge }).json({ url });
@@ -288,15 +375,16 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     res.clearCookie(FLOW, flowOptions).json(result);
   });
   // A new server has no users yet: whoever is on the home network and can read the log of the server creates the first administrator.
-  app.get('/api/setup', (req, res) => res.json({ needed: auth.needsSetup, allowed: fromLocalNetwork(req) }));
+  // Another organization has a link instead, that says where it is for. `organizations` lets the login page ask for the name of one.
+  app.get('/api/setup', (req, res) => res.json(organization ? { needed: false } : { needed: auth.needsSetup, allowed: fromLocalNetwork(req), ...(organizations.list.length && { organizations: true }) }));
   const maySetup = (req, code) => {
-    if (!auth.needsSetup) throw new HttpError(409, 'This server has already been set up');
-    if (!fromLocalNetwork(req)) throw new HttpError(403, 'The first setup is only possible from your own network');
+    if (!auth.needsSetup) throw organization ? new HttpError(403, NO_INVITE) : new HttpError(409, 'This server has already been set up');
+    if (!organization && !fromLocalNetwork(req)) throw new HttpError(403, 'The first setup is only possible from your own network');
     auth.checkSetupCode(req.ip, code);
   };
   /** Set up through an https proxy: from now on that proxy is trusted, and its address is the address of this server. */
   const setupProxy = (req) => {
-    if (req.socket.encrypted || !forwardedHttps(req)) return {};
+    if (organization || req.socket.encrypted || !forwardedHttps(req)) return {};
     const from = URL.canParse(req.headers.origin) && new URL(req.headers.origin);
     // Proxies often leave the port out of Host; the browser does mention it.
     return { trustProxy: true, httpsUrl: from && from.protocol === 'https:' && from.hostname === req.hostname ? from.origin : `https://${req.headers.host}` };
@@ -310,6 +398,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     if (language !== undefined) user.language = language;
     settings.save(patch);
     await applySettings();
+    organization?.joined();
     store.data.setup = true; // the other steps follow; see /api/setup/finish
     store.audit(user.username, 'Set up this server', req.ip);
     store.flush();
@@ -319,7 +408,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
   // Before a large file is sent: a refusal halfway through an upload does not reach the browser.
   app.post('/api/setup/check', json, (req, res) => {
     maySetup(req, req.body?.code);
-    res.json({ ok: true });
+    res.json({ ok: true, ...(organization && { name: organization.name, code: organization.code }) });
   });
   /** Instead of creating an administrator: take over everything from a backup, users included. */
   app.put('/api/setup/restore', async (req, res) => {
@@ -329,6 +418,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     await receiveBackup(req, store.dir, (file, passphrase) => auth.once(async () => {
       await backups.restore(file, passphrase, { empty: true });
       // The backup may come from a server without this proxy, or with another one. Then nobody could open the admin page.
+      organization?.joined();
       if (proxy.trustProxy && !isProxy(req.socket.remoteAddress)) settings.save(settings.all.trustProxy ? { proxies: [] } : { ...proxy, proxies: [] });
       await afterRestore('Tablora', req.ip);
     }));
@@ -397,7 +487,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     v.metrics = metrics.of(id);
     return v;
   };
-  const reports = new Reports(store, auth, groups, deviceView);
+  const reports = new Reports(store, auth, groups, deviceView, usage);
 
   app.post('/api/logout', (req, res) => {
     const sid = auth.sid(req);
@@ -502,6 +592,8 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
       metrics: metrics.view(admin),
       agentPackage: AGENT_PACKAGE,
       httpsUrl: settings.all.httpsUrl,
+      ...(organization && { organization: { name: organization.name } }),
+      ...(organizations && admin && { organizations: organizations.list.length }),
       map: settings.all.location.map,
       provider: oidc.name,
       ...(admin && store.data.setup && { setup: true }),
@@ -512,7 +604,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
   const startedAt = Date.now();
   app.get('/api/about', ({ user }, res) => res.json({
     version: VERSION,
-    ...(user.admin && { app: store.latest(AGENT_PACKAGE)?.versionName, node: process.versions.node, startedAt }),
+    ...(user.admin && { app: store.latest(AGENT_PACKAGE)?.versionName, ...(!organization && { node: process.versions.node, startedAt }), ...(standby && { standby: standby() }) }),
   }));
 
   // ---------- administrators only ----------
@@ -524,7 +616,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
   app.get('/api/audit', adminOnly, (req, res) => res.json(store.log({ limit: LINES, before: Number(req.query.before) || undefined })));
   const settingsView = (req) => ({
     ...settings.view(),
-    proxySeen: !req.socket.encrypted && req.headers['x-forwarded-proto'] ? suggestRange(req.socket.remoteAddress) : null,
+    proxySeen: !organization && !req.socket.encrypted && req.headers['x-forwarded-proto'] ? suggestRange(req.socket.remoteAddress) : null,
     tls: tls && { own: ownCert(), ca: ownCert() && !!tls.ca, custom: tls.custom && { subject: tls.custom.subject, names: tls.custom.names, validTo: tls.custom.validTo } },
     onHttp: Object.values(store.data.devices).filter((d) => d.secure === false).map((d) => d.name),
     homeAssistant: homeAssistant.view(), commands: COMMANDS,
@@ -537,6 +629,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     const { certificate, ...patch } = req.body || {}; // certificate: { cert, key } as PEM text, or null to go back to our own
     if (patch.require2fa === true && !req.user.totp) throw new HttpError(400, 'Turn on two-factor authentication for your own account first');
     const next = settings.merged(patch);
+    if (patch.httpsUrl) organizations.checkAddress(patch.httpsUrl);
     // Whoever is here through the proxy would lock themselves out.
     if (isProxy(req.socket.remoteAddress) && !req.socket.encrypted && forwardedHttps(req) && next.trustProxy && next.proxies.length && !inRanges(req.socket.remoteAddress, next.proxies)) {
       throw new HttpError(400, 'You opened this page through {address}, which is not in the list of proxies', { params: { address: suggestRange(req.socket.remoteAddress) } });
@@ -553,6 +646,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     kickEnded();
     await applySettings();
     if (next.httpsOnly) devices.disconnectInsecure();
+    organizations?.serverChanged();
     log(req, 'Changed server settings', Object.keys(req.body || {}).join(', '));
     if (patch.language) devices.emit('reset'); // names in Home Assistant
     kick((c) => map !== next.location.map || mustSetup(auth.get(c.userId), c.sid)); // open pages fetch the overview again and follow the map
@@ -584,13 +678,42 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
   });
   app.get('/api/settings/mqtt', adminOnly, (req, res) => res.json(homeAssistant.view()));
   app.post('/api/settings/testmqtt', adminOnly, json, async (req, res) => {
-    await testMqtt(settings.merged({ mqtt: { ...req.body, enabled: true } }).mqtt);
+    await testMqtt(settings.merged({ mqtt: { ...req.body, enabled: true } }).mqtt, undefined, broker);
     res.json({ ok: true });
   });
   app.get('/api/settings/ca.crt', adminOnly, (req, res) => {
-    if (!tls?.ca) throw new HttpError(404, 'There is no certificate of our own');
-    res.type('application/x-x509-ca-cert').attachment('tablora-ca.crt').send(tls.ca);
+    if (!serverTls?.ca) throw new HttpError(404, 'There is no certificate of our own');
+    res.type('application/x-x509-ca-cert').attachment('tablora-ca.crt').send(serverTls.ca);
   });
+
+  if (organizations) {
+    const here = (req) => String(req.headers.host || '').toLowerCase().replace(/:\d+$/, '');
+    app.get('/api/organizations', adminOnly, (req, res) => res.json(organizations.view()));
+    app.post('/api/organizations', adminOnly, recent, json, async (req, res) => {
+      const made = await organizations.add(req.body || {}, req.user.username, here(req));
+      log(req, 'Created organization', made.name);
+      res.json(made);
+    });
+    app.patch('/api/organizations/:id', adminOnly, recent, json, async (req, res) => {
+      const before = organizations.get(req.params.id).suspended;
+      const r = await organizations.update(req.params.id, req.body || {}, here(req));
+      if (r.suspended && !before) log(req, 'Suspended organization', r.name);
+      else if (!r.suspended && before) log(req, 'Opened organization again', r.name);
+      else log(req, 'Changed organization', r.name);
+      res.json({ ok: true });
+    });
+    app.post('/api/organizations/:id/invite', adminOnly, recent, (req, res) => {
+      const made = organizations.invite(req.params.id);
+      log(req, 'Created a link for the first administrator of an organization', made.name);
+      res.json(made);
+    });
+    app.delete('/api/organizations/:id', adminOnly, recent, json, async (req, res) => {
+      const { name } = organizations.get(req.params.id);
+      const backup = await organizations.remove(req.params.id, req.body || {});
+      log(req, 'Removed organization', [name, backup].filter(Boolean).join(', '));
+      res.json({ backup });
+    });
+  }
 
   app.post('/api/backups', adminOnly, recent, async (req, res) => {
     log(req, 'Created backup', await backups.create());
@@ -621,6 +744,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     devices.emit('reset');
     store.audit(username, 'Restored backup', source);
     store.flush();
+    organizations?.serverChanged();
   }
   /** A header with text that was encoded, because a header cannot hold every character. */
   function headerText(req, name) {
@@ -630,11 +754,22 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
       throw new HttpError(400, name === 'x-passphrase' ? 'Invalid passphrase' : 'Invalid request');
     }
   }
+  /** Passes on an upload as long as there is room for it. Looks at the size first: once the upload is broken off, the answer often gets lost. */
+  const measured = (req, extra) => {
+    disk?.meter(extra)(Number(req.headers['content-length']) || 0);
+    const room = disk?.meter(extra);
+    return async function* (src) {
+      for await (const chunk of src) {
+        room?.(chunk.length);
+        yield chunk;
+      }
+    };
+  };
   /** Keeps an uploaded backup in `dir` for as long as `use` needs it. */
   async function receiveBackup(req, dir, use) {
     const file = backups.uploadPath(dir);
     try {
-      await pipeline(req, fs.createWriteStream(file, { mode: 0o600 }));
+      await pipeline(req, measured(req, 2), fs.createWriteStream(file, { mode: 0o600 }));
       await use(file, headerText(req, 'x-passphrase'));
     } finally {
       fs.rmSync(file, { force: true });
@@ -975,7 +1110,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
   const receive = async (req, file) => {
     const hash = crypto.createHash('sha256');
     let size = 0;
-    await pipeline(req, async function* (src) {
+    await pipeline(req, measured(req), async function* (src) {
       for await (const chunk of src) {
         hash.update(chunk);
         size += chunk.length;
@@ -988,7 +1123,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     const id = randomToken(9);
     const file = store.apkPath({ id });
     try {
-      const r = { id, ...(await receive(req, file)), uploadedAt: Date.now(), ...(await readRelease(file, (n) => path.join(dataDir, `upload-${id}-${n}.part`))), ...(req.query.hold && { held: true }) };
+      const r = { id, ...(await receive(req, file)), uploadedAt: Date.now(), ...(await readRelease(file, (n) => path.join(dataDir, `upload-${id}-${n}.part`), disk?.meter(2))), ...(req.query.hold && { held: true }) };
       if (r.package === AGENT_PACKAGE && r.parts) throw new HttpError(400, 'The MDM app has to be a single APK');
       const known = store.data.releases.find((x) => x.package === r.package);
       if (r.package === AGENT_PACKAGE && known && known.cert !== r.cert) {
@@ -1089,6 +1224,17 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     log(req, 'Deleted location history', d.name);
     res.json({ ok: true });
   });
+  app.get('/api/devices/:id/usage', allowed('usage'), (req, res) => {
+    const { from, to } = req.query;
+    if (!isDay(from) || !isDay(to)) throw new HttpError(400, 'Choose a period');
+    res.json(usage.view(req.params.id, from, to));
+  });
+  app.delete('/api/devices/:id/usage', adminOnly, (req, res) => {
+    const d = devices.get(req.params.id);
+    usage.clear(d.id);
+    log(req, 'Deleted usage history', d.name);
+    res.json({ ok: true });
+  });
   app.delete('/api/devices/:id/queue/:item', (req, res) => {
     const d = allow(req);
     const q = queue.list(d.id).find((x) => x.id === req.params.item);
@@ -1127,22 +1273,10 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
   });
 
   app.use((err, req, res, next) => {
-    const status = err.status || 500;
-    if (status === 500) console.error(err);
-    if (res.headersSent) return res.destroy();
-    res.removeHeader('Content-Length');
-    res.removeHeader('Content-Disposition');
-    const internal = status === 500 && !err.extra?.shown;
-    const message = internal ? 'Internal error' : err.message;
-    res.status(status).json({ error: message, msg: (!internal && err.template) || message, params: err.params, ...err.extra });
+    answerError(err, req, res);
   });
 
   // ---------- websockets ----------
-  const server = http.createServer(app);
-  const httpsServer = tls && https.createServer(tls.context, app);
-  if (httpsServer) tls.servers.add(httpsServer);
-  const servers = [server, httpsServer].filter(Boolean);
-  for (const s of servers) s.requestTimeout = 0; // large files over slow wifi
   const wss = new WebSocketServer({ noServer: true, maxPayload: 16 * 1024 * 1024 });
   const uiClients = new Map(); // ws -> { sid, userId }
   /** Closes screens of users whose permissions or session changed; the web UI connects again. */
@@ -1152,7 +1286,6 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
   const deny = (socket, status = '401 Unauthorized') => socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\n\r\n`);
 
   const upgrade = (req, socket, head) => {
-    socket.on('error', () => socket.destroy());
     // Not every path that a client can send is a valid address; an error here would stop the server.
     if (!URL.canParse(req.url, 'http://x')) return deny(socket);
     const { pathname } = new URL(req.url, 'http://x');
@@ -1175,13 +1308,12 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     }
     deny(socket);
   };
-  for (const s of servers) s.on('upgrade', upgrade);
 
   function attachUi(ws, sid, userId) {
     uiClients.set(ws, { sid, userId });
     let watching = null;
     const stop = () => {
-      if (watching) devices.unwatch(watching, ws);
+      if (watching) devices.screens.unwatch(watching, ws);
       watching = null;
     };
     ws.on('error', () => ws.terminate());
@@ -1200,8 +1332,10 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
           if (!can(user, d.id, 'remote')) throw new HttpError(403, 'You do not have permission for the remote screen');
           store.audit(user.username, 'Opened remote screen', d.name);
           watching = m.device;
-          await devices.watch(m.device, ws);
+          await devices.screens.watch(m.device, ws, m.video === true);
         } else if (m.type === 'unwatch') stop();
+        else if (m.type === 'watch.seen') watching && devices.screens.seen(watching, ws, m.n);
+        else if (m.type === 'watch.images') watching && devices.screens.imagesOnly(watching, ws);
         else if (watching && INPUTS.has(m.type) && can(user, watching, 'remote')) devices.cast(watching, m.type, m.args);
       } catch (e) {
         if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ type: 'error', message: e.template || e.message, params: e.params }));
@@ -1228,15 +1362,13 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
   for (const event of ['alerts', 'measured']) devices.on(event, (id) => broadcast((u) => can(u, id) && { type: 'device', device: deviceView(u, id) }));
   // Without the position itself: the page fetches that.
   devices.on('located', (id) => broadcast((u) => can(u, id, 'location') && { type: 'located', tablet: id }));
+  devices.on('used', (id) => {
+    alerts.check(id);
+    broadcast((u) => can(u, id, 'usage') && { type: 'used', tablet: id });
+  });
   devices.on('removed', (id) => broadcast(() => ({ type: 'removed', id })));
   devices.on('rollouts', () => broadcast((u) => u.admin && { type: 'rollouts', rollouts: store.data.rollouts }));
   devices.on('workflows', () => broadcast((u) => u.admin && { type: 'workflows', workflows: workflows.view() }));
-  devices.on('frame', (id, frame) => {
-    for (const v of devices.viewers.get(id) || []) {
-      // Slow viewers skip images instead of falling behind.
-      if (v.readyState === v.OPEN && v.bufferedAmount < 500_000) v.send(frame, { binary: true });
-    }
-  });
   const beat = setInterval(() => {
     devices.heartbeat();
     kick((c) => !auth.user(c.sid));
@@ -1246,6 +1378,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     try {
       history.tick();
       locations.tick();
+      usage.tick();
       metrics.tick();
     } catch (e) {
       console.error('Saving measurements failed', e); // a full disk, for example; the rest has to go on
@@ -1262,20 +1395,20 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
   }, 60_000);
   const daily = setInterval(() => {
     store.trim(Date.now() - settings.all.log.days * 86400_000);
-    tls?.load(settings.certNames()).catch((e) => console.error('Renewing the certificate failed', e));
+    tls?.load(certNames()).catch((e) => console.error('Renewing the certificate failed', e));
     const days = tls?.custom && !settings.all.trustProxy && Math.floor((tls.custom.validTo - Date.now()) / 86400_000);
     if (typeof days === 'number' && days < 14) alerts.event('the certificate of the server expires in {days} day(s)', { days: Math.max(0, days) }, undefined, { event: 'certificate' });
   }, 24 * 3600_000);
-  server.on('close', () => {
+  const requests = new Set(); // answers that are still being sent, of another organization; see Router
+  const close = () => {
     [beat, minute, daily].forEach(clearInterval);
     alerts.close();
     workflows.close();
     homeAssistant.close();
-    httpsServer?.close();
-    httpsServer?.closeAllConnections();
+    for (const res of requests) res.destroy();
     wss.clients.forEach((c) => c.terminate());
     store.close();
-  });
+  };
   groups.refresh(); // what became too old while the server was off
-  return { server, httpsServer, store, groups, tokens, database, devices, scripts, auth, oidc, enrollments, settings, mailer, webhook, alerts, backups, tls, queue, rollouts, software, resources, history, metrics, locations, workflows, areas, attestation, homeAssistant, applySettings };
+  return { id: organization?.id ?? null, app, upgrade, requests, close, store, groups, tokens, database, devices, scripts, auth, oidc, enrollments, settings, mailer, webhook, alerts, backups, tls, queue, rollouts, software, resources, history, metrics, locations, usage, workflows, areas, attestation, homeAssistant, applySettings };
 }

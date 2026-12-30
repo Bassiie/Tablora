@@ -7,7 +7,7 @@ import { Check, DataTable, Dim, Field, Form, IconAction, Note, Page, PageTitle, 
 import { msg, t } from '../i18n.js';
 import { byName, go, groupNames, useDb, useRoute } from '../store.js';
 
-const SHORT = { control: msg('Control'), remote: msg('Screen'), files: msg('Files'), apps: msg('Apps'), config: msg('Settings'), location: msg('Location') };
+const SHORT = { control: msg('Control'), remote: msg('Screen'), files: msg('Files'), apps: msg('Apps'), config: msg('Settings'), location: msg('Location'), usage: msg('Usage') };
 
 export const rights = (list) => (list.length ? list.map((p) => t(SHORT[p])).join(', ') : t('View only'));
 export const Permissions = ({ all, chosen }) => <FormGroup>{Object.entries(all).map(([k, l]) => <Check key={k} name="perm" value={k} label={t(l)} defaultChecked={chosen.includes(k)} />)}</FormGroup>;

@@ -42,6 +42,10 @@ object Setup {
         }
     }
 
+    /** Only offered in the admin menu: the setup never waits for this. */
+    fun optional(ctx: Context) = if (!Prefs.usageScreen || Usage.allowed(ctx)) emptyList()
+    else listOf(Step(ctx.getString(R.string.step_usage), Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS, Uri.parse("package:${ctx.packageName}"))))
+
     /** Completes the setup by itself once everything has been arranged. */
     fun check(ctx: Context) {
         if (!Prefs.setupDone && Prefs.enrolled && missing(ctx).isEmpty()) Prefs.setupDone = true

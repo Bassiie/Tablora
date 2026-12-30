@@ -5,9 +5,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import { spawnSync } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import { createApp } from '../src/app.js';
-import { Database } from '../src/database.js';
+import { Database, readBackup } from '../src/database.js';
 import { History } from '../src/history.js';
 import { Store } from '../src/store.js';
 
@@ -143,6 +144,29 @@ test('store: only writes what changed, and all of it or nothing', () => {
   s.flush();
   assert.deepEqual([s.database.load().groups[0].name, s.log().length], ['lost?', 1]);
   s.close();
+});
+
+test('store: a power failure in the middle of writing undoes only the half that was not finished', () => {
+  const dir = tmp();
+  const file = path.join(dir, 'tablora.db');
+  const store = new Store(dir);
+  store.audit('admin', 'Before');
+  store.close();
+  // Another process that stops halfway through a transaction, of which a part is already in the file.
+  const stop = () => spawnSync(process.execPath, ['--input-type=module', '-e', `
+    import { DatabaseSync } from 'node:sqlite';
+    const db = new DatabaseSync(process.env.FILE);
+    db.exec('PRAGMA cache_size = 5; BEGIN IMMEDIATE');
+    const add = db.prepare("INSERT INTO audit (at, user, action, target) VALUES (1, 'x', 'Half', ?)");
+    for (let i = 0; i < 2000; i++) add.run('y'.repeat(500));
+    process.kill(process.pid, 'SIGKILL');`], { env: { ...process.env, FILE: file } });
+  stop();
+  assert.ok(fs.existsSync(`${file}-journal`), 'something was interrupted');
+  const again = new Store(dir);
+  assert.deepEqual(again.log().map((x) => x.action), ['Before']);
+  again.close();
+  stop();
+  assert.deepEqual(readBackup(file).audit.map((x) => x.action), ['Before'], 'also for reset.js');
 });
 
 test('store: a damaged database stops the server instead of starting an empty one', () => {

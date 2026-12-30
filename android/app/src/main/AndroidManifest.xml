@@ -9,6 +9,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
@@ -23,6 +24,8 @@
     <uses-permission android:name="android.permission.WRITE_SETTINGS" tools:ignore="ProtectedPermissions" />
     <!-- Granted over adb by provision.ps1: turns on the accessibility service. -->
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" tools:ignore="ProtectedPermissions" />
+    <!-- Granted over adb by provision.ps1 or by the user: only for screen time per app. -->
+    <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" tools:ignore="ProtectedPermissions" />
     <!-- For motion detection, and for camera and speech in the web app (https only). -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
@@ -68,6 +71,15 @@
             android:taskAffinity=""
             android:theme="@android:style/Theme.DeviceDefault.Dialog.Alert" />
 
+        <!-- Invisible; Android shows its own question on top of it, if it has to ask. -->
+        <activity
+            android:name=".RecordActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|uiMode|density"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
         <!-- Only enabled in kiosk mode, where this is the home screen. -->
         <activity-alias
             android:name=".HomeAlias"
@@ -81,7 +93,7 @@
             </intent-filter>
         </activity-alias>
 
-        <service android:name=".MdmService" android:exported="false" android:foregroundServiceType="specialUse|location">
+        <service android:name=".MdmService" android:exported="false" android:foregroundServiceType="specialUse|location|mediaProjection">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Permanent connection to the own management server" />
@@ -124,6 +136,7 @@
         <receiver android:name=".InstallReceiver" android:exported="false" />
         <receiver android:name=".ScheduleReceiver" android:exported="false" />
         <receiver android:name=".LocationReceiver" android:exported="false" />
+        <receiver android:name=".UsageReceiver" android:exported="false" />
 
         <!-- Required since Android 12 for setup with a QR code; only the system may start them. -->
         <activity

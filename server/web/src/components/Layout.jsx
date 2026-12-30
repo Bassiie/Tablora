@@ -37,11 +37,11 @@ export function LanguageMenu() {
   );
 }
 
-const Bar = ({ children, onMenu }) => (
+const Bar = ({ children, onMenu, organization }) => (
   <AppBar position="fixed" sx={{ zIndex: (th) => th.zIndex.drawer + 1 }}>
     <Toolbar sx={{ gap: 1 }}>
       {onMenu && <IconButton color="inherit" edge="start" aria-label={t('Menu')} onClick={onMenu} sx={{ display: { md: 'none' } }}><MenuIcon /></IconButton>}
-      <Typography variant="h6" component="strong" sx={{ flex: 1 }}>Tablora</Typography>
+      <Typography variant="h6" component="strong" sx={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{['Tablora', organization?.name].filter(Boolean).join(' · ')}</Typography>
       <LanguageMenu />
       {children}
     </Toolbar>
@@ -67,7 +67,7 @@ const menu = (db) => {
     ['apps', t('Updates & apps'), Apps, [['apps', t('Apps'), may(db, 'apps')], ['rollouts', t('Staged rollouts'), admin], ['files', t('Files for profiles'), admin]]],
     ['monitoring', t('Monitoring'), Assessment, [['compliance', t('Compliance'), true], ['reports', t('Reports'), true], ['metrics', t('Measurements'), admin], ['log', t('Log'), admin]]],
     ['users', t('Users'), People, [['users', t('Users'), admin], ['roles', t('Roles'), admin], ['tokens', t('API tokens'), admin]]],
-    ['settings', t('Settings'), SettingsIcon, [['settings', t('General'), admin], ['settings/server', t('Address and certificate'), admin], ['settings/home-assistant', t('Home Assistant'), admin], ['settings/login', t('Log in through a provider'), admin], ['settings/alerts', t('Alerts'), admin], ['settings/backup', t('Backup'), admin]]],
+    ['settings', t('Settings'), SettingsIcon, [['settings', t('General'), admin], ['settings/server', t('Address and certificate'), admin && !db.organization], ['settings/home-assistant', t('Home Assistant'), admin], ['settings/login', t('Log in through a provider'), admin], ['settings/alerts', t('Alerts'), admin], ['settings/backup', t('Backup'), admin], ['organizations', t('Organizations'), db.organizations !== undefined]]],
     ['about', t('About Tablora'), Info, [['about', t('About Tablora'), true]]],
   ].map(([id, label, icon, items]) => ({ id, label, icon, items: items.filter(([, , show]) => show) })).filter((g) => g.items.length);
 };
@@ -141,11 +141,12 @@ function AccountMenu({ bare }) {
 /** `bare` leaves out the menu, for when only the own account is available. */
 export function Layout({ children, bare }) {
   const [open, setOpen] = useState(false);
+  const { db } = useStore();
   const [page] = useRoute();
   const paper = { sx: { width: WIDTH, boxSizing: 'border-box' } };
   return (
     <Box sx={{ display: 'flex' }}>
-      <Bar onMenu={bare ? undefined : () => setOpen(true)}>
+      <Bar organization={db?.organization} onMenu={bare ? undefined : () => setOpen(true)}>
         <AccountMenu bare={bare} />
       </Bar>
       {!bare && (

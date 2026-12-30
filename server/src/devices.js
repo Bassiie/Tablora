@@ -13,18 +13,22 @@ import { activeIds, checkIds, checkTogether, fallbackIds, merge } from './profil
 import { checkGroups } from './groups.js';
 import { cleanInfo, cleanState } from './tabletData.js';
 import { TabletKeys } from './tabletKeys.js';
+import { Screens } from './screens.js';
 
 export { AGENT_PACKAGE };
 const INSTALL_TIMEOUT = 15 * 60_000; // includes the download by the tablet
 const INSTALLED_SHOWN = 10 * 60_000;
 
 /**
- * Keeps track of tablet connections and sends commands. Events: change, described (name or info is new), removed, frame, hello, applied, installFailed, installed, problem,
- * points (as sent by the tablet), location (one stored point: { at, lat, lon, accuracy }) and located (the stored points changed).
+ * Keeps track of tablet connections and sends commands. Events: change, described (name or info is new), removed, hello, applied, installFailed, installed, problem,
+ * points (as sent by the tablet), location (one stored point: { at, lat, lon, accuracy }) and located (the stored points changed),
+ * usage (as sent by the tablet) and used (the stored usage changed).
  */
 export class Devices extends EventEmitter {
-  constructor(store, enrollments) {
+  /** `taken` tells whether another organization on this server has a tablet with this id. */
+  constructor(store, enrollments, taken = () => false) {
     super();
+    this.taken = taken;
     this.setMaxListeners(30); // many parts of the server listen
     this.store = store;
     this.enrollments = enrollments;
@@ -32,7 +36,7 @@ export class Devices extends EventEmitter {
     this.resources = new Resources(store, this);
     this.messages = new Messages(store, this);
     this.conns = new Map(); // deviceId -> { ws, pending }
-    this.viewers = new Map(); // deviceId -> Set<ws>
+    this.screens = new Screens(this);
     this.installs = new Map(); // deviceId -> { at, msg, params, ok }
   }
 
@@ -106,7 +110,7 @@ export class Devices extends EventEmitter {
   }
 
   view(id) {
-    const { tokenHash, key, autoPin, queue = [], clientCerts, ...d } = this.get(id);
+    const { tokenHash, key, autoPin, queue = [], clientCerts, dataUse, ...d } = this.get(id);
     const latest = this.store.latest(AGENT_PACKAGE);
     const install = this.installs.get(id);
     const { config: base, from } = this.merged(d);
@@ -139,7 +143,8 @@ export class Devices extends EventEmitter {
     if (!e) throw new HttpError(401, 'Enrollment code is invalid, expired or already used');
     e.uses++;
     const suffix = e.maxUses > 1 ? ` ${e.uses}` : '';
-    const id = crypto.randomBytes(6).toString('hex');
+    let id;
+    do id = crypto.randomBytes(6).toString('hex'); while (Object.hasOwn(this.store.data.devices, id) || this.taken(id));
     const deviceToken = randomToken(32);
     const known = e.profileIds.filter((x) => this.store.data.profiles.some((p) => p.id === x));
     const d = {
@@ -181,7 +186,7 @@ export class Devices extends EventEmitter {
     ws.on('error', () => ws.terminate());
     ws.on('message', (data, isBinary) => {
       ws.isAlive = true;
-      if (isBinary) return this.emit('frame', id, data);
+      if (isBinary) return this.screens.frame(id, data);
       try {
         this.onMessage(id, conn, JSON.parse(data.toString()));
       } catch (e) {
@@ -198,7 +203,7 @@ export class Devices extends EventEmitter {
       }
     });
     this.pushConfig(id);
-    if (this.viewers.get(id)?.size) this.send(id, 'screen.start').catch(() => {});
+    this.screens.connected(id);
   }
 
   touch(id) {
@@ -234,6 +239,9 @@ export class Devices extends EventEmitter {
     } else if (m.type === 'location') {
       this.touch(id);
       return this.emit('points', id, m); // nothing of this shows in the view of the tablet
+    } else if (m.type === 'usage') {
+      this.touch(id);
+      return this.emit('usage', id, m); // the same
     } else return;
     this.touch(id);
     this.emit('change', id);
@@ -461,21 +469,6 @@ export class Devices extends EventEmitter {
       }
       throw e;
     }
-  }
-
-  watch(id, viewer) {
-    this.get(id);
-    const set = this.viewers.get(id) || new Set();
-    this.viewers.set(id, set);
-    set.add(viewer);
-    return this.send(id, 'screen.start');
-  }
-
-  unwatch(id, viewer) {
-    const set = this.viewers.get(id);
-    if (!set?.delete(viewer) || set.size) return;
-    this.viewers.delete(id);
-    this.cast(id, 'screen.stop', {});
   }
 
   /** After restoring a backup: let everyone connect again. */

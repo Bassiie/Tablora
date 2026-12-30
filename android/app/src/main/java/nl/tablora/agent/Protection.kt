@@ -4,7 +4,6 @@ import android.app.admin.DevicePolicyManager
 import android.app.admin.FactoryResetProtectionPolicy
 import android.content.Context
 import android.util.Log
-import org.json.JSONArray
 import org.json.JSONObject
 
 /** Factory reset protection, the texts that Android shows for the organization, and taking screenshots. */
@@ -14,7 +13,7 @@ object Protection {
 
     /** What Android refused; English templates with parameters, which the admin page translates. */
     @Synchronized
-    fun problems() = JSONArray(refused)
+    fun problems() = refused
 
     @Synchronized
     fun apply(ctx: Context) {

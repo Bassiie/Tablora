@@ -34,7 +34,9 @@ One server in Docker, one app on the tablets, no cloud and no accounts elsewhere
 - **Business wifi and certificates:** wifi with a user name or a client certificate (802.1X), and certificates for apps.
 - **Screen lock:** require a lock code, and lock the tablet or change the code from a distance.
 - **Factory reset protection:** after a reset through the recovery menu, only your Google accounts can set up the tablet.
-- **Remote control:** watch, operate and scroll the screen, share the clipboard, restart, and manage files. Cover the tablet with a black screen while you work.
+- **Mobile networks:** set the access point (APN) for tablets with a SIM card. If a tablet loses the server because of it, it goes back by itself.
+- **Remote control:** watch and operate the screen as smooth video, share the clipboard, restart, and manage files. Cover the tablet with a black screen while
+  you work. Video needs a permission once, over USB or from somebody at the tablet; without it you see separate images.
 
 **Keeping an eye on things**
 
@@ -42,6 +44,7 @@ One server in Docker, one app on the tablets, no cloud and no accounts elsewhere
 - **Authenticity:** the security hardware of a tablet proves that Android was not modified and the bootloader is locked. Without Google Play Services.
 - **Measurements:** choose which values of the tablets are saved and how often, such as the wifi signal or the output of a script, with charts and CSV.
 - **Reports:** tablets, availability and battery, apps, compliance and the log, per group and period, also as CSV.
+- **Data usage and screen time, if you want it:** per app and per day, and a monthly limit for mobile data that can send an alert or block it. Off by default.
 - **Lost mode:** lock a lost tablet with a message, a phone number and an alarm, or erase it.
 - **Location, if you want it:** the last position of a tablet and its history. Off by default, and only for users with permission.
 
@@ -52,6 +55,8 @@ One server in Docker, one app on the tablets, no cloud and no accounts elsewhere
 - **Home Assistant:** every tablet appears by itself as a device, through MQTT.
 - **Users:** roles and permissions per tablet or group, passkeys, two-factor authentication and encrypted backups. Log in with OpenID Connect if you like, such as Entra ID or Keycloak.
 - **API tokens:** let other systems read and control tablets, with only the permissions that they need.
+- **Several organizations on one server:** each with its own tablets, users, settings and backups.
+- **Two servers, if you like:** a second one follows the first and can take over, by hand or by itself.
 - **Languages:** English, Dutch, German, French and Spanish.
 
 | Control a tablet | Build profiles from modules |
@@ -194,7 +199,8 @@ Found a vulnerability? Please report it privately to the maintainer instead of o
 
 ## Limitations
 
-- Remote control gets about 3 images per second (a limit of Android) and carries no sound.
+- Remote control carries no sound. Without the permission for video it gets about 3 images per second (a limit of Android).
+- With two servers, one is in use at a time. If only the connection between them breaks, both can be active for a while; see the [guide](docs/guide.md).
 - Location only comes from what the tablet itself can measure; many wall tablets have no GPS.
 - The authenticity check needs security hardware that Google vouches for. An emulator or a very cheap tablet does not have it.
 - On tablets with the Google Play Store, Play Protect can block an update of the app until somebody at the tablet allows it. See the
