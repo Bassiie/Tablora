@@ -20,6 +20,9 @@ export function watchScreen(device, video, draw) {
   };
 }
 
+/** Another decoder starts, which needs a complete image. */
+export const watchAgain = () => send({ type: 'watch.again' });
+
 /** The video turned out not to work here. */
 export function imagesOnly() {
   if (!watching) return;

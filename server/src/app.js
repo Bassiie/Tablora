@@ -1335,6 +1335,7 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
           await devices.screens.watch(m.device, ws, m.video === true);
         } else if (m.type === 'unwatch') stop();
         else if (m.type === 'watch.seen') watching && devices.screens.seen(watching, ws, m.n);
+        else if (m.type === 'watch.again') watching && devices.screens.again(watching, ws);
         else if (m.type === 'watch.images') watching && devices.screens.imagesOnly(watching, ws);
         else if (watching && INPUTS.has(m.type) && can(user, watching, 'remote')) devices.cast(watching, m.type, m.args);
       } catch (e) {
