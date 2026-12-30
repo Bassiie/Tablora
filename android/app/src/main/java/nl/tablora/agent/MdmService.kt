@@ -69,6 +69,11 @@ class MdmService : Service() {
     private var backoffMs = 1000L
     private var ip = ""
     @Volatile private var watching = false
+    /** Everybody who watches can show video. */
+    private var videoWanted = false
+    /** Asked Android once since watching began, so it is not asked over and over when it refuses. */
+    private var videoAsked = false
+    private lateinit var video: ScreenVideo
     private var tts: TextToSpeech? = null
     private lateinit var cpuLock: PowerManager.WakeLock
     private lateinit var wifiLock: WifiManager.WifiLock
@@ -160,6 +165,7 @@ class MdmService : Service() {
         super.onCreate()
         instance = this
         presence = Presence(this, main)
+        video = ScreenVideo(this, main) { data -> open && socket?.send(data.toByteString()) == true }
         newClients()
         getSystemService(NotificationManager::class.java)
             .createNotificationChannel(NotificationChannel("mdm", getString(R.string.channel), NotificationManager.IMPORTANCE_LOW))
@@ -193,18 +199,19 @@ class MdmService : Service() {
         Messages.restore(this)
     }
 
-    /** The notification says so while the location is reported. */
-    fun foreground() {
+    /** The notification says so while the location is reported. Android requires a type of its own for as long as the screen can be recorded. */
+    fun foreground(projecting: Boolean = video.allowed) {
         val reporting = Locations.reporting
         val note = Notification.Builder(this, "mdm").setSmallIcon(R.drawable.ic_launcher).setContentTitle(getString(R.string.active))
             .setContentText(if (reporting) getString(R.string.location_active) else null).setOngoing(true).build()
+        val base = ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or if (projecting) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION else 0
         // Android refuses this type without the permission, and that must never stop the service.
         if (reporting && Locations.allowed(this)) try {
-            return startForeground(1, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
+            return startForeground(1, note, base or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
         } catch (e: Exception) {
             Log.w(TAG, "Android does not allow a service for the location: ${e.message}")
         }
-        startForeground(1, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        startForeground(1, note, base)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -220,6 +227,7 @@ class MdmService : Service() {
     override fun onDestroy() {
         instance = null
         presence.stop()
+        video.close()
         generation++
         main.removeCallbacksAndMessages(null)
         socket?.cancel()
@@ -360,6 +368,8 @@ class MdmService : Service() {
         val id = m.optString("id")
         val cmd = m.getString("cmd")
         val args = m.optJSONObject("args") ?: JSONObject()
+        // Many times per second, so without everything around a command.
+        if (cmd == "screen.ack") return video.confirmed(args.getInt("n"), args.optBoolean("slow"))
         val onMain = cmd !in BACKGROUND
         val task = Runnable {
             val reply = JSONObject().put("type", "result").put("id", id)
@@ -393,7 +403,7 @@ class MdmService : Service() {
                     ScheduleReceiver.schedule(this)
                     updateLocks()
                     motionTask.run()
-                    if (!Prefs.remoteEnabled) stopWatching()
+                    if (watching && Prefs.remoteEnabled) updateWatching() else stopWatching()
                     // Showing turns the screen on and leaves an allowed app, and the configuration also arrives after every reconnect.
                     val locked = getSystemService(ActivityManager::class.java).lockTaskModeState == ActivityManager.LOCK_TASK_MODE_LOCKED
                     val awake = getSystemService(PowerManager::class.java).isInteractive
@@ -462,10 +472,25 @@ class MdmService : Service() {
                 check(Prefs.remoteEnabled) { "The remote screen is turned off in the settings" }
                 wake()
                 watching = true
+                videoWanted = a.optBoolean("video")
+                videoAsked = false
+                video.retry()
                 startWatching()
                 if (Prefs.remoteNotice) Toast.makeText(this, R.string.being_watched, Toast.LENGTH_LONG).show()
             }
             "screen.stop" -> stopWatching()
+            // The same viewers, but another way or a complete image is needed.
+            "screen.mode" -> if (watching) {
+                videoWanted = a.optBoolean("video")
+                updateWatching()
+            }
+            "screen.video" -> {
+                notLost()
+                check(watching) { "Nobody is watching this tablet" }
+                check(Prefs.remoteVideo) { "Video is turned off in the settings" }
+                video.retry()
+                if (video.allowed) updateWatching() else { wake(); video.ask() }
+            }
             "clipboard.set" -> { clipboard(); Clipboard.set(this, a.getString("text")) }
             "screen.black" -> {
                 val on = a.getBoolean("on")
@@ -477,10 +502,10 @@ class MdmService : Service() {
                 check(remote != null || !on) { "The accessibility service is off on the tablet" }
                 remote?.setBlack(on)
             }
-            "input.tap", "input.path", "input.text", "input.key" -> if (watching) RemoteService.instance?.input(cmd, a)
+            "input.tap", "input.path", "input.down", "input.move", "input.up", "input.text", "input.key" -> if (watching && (!video.asking || a.optString("key") in LEAVE)) RemoteService.instance?.input(cmd, a)
             else -> error("Unknown command; update the app")
         }
-        if (!cmd.startsWith("input.")) stateSoon()
+        if (!cmd.startsWith("input.") && cmd != "screen.mode") stateSoon()
         return Unit
     }
 
@@ -626,12 +651,34 @@ class MdmService : Service() {
     }
 
     private fun startWatching() {
-        val remote = RemoteService.instance ?: error("The accessibility service is off on the tablet")
+        checkNotNull(RemoteService.instance) { "The accessibility service is off on the tablet" }
         Protection.screenshots(this)
+        updateWatching()
+    }
+
+    /** Video if everything for that is there, and separate images otherwise. Also starts again with a complete image. On the main thread. */
+    fun updateWatching() {
+        val remote = RemoteService.instance
+        if (!watching || remote == null) return
+        // Video shows what is on the screen, which is the cover while the screen is black.
+        val possible = videoWanted && Prefs.remoteVideo && !remote.isBlack && video.error.isEmpty()
+        if (possible && video.start()) return remote.stopImages()
+        video.pause()
         remote.startCapture { jpeg ->
             val s = socket
             open && s != null && s.queueSize() < 400_000 && s.send(jpeg.toByteString())
         }
+        if (possible && !videoAsked && video.granted) {
+            videoAsked = true
+            video.ask()
+        }
+    }
+
+    /** The answer of Android to [ScreenVideo.ask]. */
+    fun onRecording(code: Int, data: Intent?) {
+        video.answered(code, data)
+        if (watching) updateWatching() else video.stop()
+        stateSoon()
     }
 
     /** The clipboard belongs to the remote screen, so it is only available while someone is watching. */
@@ -643,6 +690,7 @@ class MdmService : Service() {
 
     private fun stopWatching() {
         watching = false
+        video.stop()
         RemoteService.instance?.stopCapture()
         Protection.screenshots(this)
     }
@@ -663,7 +711,7 @@ class MdmService : Service() {
         .put("files", Environment.isExternalStorageManager()).put("proximity", presence.hasSensor)
         .put("keyLevel", TabletKey.level).put("sdk", Build.VERSION.SDK_INT).put("patch", Build.VERSION.SECURITY_PATCH)
         .put("adb", Settings.Global.getInt(contentResolver, Settings.Global.ADB_ENABLED, 0) == 1)
-        .put("features", JSONArray(listOf("sync", "lost", "messages", "location", "appPolicy", "attestation", "network", "look", "clipboard", "scripts", "androidSettings", "pinLimit", "protection", "splitApks", "nestedSettings", "screenLock", "enterpriseWifi") + if (Build.VERSION.SDK_INT >= 34) listOf("blackScreen") else emptyList())).put("packages", packages())
+        .put("features", JSONArray(listOf("sync", "lost", "messages", "location", "appPolicy", "attestation", "network", "look", "clipboard", "scripts", "androidSettings", "pinLimit", "protection", "splitApks", "nestedSettings", "screenLock", "enterpriseWifi", "screenVideo", "liveTouch") + if (Build.VERSION.SDK_INT >= 34) listOf("blackScreen") else emptyList())).put("packages", packages())
 
     /** Version per app, without the apps that came with the tablet unless they are updated or required. */
     private fun packages() = JSONObject().also { o ->
@@ -699,6 +747,7 @@ class MdmService : Service() {
             .put("near", presence.near).put("proximityError", presence.error)
             .put("currentUrl", KioskActivity.instance?.currentUrl.orEmpty())
             .put("ip", ip).put("black", RemoteService.instance?.isBlack == true)
+            .put("video", video.way).put("videoError", video.error)
             .put("policyProblems", Protection.problems()).put("networkProblems", NetworkPolicy.problems()).put("networkTrial", NetworkPolicy.onTrial)
             .put("wifiRssi", wifi.rssi).put("wifiSpeed", wifi.linkSpeed).put("wifiFrequency", wifi.frequency)
             .put("storageFree", disk.availableBytes).put("storageTotal", disk.totalBytes)
@@ -726,6 +775,8 @@ class MdmService : Service() {
 
     companion object {
         private const val TAG = "Tablora"
+        /** Keys that make a question of Android go away. */
+        private val LEAVE = setOf("back", "home")
         private val BACKGROUND = setOf("sync", "diagnostics", "locate", "server", "apps.list", "apps.describe", "fs.list", "fs.mkdir", "fs.delete", "fs.rename", "fs.send", "fs.receive", "install", "attest", "clipboard.get", "script", "lock.code", "lock.clear")
         @Volatile var instance: MdmService? = null
 

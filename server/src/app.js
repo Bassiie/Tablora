@@ -48,7 +48,7 @@ const TRANSFER_MAX = 60 * 60 * 1000;
 const LINES = 300;
 const HTTPS_ONLY = 'This server only accepts tablets over https';
 const FORWARDED = ['x-forwarded-for', 'x-forwarded-proto', 'x-forwarded-host'];
-const INPUTS = new Set(['input.tap', 'input.path', 'input.key', 'input.text']);
+const INPUTS = new Set(['input.tap', 'input.path', 'input.down', 'input.move', 'input.up', 'input.key', 'input.text']);
 
 /** How a user wants to see the table of tablets: { columns: [names], sort: [name, 'asc' or 'desc'] or null }, or null for the standard. */
 const validGrid = (grid) => {
@@ -1181,7 +1181,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     uiClients.set(ws, { sid, userId });
     let watching = null;
     const stop = () => {
-      if (watching) devices.unwatch(watching, ws);
+      if (watching) devices.screens.unwatch(watching, ws);
       watching = null;
     };
     ws.on('error', () => ws.terminate());
@@ -1200,8 +1200,10 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
           if (!can(user, d.id, 'remote')) throw new HttpError(403, 'You do not have permission for the remote screen');
           store.audit(user.username, 'Opened remote screen', d.name);
           watching = m.device;
-          await devices.watch(m.device, ws);
+          await devices.screens.watch(m.device, ws, m.video === true);
         } else if (m.type === 'unwatch') stop();
+        else if (m.type === 'watch.seen') watching && devices.screens.seen(watching, ws, m.n);
+        else if (m.type === 'watch.images') watching && devices.screens.imagesOnly(watching, ws);
         else if (watching && INPUTS.has(m.type) && can(user, watching, 'remote')) devices.cast(watching, m.type, m.args);
       } catch (e) {
         if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ type: 'error', message: e.template || e.message, params: e.params }));
@@ -1231,12 +1233,6 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
   devices.on('removed', (id) => broadcast(() => ({ type: 'removed', id })));
   devices.on('rollouts', () => broadcast((u) => u.admin && { type: 'rollouts', rollouts: store.data.rollouts }));
   devices.on('workflows', () => broadcast((u) => u.admin && { type: 'workflows', workflows: workflows.view() }));
-  devices.on('frame', (id, frame) => {
-    for (const v of devices.viewers.get(id) || []) {
-      // Slow viewers skip images instead of falling behind.
-      if (v.readyState === v.OPEN && v.bufferedAmount < 500_000) v.send(frame, { binary: true });
-    }
-  });
   const beat = setInterval(() => {
     devices.heartbeat();
     kick((c) => !auth.user(c.sid));
