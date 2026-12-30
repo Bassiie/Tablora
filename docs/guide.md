@@ -203,7 +203,7 @@ Rollouts and workflows go on where they were. An alert can be sent twice.
 
 - All settings of the app are in the web UI. A **profile** applies to several tablets; settings can differ per tablet.
 - A tablet can have **several profiles**, for example one for wifi, one for the kiosk and one for extra apps. If two profiles set the same thing, the highest one in the list of the tablet wins. Lists
-  (apps, websites, permissions and settings of apps, Android settings, files, wifi networks, certificates, scripts) are added together. Profiles that contradict each other, such as installing
+  (apps, websites, permissions and settings of apps, Android settings, files, wifi networks, APNs, certificates, scripts) are added together. Profiles that contradict each other, such as installing
   and removing the same app, are refused.
 - A profile consists of **modules**, such as Browser, Kiosk or Wifi networks. A new profile is empty: choose **Add module** for every part that it
   has to take care of. You can search there for a module or for a single setting. A field that you leave empty is not part of the profile, so the other
@@ -545,6 +545,31 @@ The tablet tries out every change in these settings, also turning something off:
 - All network settings are tried and put back together. The [restrictions](#restrictions) are not part of this.
 - What breaks after the trial, for example because the VPN server changes, is not undone.
 - Giving up Device Owner clears all these settings.
+
+## Mobile networks (APN)
+
+An APN tells the modem how to reach the network of the provider. Android knows those of most providers, so you only need this for a private APN, a SIM card for
+devices, or a small provider. Add the module **Mobile networks (APN)** to a profile and fill in what the provider gave you.
+
+- **MCC and MNC** together are the first 5 or 6 digits of the number of the SIM card (IMSI). An APN is only used with a SIM card that has them, so one profile can
+  hold APNs for several providers. With two SIM cards, the one for mobile data counts.
+- **Android uses only these and no others** as soon as there is one for the SIM card. So add everything that the provider needs, for example one for MMS too. For calls
+  over the mobile network (VoLTE) that can be one for IMS. The server refuses a list without an APN for internet. With a SIM card that none of them is for, Android uses its own again.
+- **Passwords** are treated like those of wifi: never shown again, leave the field empty to keep one, and included in backups. They are only encrypted on their way to the tablet over https.
+- **Changing something** interrupts mobile data for a moment. The tablet compares, so saving a profile without a change in an APN does nothing.
+- The page of the tablet shows under **APNs** what it does with them. If Android refuses one, compliance shows which.
+- A tablet without a mobile network ignores them and says **Not applicable**. That is no problem for compliance.
+- Giving up Device Owner removes them, and Android then uses its own.
+
+### If an APN cuts off the tablet
+
+As with the [network settings](#if-a-network-setting-cuts-off-the-tablet), every change is tried out first, also removing an APN:
+
+- If the tablet reaches the server over mobile data for a minute, the change is final.
+- If mobile data does not work for about 3 minutes, the previous APNs come back. Once the server can be reached again, there is a second attempt. If that fails too, the
+  tablet refuses these APNs until you change them, and compliance shows it.
+- **Over wifi nothing can be tried out.** The trial then waits until the tablet is without wifi, even if that takes weeks. Time with mobile data turned off or in airplane mode does not count, and time without coverage only for a tenth.
+- If the tablet never reached this server over mobile data before, for example because the server is only on your own network, a working internet connection is enough.
 
 ## Lost or stolen tablet
 

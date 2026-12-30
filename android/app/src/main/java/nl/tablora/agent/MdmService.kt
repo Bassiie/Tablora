@@ -154,7 +154,10 @@ class MdmService : Service() {
     private val networkEvents = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
             main.post { if (!open) { backoffMs = 1000; reconnect(0) } }
+            Apn.follow(this@MdmService)
         }
+
+        override fun onLost(network: Network) = Apn.follow(this@MdmService)
 
         override fun onLinkPropertiesChanged(network: Network, lp: LinkProperties) {
             ip = lp.linkAddresses.map { it.address }.firstOrNull { it is Inet4Address }?.hostAddress.orEmpty()
@@ -301,6 +304,7 @@ class MdmService : Service() {
                 sendReceipts()
                 sendLocations()
                 Usage.connected()
+                Apn.connected()
                 KioskActivity.refresh()
             }
 
@@ -724,7 +728,7 @@ class MdmService : Service() {
         .put("keyLevel", TabletKey.level).put("sdk", Build.VERSION.SDK_INT).put("patch", Build.VERSION.SECURITY_PATCH)
         .put("usageAccess", Usage.allowed(this))
         .put("adb", Settings.Global.getInt(contentResolver, Settings.Global.ADB_ENABLED, 0) == 1)
-        .put("features", JSONArray(listOf("sync", "lost", "messages", "location", "appPolicy", "attestation", "network", "look", "clipboard", "scripts", "androidSettings", "pinLimit", "protection", "splitApks", "nestedSettings", "screenLock", "enterpriseWifi", "screenVideo", "usage", "liveTouch") + if (Build.VERSION.SDK_INT >= 34) listOf("blackScreen") else emptyList())).put("packages", packages())
+        .put("features", JSONArray(listOf("sync", "lost", "messages", "location", "appPolicy", "attestation", "network", "look", "clipboard", "scripts", "androidSettings", "pinLimit", "protection", "splitApks", "nestedSettings", "screenLock", "enterpriseWifi", "screenVideo", "usage", "apn", "liveTouch") + if (Build.VERSION.SDK_INT >= 34) listOf("blackScreen") else emptyList())).put("packages", packages())
 
     /** Version per app, without the apps that came with the tablet unless they are updated or required. */
     private fun packages() = JSONObject().also { o ->
@@ -761,7 +765,7 @@ class MdmService : Service() {
             .put("currentUrl", KioskActivity.instance?.currentUrl.orEmpty())
             .put("ip", ip).put("black", RemoteService.instance?.isBlack == true)
             .put("video", video.way).put("videoError", video.error)
-            .put("policyProblems", JSONArray(Protection.problems() + Usage.problems())).put("networkProblems", NetworkPolicy.problems()).put("networkTrial", NetworkPolicy.onTrial)
+            .put("policyProblems", JSONArray(Protection.problems() + Usage.problems() + Apn.problems())).put("apn", Apn.status).put("networkProblems", NetworkPolicy.problems()).put("networkTrial", NetworkPolicy.onTrial)
             .put("wifiRssi", wifi.rssi).put("wifiSpeed", wifi.linkSpeed).put("wifiFrequency", wifi.frequency)
             .put("storageFree", disk.availableBytes).put("storageTotal", disk.totalBytes)
             .put("ramFree", ram.availMem).put("ramTotal", ram.totalMem)

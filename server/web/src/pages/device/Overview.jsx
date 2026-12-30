@@ -20,6 +20,12 @@ const loginKey = (d) => {
   return `${t(KEYS[d.info.keyLevel] || KEYS.software)} (${why})`;
 };
 
+/** What the tablet does with the APNs of its profiles. */
+const APN = {
+  active: msg('In use'), trial: msg('Being tried out'), waiting: msg('Set, will be tried out as soon as the tablet uses mobile data'), otherSim: msg('Not in use: there is none for this SIM card'),
+  noTelephony: msg('Not applicable: this tablet has no mobile network'), failed: msg('Refused, the previous ones are in use'),
+};
+
 function Status({ d }) {
   const s = d.state, i = d.info;
   const yes = (v) => (v ? t('Yes') : t('No'));
@@ -37,6 +43,7 @@ function Status({ d }) {
     [t('Wrong PIN attempts'), s.pinFails && `${s.pinFails}${s.pinBlockedUntil > Date.now() ? `, ${t('blocked until {time}', { time: when(s.pinBlockedUntil) })}` : ''}`],
     [t('Page'), s.currentUrl], [t('IP address'), s.ip], [t('Wifi'), s.wifiRssi > -127 && s.wifiRssi && `${s.wifiRssi} dBm`],
     [t('Network settings'), s.networkTrial && t('Being tried out')],
+    [t('APNs'), Object.hasOwn(APN, s.apn) && t(APN[s.apn])],
     [t('Free storage'), free(s.storageFree, s.storageTotal)], [t('Free memory'), free(s.ramFree, s.ramTotal)],
     [t('Device'), `${i.manufacturer || ''} ${i.model || ''}`.trim()], [t('Android'), i.android], [t('Security patch'), i.patch],
     [t('Android update'), s.pendingUpdate && t('Waiting since {time}', { time: when(s.pendingUpdate) })],

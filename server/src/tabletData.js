@@ -24,7 +24,7 @@ const INFO = new Map([
 /** Whether the tablet can send its screen as video, or what is missing. */
 const VIDEO = new Set(['ready', 'permission', 'asking', 'refused', 'failed', 'off']);
 const STATE = new Map([
-  ...kinds(text, 'motionError proximityError currentUrl ip videoError'),
+  ...kinds(text, 'motionError proximityError currentUrl ip videoError apn'),
   ...kinds(number, 'battery batteryTemp batteryVoltage brightness volume lostAt relockAt wifiRssi wifiSpeed wifiFrequency storageFree storageTotal ramFree ramTotal pendingUpdate uptime pinFails pinBlockedUntil'),
   ...kinds(bool, 'charging screen locked lostAlarm unlocked unlockedRemotely setupDone motion near black networkTrial lockSecure lockSufficient lockToken'),
   ['video', (v) => (VIDEO.has(v) ? v : undefined)],
