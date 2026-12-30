@@ -485,6 +485,24 @@ The buttons above the screen are those of Android: back, home and recent apps. T
 - **Screen on** and **Screen off**.
 - **Black screen**, see below.
 
+### Smooth video
+
+Without anything else you see about 3 separate images per second. With a permission of Android for recording the screen, the tablet sends smooth video
+instead. The line above the screen tells which of the two you see, and why.
+
+- **Once, over USB:** `adb shell appops set nl.tablora.agent PROJECT_MEDIA allow`. Nobody at the tablet has to approve anything after that, also not
+  after a restart or an update of the app. `scripts/provision.ps1` does this by itself; for a tablet that you set up with a QR code or before this
+  existed, run the command once and open the Screen tab again.
+- **Without USB:** choose **Ask at the tablet**. Android then asks for permission on the tablet, and somebody there has to approve it. You cannot do that from
+  a distance; the back key cancels the question. The approval stays valid when you leave the tab, and Android keeps showing on the tablet that the screen
+  is being shared. It ends when the tablet locks or restarts, when the app is updated, or when somebody stops it on the tablet.
+- **Your browser** has to support it, which recent versions of Chrome, Edge, Firefox and Safari do on a computer, and the page has to be open over https.
+  If several people watch, everybody gets separate images as soon as one of them has a browser without video.
+- **A slow connection** gets a lower quality by itself, and skips ahead instead of falling behind. Set a maximum under Remote management, or turn the video off
+  there. A screen without changes uses almost no data.
+- **Protected windows**, such as those of a bank or the page to choose a lock code, stay black. Since Android 15, notifications and other parts that Android
+  finds sensitive can also be hidden while there is video. Turn the video off if you need to see those.
+
 **Black screen** covers the tablet while you work, so nobody there sees what you do or gets in the way. The tablet then only shows that an administrator is
 working on it, and does not react to touch. Its power and volume buttons keep working. You still see the apps, but without the wallpaper, and only a
 dialog itself instead of also what is behind it.
@@ -492,6 +510,7 @@ dialog itself instead of also what is behind it.
 - It ends by itself when nobody has the Screen tab open, when the connection is lost, after 15 minutes without input from you, and when lost mode begins.
 - It needs Android 14 or newer. Older versions cannot show you what is behind it.
 - It is a screen cover, not a lock: a restart of the tablet ends it.
+- You see separate images as long as it is on, because video would only show the cover.
 
 **Clipboard**, below the screen, puts a text on the clipboard of the tablet or fetches the text that is on it. This is off by default, because people often copy
 passwords and private texts. Turn it on in the profile or the tablet, under Remote management.
