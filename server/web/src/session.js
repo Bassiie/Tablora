@@ -3,21 +3,28 @@ import { LANGUAGES, setLanguage, t } from './i18n.js';
 import { getState, setDb, setState, toast } from './store.js';
 
 let socket = null;
-let watching = null; // tablet of which the remote screen is open
+let watching = null; // { device, video }: the tablet of which the remote screen is open
 let onFrame = null;
 
 export const send = (m) => socket?.readyState === WebSocket.OPEN && socket.send(JSON.stringify(m));
 
-/** Shows the screen of a tablet; `draw` gets every image. Returns a function that stops it. */
-export function watchScreen(device, draw) {
-  watching = device;
+/** Shows the screen of a tablet; `draw` gets everything it sends, which is only video if this browser can show it. Returns a function that stops it. */
+export function watchScreen(device, video, draw) {
+  watching = { device, video };
   onFrame = draw;
-  send({ type: 'watch', device });
+  send({ type: 'watch', ...watching });
   return () => {
     if (onFrame !== draw) return;
     watching = onFrame = null;
     send({ type: 'unwatch' });
   };
+}
+
+/** The video turned out not to work here. */
+export function imagesOnly() {
+  if (!watching) return;
+  watching.video = false;
+  send({ type: 'watch.images' });
 }
 
 function receive(m) {
@@ -36,7 +43,7 @@ function connect() {
   const sock = new WebSocket(`${window.location.origin.replace(/^http/, 'ws')}/api/ws`);
   socket = sock;
   sock.binaryType = 'arraybuffer';
-  sock.onopen = () => watching && send({ type: 'watch', device: watching });
+  sock.onopen = () => watching && send({ type: 'watch', ...watching });
   sock.onmessage = (e) => (typeof e.data === 'string' ? receive(JSON.parse(e.data)) : onFrame?.(e.data));
   sock.onclose = () => { if (socket === sock) setTimeout(again, 1500); };
 }
