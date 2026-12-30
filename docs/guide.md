@@ -126,6 +126,42 @@ Choose **By rules** on the page of a group. Tablets then join and leave by thems
   enrolled. The tablet then gets the profiles of the group, with for example wifi passwords, and the users and API tokens with access to the group get access to the tablet. Choose tablets by
   hand where that matters. Users who are not administrators cannot give a tablet a name with which it would change groups. Users who may install apps can influence a rule about an app.
 
+## Logging in through a provider
+
+Users can log in with an account that they already have, at Entra ID, Keycloak, Authentik, Authelia, Google or another provider with OpenID Connect. Set it up under
+**Settings > Log in through a provider**. Everything that is needed at the provider is on that page.
+
+- **What you need:** the https address of this server under **Settings > Address and certificate**, because the browser comes back to
+  `https://<address>/api/login/oidc/callback`. Logging in this way only works on that address. If the address changes, change the redirect URI at the provider too; the links with accounts stay.
+- **Certificate of the provider:** the server has to trust it. For a certificate of your own authority, mount the file in the container and set `NODE_EXTRA_CA_CERTS` to its path.
+- **Linking:** a user logs in with the password and chooses **Link account** under their user name. An account is recognized by its fixed ID at the provider (`sub`), never by name or
+  e-mail address, so nobody gets in by choosing the same name. Whoever manages the provider can log in as every linked user.
+- **Creating users automatically** is off by default. With it on, somebody without a user gets one if a rule fits: a value of a claim, such as a group, gives a role and tablets. The first
+  rule that fits counts. Such a user has no password. The rules are applied again at every login, and without a rule that fits there is no access any more. They never make somebody an
+  administrator: give the user a password first, and then make them one by hand. From then on the rules no longer apply to that user. Somebody whom you delete comes back at the next login as long as a rule fits, so also remove
+  the group at the provider.
+- **Password:** administrators can always log in with their password as well, also when the provider does not work. For other linked users you can turn that off, together with their passkeys.
+- **Two-factor authentication** of Tablora is not asked when logging in through the provider, also if it is mandatory here. Make it mandatory at the provider. It is still asked
+  after the password.
+- **Confirming:** users without a password confirm by logging in again at the provider, in a new window. The provider has to tell when that happened (`auth_time`); otherwise Tablora refuses it.
+- **Logging out** ends the login on Tablora, not at the provider. A login through the provider ends after 12 hours. Until then somebody who is blocked at the provider stays logged in;
+  delete the user to end that right away.
+- Failed logins are in the log with the reason, and count for the limits and the alert.
+
+**Entra ID:** make an **App registration** for accounts in your own organization only, with the redirect URI as type **Web**, and a client secret under **Certificates & secrets**. The issuer is
+`https://login.microsoftonline.com/<tenant ID>/v2.0`; addresses with `common`, `organizations` or `consumers` let in everybody and are refused. For automatic users, add a **groups claim** under
+**Token configuration** and use the object IDs of the groups in the rules, or make app roles and use the claim `roles`. With very many groups Entra leaves them out; app roles
+do not have that problem. Add the optional claim `auth_time` to the ID token for confirming. The secret expires, so write down when. Another registration gives other IDs, and then
+everybody has to link again.
+
+**Authentik:** make a provider of the type **OAuth2/OpenID**, confidential, with the redirect URI (strict) and a **signing key**; without that key it signs with the shared secret, which Tablora refuses.
+The issuer is `https://<authentik>/application/o/<slug>/`, with the slash at the end. The claim `groups` holds the names of the groups and is part of the scope `profile`.
+
+**Keycloak:** make a client with **Client authentication** on. The issuer is `https://<keycloak>/realms/<realm>`. Groups need a mapper of the type **Group Membership** with the claim
+name `groups`; with **Full group path** on, the value is `/helpdesk`.
+
+**Google** does not send groups. Use the claim `hd` for the domain of your organization. Google cannot be used for confirming, so give users who need that a password.
+
 ## The table of tablets
 
 The **Tablets** page is a table. Click a tablet to open it, or the head of a column to sort. The buttons at the top right choose the columns, filter, search and

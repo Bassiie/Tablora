@@ -1,4 +1,4 @@
-import { api, reload } from './api.js';
+import { CONFIRM, api, reload } from './api.js';
 import { LANGUAGES, setLanguage, t } from './i18n.js';
 import { getState, setDb, setState, toast } from './store.js';
 
@@ -69,10 +69,37 @@ export async function chooseLanguage(code) {
   }
 }
 
+/**
+ * Back from the OpenID Connect provider. The server tells once how it went; nothing of that is in the address, which anybody can make.
+ * Confirming happens in a window of its own, which tells the first one.
+ */
+async function fromProvider() {
+  const { purpose, error } = await api('GET', 'login/oidc/result');
+  if (purpose === 'confirm') {
+    const channel = new BroadcastChannel(CONFIRM);
+    channel.postMessage({ error });
+    channel.close();
+    window.close();
+    if (!error) toast(t('Confirmed. You can close this window.'), 'success');
+  }
+  window.history.replaceState(null, '', (purpose === 'link' && '#/account') || (!error && sessionStorage.getItem('back')) || '#/');
+  sessionStorage.removeItem('back');
+  if (error) toast(t(error.msg, error.params), 'error');
+  else if (purpose === 'link') toast(t('The account is linked'), 'success');
+}
+
+/** Opens the page of the provider. */
+export async function toProvider(from) {
+  const { url } = await api('POST', from);
+  if (from === 'login/oidc') sessionStorage.setItem('back', window.location.hash);
+  window.location.assign(url);
+}
+
 /** Decides what to show first: the setup of a new server, the login page or the app. */
 export async function boot() {
   const known = localStorage.getItem('language');
   await setLanguage(Object.hasOwn(LANGUAGES, known) ? known : 'en');
+  if (window.location.hash === '#/oidc') await fromProvider().catch(() => {});
   const { needed, allowed } = await api('GET', 'setup').catch(() => ({}));
   if (needed) return setState({ phase: 'setup', setupAllowed: allowed });
   await start().catch(() => getState().db || setState({ phase: 'login' }));

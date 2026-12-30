@@ -6,6 +6,7 @@ import { api, reload } from '../api.js';
 import { DataTable, Dim, Field, Form, IconAction, Note, RunButton, Section, Submit, useVersion } from '../components/ui.jsx';
 import { t, when } from '../i18n.js';
 import { canPasskey, createPasskey } from '../passkey.js';
+import { useDb } from '../store.js';
 
 /** Name of a browser and a system, from what the browser says about itself. */
 export function browserName(agent = '') {
@@ -55,6 +56,7 @@ function PasskeyList({ list, change, set }) {
 
 /** The browsers and passkeys of the user. */
 export function Security() {
+  const { me } = useDb();
   const [s, setS] = useState(null);
   const [error, setError] = useState('');
   useEffect(() => { api('GET', 'me/security').then(setS, (e) => setError(e.message)); }, []);
@@ -62,7 +64,7 @@ export function Security() {
   const change = async (method, url) => setS(await api(method, url));
   return (
     <>
-      <PasskeyList list={s.passkeys} change={change} set={setS} />
+      {me.hasPassword && <PasskeyList list={s.passkeys} change={change} set={setS} />}
       <Sessions list={s.sessions} change={change} />
     </>
   );
