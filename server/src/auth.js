@@ -93,12 +93,13 @@ export const permissionsOf = (user, roles) => (user.role ? roles.find((r) => r.i
 export class Auth {
   constructor(store) {
     this.store = store;
-    this.sessions = new Map(); // sid -> { userId, exp, id, at, seenAt, provenAt, ip, agent }
+    this.sessions = new Map(); // sid -> { userId, exp, id, at, seenAt, provenAt, ip, agent, provider }
     this.passkeys = new Passkeys(this);
     this.byAddress = new Limiter(8, 5);
     // An address can be changed or forged, a user name cannot.
     this.byUser = new Limiter(20, 15);
-    this.onFail = () => {}; // (user, ip, last) after a failed login; `last` if the next attempt is refused
+    this.onFail = () => {}; // (user, ip, last, why) after a failed login; `last` if the next attempt is refused, `why` only from Oidc
+    this.mustUseProvider = () => false; // set by Oidc
     this.pending = new Map(); // userId -> 2FA secret that is not confirmed yet
   }
 
@@ -136,6 +137,7 @@ export class Auth {
       Object.assign(user, { password, admin: true });
       delete user.totp; // also the way back when the phone is lost
       delete user.passkeys;
+      delete user.oidc;
       this.store.audit(username, 'Password reset on the server');
       this.store.flush();
     }
@@ -177,8 +179,8 @@ export class Auth {
     return this.once(() => this.create({ username, password, admin: true, devices: 'all' }));
   }
 
-  view({ password, totp, passkeys = [], ...u }) {
-    return { ...u, permissions: permissionsOf(u, this.roles), twofa: !!totp, passkeys: [...new Set(passkeys.map((p) => p.site))] };
+  view({ password, totp, passkeys = [], oidc, ...u }) {
+    return { ...u, hasPassword: !!password, ...(oidc && { provider: oidc.name }), permissions: permissionsOf(u, this.roles), twofa: !!totp, passkeys: [...new Set(passkeys.map((p) => p.site))] };
   }
 
   /**
@@ -193,7 +195,7 @@ export class Auth {
   async login(ip, username, password, code, known) {
     const name = String(username).trim().toLowerCase().slice(0, 100);
     const user = this.users.find((u) => u.username === name);
-    const account = user && known && safeEqual(known, this.knownBrowser(user)) ? `known ${user.id}` : `name ${name}`;
+    const account = user?.password && known && safeEqual(known, this.knownBrowser(user)) ? `known ${user.id}` : `name ${name}`;
     this.byUser.check(account);
     const last = [this.byAddress.hit(ip), this.byUser.hit(account)].some(Boolean);
     const refuse = (message, extra) => {
@@ -202,6 +204,7 @@ export class Auth {
     };
     const { ok, better } = await verify(String(password ?? '').slice(0, 200), user?.password || this.dummy);
     if (!user || !ok) throw refuse('Incorrect user name or password');
+    this.checkLocal(user);
     if (user.totp) {
       if (!code) throw new HttpError(401, 'Enter the code from your authenticator app', { needCode: true });
       if (!this.checkCode(user, code)) throw refuse('The code is incorrect or was already used', { needCode: true });
@@ -225,15 +228,21 @@ export class Auth {
       this.onFail(this.passkeys.find(credential?.id)?.user, ip, last);
       throw e;
     }
+    this.checkLocal(user);
     this.byAddress.clear(ip);
     return this.session(user);
   }
 
-  session(user) {
+  checkLocal(user) {
+    if (this.mustUseProvider(user)) throw new HttpError(403, 'You can only log in through the provider');
+  }
+
+  /** `provider`: logged in through OpenID Connect, which then takes care of two-factor authentication. */
+  session(user, { provider, maxAge = SESSION_MS, provenAt = Date.now() } = {}) {
     const sid = randomToken(32);
     const now = Date.now();
-    this.sessions.set(sid, { userId: user.id, exp: now + SESSION_MS, provenAt: now, id: randomToken(9), at: now, seenAt: now });
-    return { sid, user, maxAge: SESSION_MS };
+    this.sessions.set(sid, { userId: user.id, exp: now + maxAge, provenAt, id: randomToken(9), at: now, seenAt: now, provider });
+    return { sid, user, maxAge };
   }
 
   /** From where a session is used, for the list on the page of the user. */
@@ -281,7 +290,7 @@ export class Auth {
   }
 
   async matches(user, password) {
-    return (await verify(String(password ?? '').slice(0, 200), user.password)).ok;
+    return !!user.password && (await verify(String(password ?? '').slice(0, 200), user.password)).ok;
   }
 
   /** Somebody with a session must not be able to keep guessing the password. */
@@ -384,8 +393,8 @@ export class Auth {
 
   removeRole(id) {
     const r = this.getRole(id);
-    const users = this.users.filter((u) => u.role === id);
-    if (users.length) throw new HttpError(409, 'Still in use by {names}', { params: { names: users.map((u) => u.username).join(', ') } });
+    const users = [...this.users, ...this.store.data.tokens].filter((u) => u.role === id);
+    if (users.length) throw new HttpError(409, 'Still in use by {names}', { params: { names: users.map((u) => u.username || u.name).join(', ') } });
     this.store.data.roles = this.roles.filter((x) => x !== r);
     this.store.flush();
     return r;
@@ -439,6 +448,9 @@ export class Auth {
     const patch = this.fields(body);
     const password = body.password ? await this.newPassword(body.password) : null;
     if (patch.admin === false) this.guardLastAdmin(user);
+    // Administrators must be able to log in when the provider does not work.
+    if (patch.admin && !user.password && !password) throw new HttpError(409, 'Give this user a password first. Administrators have to be able to log in without the provider');
+    if (body.unlink === true) this.unlink(user, null, password || user.password);
     Object.assign(user, patch, password && { password });
     if (body.reset2fa === true) {
       delete user.totp;
@@ -447,6 +459,14 @@ export class Auth {
     if (password || body.reset2fa === true) this.endSessions(id);
     this.store.flush();
     return user;
+  }
+
+  /** Removes the link with the account at the provider, and the logins through it except the session `keep`. */
+  unlink(user, keep, password = user.password) {
+    if (!password) throw new HttpError(409, 'Without a password this user could no longer log in. Set a password first, or delete the user');
+    delete user.oidc;
+    for (const [sid, s] of this.sessions) if (s.provider && s.userId === user.id && sid !== keep) this.sessions.delete(sid);
+    this.store.flush();
   }
 
   remove(id) {

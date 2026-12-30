@@ -55,6 +55,7 @@ function Head({ d }) {
       {up && !d.info.deviceOwner && <Note severity="warning">{t('The app is not Device Owner. Kiosk mode and silent updates do not fully work now.')}</Note>}
       {up && !d.info.remote && <Note severity="warning">{t('The accessibility service is off, so the remote screen does not work. Turn it on in the Android settings under Accessibility, or from the admin menu after unlocking.')}</Note>}
       {up && d.state.setupDone === false && <Note severity="warning">{t('Permissions still have to be granted on the tablet. Kiosk mode starts after that.')}</Note>}
+      {d.config?.kiosk && d.state.lockSecure && <Note severity="warning">{t('This kiosk tablet has a lock code. After a restart it is unreachable until somebody enters the code, so remove it from the tablet.')}</Note>}
       {up && d.state.unlocked && (
         <Note severity="warning" action={config && <NoteButton ok={t('Locked')} onRun={() => act(d.id, 'relock')}>{t('Lock again')}</NoteButton>}>
           {d.state.unlockedRemotely ? t('The kiosk was unlocked remotely.') : t('The kiosk was unlocked on the tablet with the PIN.')}

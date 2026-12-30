@@ -99,7 +99,7 @@ test('two-factor authentication', async () => {
   const { recovery } = await (await s.api('POST', 'me/2fa/finish', { code: totp(secret, stepNow()) })).json();
   assert.equal(recovery.length, 10);
   const o = await (await s.api('GET', 'overview')).text();
-  assert.ok(!o.includes(secret) && !o.includes('recovery') && JSON.parse(o).me.twofa);
+  assert.ok(!o.includes(secret) && !o.includes('"recovery"') && !recovery.some((x) => o.includes(x)) && JSON.parse(o).me.twofa);
 
   const no = await s.login();
   assert.equal(no.status, 401);

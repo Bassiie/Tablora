@@ -140,18 +140,24 @@ object TabletKey {
     private fun sealToken() {
         if (!Prefs.tokenPlain) return
         try {
-            val key = keys.getKey(SEAL, null) as SecretKey? ?: KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, STORE).run {
-                init(KeyGenParameterSpec.Builder(SEAL, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
-                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build())
-                generateKey()
-            }
             val token = Prefs.deviceToken
-            val sealed = Cipher.getInstance("AES/GCM/NoPadding").run { init(Cipher.ENCRYPT_MODE, key); "${encode(iv)}.${encode(doFinal(token.toByteArray()))}" }
+            val sealed = seal(token)
             check(open(sealed) == token) { "The token cannot be read back" }
             Prefs.sealToken(sealed)
         } catch (e: Exception) {
             Log.w(TAG, "The token could not be encrypted", e)
         }
+    }
+
+    /** Encrypts a secret with a key that cannot leave the hardware. */
+    @Synchronized
+    fun seal(text: String): String {
+        val key = keys.getKey(SEAL, null) as SecretKey? ?: KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, STORE).run {
+            init(KeyGenParameterSpec.Builder(SEAL, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build())
+            generateKey()
+        }
+        return Cipher.getInstance("AES/GCM/NoPadding").run { init(Cipher.ENCRYPT_MODE, key); "${encode(iv)}.${encode(doFinal(text.toByteArray()))}" }
     }
 
     fun open(sealed: String): String {

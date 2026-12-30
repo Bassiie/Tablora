@@ -93,9 +93,9 @@ forged afterwards, so recording them now is of no use.
 - **Groups** bring tablets together, for example per floor. A tablet can be in several. Under Tablets you can filter by group and then select
   everything that is shown. A user can get access to a group instead of separate tablets: access then follows the tablets that are put
   into the group or taken out of it, right away. That is why only administrators change groups. Settings come
-  from profiles, which can be assigned to a group.
+  from profiles, which can be assigned to a group. A group can also [fill itself](#groups-that-fill-themselves).
 - **Confirming:** ten minutes after logging in, the server asks for your password again (or a code from your authenticator app, or your passkey) for erasing a tablet,
-  scripts, workflows, profiles, uploading apps, enrollment codes, moving a tablet, backups, users and the settings of the server. So an open browser is not enough to do the most harm.
+  scripts, workflows, profiles, uploading apps, enrollment codes, moving a tablet, backups, users, [API tokens](#api-for-other-systems) and the settings of the server. So an open browser is not enough to do the most harm.
 - **Failed logins** are in the log, and too many of them give an alert. After 8 failures an address has to wait for 5 minutes, and after 20 failures a
   user name for 15 minutes, wherever they come from. Somebody who keeps guessing does not lock you out of a browser in which you logged in before.
 - **Passkeys:** under your user name, **Account**, you can add a passkey, on a phone, a computer or a security key. You then log in with a fingerprint, face or PIN instead of your password
@@ -108,6 +108,59 @@ forged afterwards, so recording them now is of no use.
   names in Home Assistant is set under Settings. Texts on the tablet itself follow the language of Android.
   The texts are in `server/public/i18n/`; the English text is the key. A new file there needs an entry in `LANGUAGES` in
   `web/src/i18n.js`.
+
+## Groups that fill themselves
+
+Choose **By rules** on the page of a group. Tablets then join and leave by themselves, and with that get or lose the profiles, workflows, areas and so on of the group.
+
+- **Rules** are about the model, the manufacturer, the name in Tablora, the version of Android, the age of the security patch, the version of the MDM app or an installed
+  app. Choose whether all rules have to fit, or at least one. While you edit, you see which tablets fit now.
+- **Versions:** "is 8" also fits 8.1. A tablet that did not report something yet does not fit. There is no "is not".
+- **When:** after a tablet connects or reports something new, after renaming it, after changing the rules, and every minute for the age of the security patch. An offline
+  tablet keeps the last known values, and gets its other settings once it connects. A tablet only gets its settings again if its profiles really change.
+- **By hand** you cannot add or take out tablets, and an enrollment code cannot contain such a group. If you change the group back to one by hand, it keeps the tablets that it has.
+- **Installed app:** apps that came with the tablet only count if they were updated or are in a profile, as under [Reports](#reports).
+- **If profiles contradict each other** on a tablet that joins or leaves, that tablet stays as it was for that group. The Groups page and the log show why, and it is tried again every minute.
+- **Going in and out:** a profile of the group can change what a rule is about, for example by removing the app. After joining 5 times within an hour, the tablet stays out for a while.
+- **Be careful with access and secrets.** The rules rely on what a tablet says about itself, and somebody who controls a tablet can change that, also its name when it is
+  enrolled. The tablet then gets the profiles of the group, with for example wifi passwords, and the users and API tokens with access to the group get access to the tablet. Choose tablets by
+  hand where that matters. Users who are not administrators cannot give a tablet a name with which it would change groups. Users who may install apps can influence a rule about an app.
+
+## Logging in through a provider
+
+Users can log in with an account that they already have, at Entra ID, Keycloak, Authentik, Authelia, Google or another provider with OpenID Connect. Set it up under
+**Settings > Log in through a provider**. Everything that is needed at the provider is on that page.
+
+- **What you need:** the https address of this server under **Settings > Address and certificate**, because the browser comes back to
+  `https://<address>/api/login/oidc/callback`. Logging in this way only works on that address. If the address changes, change the redirect URI at the provider too; the links with accounts stay.
+- **Certificate of the provider:** the server has to trust it. For a certificate of your own authority, mount the file in the container and set `NODE_EXTRA_CA_CERTS` to its path.
+- **Linking:** a user logs in with the password and chooses **Link account** under their user name. An account is recognized by its fixed ID at the provider (`sub`), never by name or
+  e-mail address, so nobody gets in by choosing the same name. Whoever manages the provider can log in as every linked user.
+- **Creating users automatically** is off by default. With it on, somebody without a user gets one if a rule fits: a value of a claim, such as a group, gives a role and tablets. The first
+  rule that fits counts. Such a user has no password. The rules are applied again at every login, and without a rule that fits there is no access any more. They never make somebody an
+  administrator: give the user a password first, and then make them one by hand. From then on the rules no longer apply to that user. Somebody whom you delete comes back at the next login as long as a rule fits, so also remove
+  the group at the provider.
+- **Password:** administrators can always log in with their password as well, also when the provider does not work. For other linked users you can turn that off, together with their passkeys.
+- **Two-factor authentication** of Tablora is not asked when logging in through the provider, also if it is mandatory here. Make it mandatory at the provider. It is still asked
+  after the password.
+- **Confirming:** users without a password confirm by logging in again at the provider, in a new window. The provider has to tell when that happened (`auth_time`); otherwise Tablora refuses it.
+- **Logging out** ends the login on Tablora, not at the provider. A login through the provider ends after 12 hours. Until then somebody who is blocked at the provider stays logged in;
+  delete the user to end that right away.
+- Failed logins are in the log with the reason, and count for the limits and the alert.
+
+**Entra ID:** make an **App registration** for accounts in your own organization only, with the redirect URI as type **Web**, and a client secret under **Certificates & secrets**. The issuer is
+`https://login.microsoftonline.com/<tenant ID>/v2.0`; addresses with `common`, `organizations` or `consumers` let in everybody and are refused. For automatic users, add a **groups claim** under
+**Token configuration** and use the object IDs of the groups in the rules, or make app roles and use the claim `roles`. With very many groups Entra leaves them out; app roles
+do not have that problem. Add the optional claim `auth_time` to the ID token for confirming. The secret expires, so write down when. Another registration gives other IDs, and then
+everybody has to link again.
+
+**Authentik:** make a provider of the type **OAuth2/OpenID**, confidential, with the redirect URI (strict) and a **signing key**; without that key it signs with the shared secret, which Tablora refuses.
+The issuer is `https://<authentik>/application/o/<slug>/`, with the slash at the end. The claim `groups` holds the names of the groups and is part of the scope `profile`.
+
+**Keycloak:** make a client with **Client authentication** on. The issuer is `https://<keycloak>/realms/<realm>`. Groups need a mapper of the type **Group Membership** with the claim
+name `groups`; with **Full group path** on, the value is `/helpdesk`.
+
+**Google** does not send groups. Use the claim `hd` for the domain of your organization. Google cannot be used for confirming, so give users who need that a password.
 
 ## The table of tablets
 
@@ -133,9 +186,38 @@ Tick tablets on the **Tablets** page and choose an action. You only see actions 
 
 - **Apps:** upload APKs under **Updates & apps > Apps** and list the package names in the profile, under Apps. Tablets install and update
   them silently, and remove or hide unwanted apps.
+- **Apps that consist of several APKs:** upload the whole bundle, as `.apks` (from bundletool), `.xapk` or `.apkm`. Every tablet installs the base and the
+  parts for its processor, screen and languages. If you change the language of a tablet later, install the app again. Not possible are encrypted bundles, bundles with
+  extra data files (OBB), and Tablora itself. Tablets with an older version of the MDM app do not get a bundle; the page of the tablet, the rollout and compliance say so.
 - **Files, wifi and certificates** are modules of a profile. Upload the files first, under **Updates & apps > Files for profiles**. Tablets check them when they connect, after a change and every few
   hours. What you take off the list is removed again, except a wifi network that is in use. The server stores wifi passwords
   readable and sends them to the tablets, so use https and encrypt your backups.
+
+### Wifi with a business login
+
+Choose **Business login (802.1X)** as the security of a wifi network, for networks where every tablet or user has its own login at a RADIUS server.
+
+- **Methods:** PEAP and TTLS with a user name and password, and TLS with a client certificate. In the user name, `{name}` becomes the name of the
+  tablet. With TLS an empty user name becomes the name in the certificate.
+- **The server is always checked**, because Android refuses such a network otherwise. Fill in the name in the certificate of the RADIUS server, and
+  upload the certificate of the CA that signed it. An app cannot choose the CAs of Android itself, so for a public CA you upload its root certificate.
+- **Only over https:** a tablet that uses http does not get these networks and keeps what it had. Passwords are never shown again; leave the
+  field empty to keep one.
+- **Try it on one tablet first.** Tablora sees that Android accepted the settings, not that the RADIUS server accepts the login. Keep another network
+  in the profile until it works.
+
+### Client certificates
+
+With a client certificate and its private key a tablet proves who it is, to wifi with TLS or to a server. Upload a `.p12` or `.pfx` file with its
+password, or PEM files, with an RSA or EC key.
+
+- **A certificate per tablet** is the normal case. In the profile, fill in a name for the certificate at the wifi network, such as `wifi`, and add a
+  certificate with that same name to each tablet, under **Settings** on its page. One in a profile is shared by all its tablets; that of the tablet itself goes first.
+- **Also for apps** puts the certificate in the credential storage of Android. If there is only one, every app that asks for a certificate
+  gets it, without a question. Taking it off the profile or tablet removes it again.
+- **Before it expires** you get an alert, 30 days ahead unless you change that under **Alerts**. Tablora does not renew certificates (no SCEP).
+- **Private keys** go to the tablet over https only and are never shown again. The server stores them readable, unless the database is
+  encrypted, and they are in the backups, so encrypt those too.
 
 ## App permissions and app settings
 
@@ -149,11 +231,14 @@ choose from its apps and from what an app asks for. Otherwise type the names, su
 - **What Android refuses** is shown with the tablet, and counts for compliance. Since Android 12 it can refuse to allow the location, camera,
   microphone, physical activity and body sensors, depending on how the tablet was set up. Refusing them is possible, except for some apps that came with the tablet. For the location in
   the background, also allow the location itself. The permissions of Tablora itself cannot be changed.
-- **Settings of apps** only work for apps that were made for it ("managed configurations"), such as many browsers and business apps. Settings that
-  consist of several parts are not possible.
+- **Settings of apps** only work for apps that were made for it ("managed configurations"), such as many browsers and business apps.
+- **Groups of settings:** some apps have settings that consist of several parts, or a list of those. OEMConfig apps, with which a manufacturer such as Zebra or
+  Samsung lets you change the device itself, work this way. Add the group first and then the settings in it; what you do not add is not sent. Groups can be at most 8 levels
+  deep, and all settings of apps together at most 64 kB. Tablets with an older version of the MDM app do not get groups. Tablora does not show whether the app
+  carried out a setting; look for that in the app itself.
 - **Secrets:** the values are readable for everyone who may change settings, and they are in backups, so encrypt those. They are not in the
   log, reports or diagnostics.
-- **Several profiles** are added together. If two have a rule for the same permission or the same setting of an app, the highest profile wins. If you
+- **Several profiles** are added together. If two have a rule for the same permission or the same setting of an app, the highest profile wins; a group counts as one setting. If you
   change the list for one tablet, that tablet has its own list from then on.
 - **Taking a rule away** gives the choice back to the user; the app keeps the permission until somebody changes it. A setting of an app is
   cleared.
@@ -265,6 +350,36 @@ An older version of the app on the tablet ignores restrictions that it does not 
 - **Apps from the profile** are still installed and removed when doing that by hand is blocked.
 - **Turning a restriction off** gives the choice back to the user of the tablet. What Android turned off because of it, such as Bluetooth,
   roaming or a VPN, may have to be turned on again by hand.
+- **Screenshots:** when these are blocked, they are allowed again for as long as somebody watches the remote screen.
+- **Texts of Android**, a module of its own, sets what the lock screen says and what Android tells somebody who tries to change a blocked setting.
+
+### Factory reset protection
+
+Blocking a factory reset only stops the one in the settings. Somebody who holds the tablet can still reset it through the recovery menu, and then use it. With the module
+**Factory reset protection** the tablet asks for one of your Google accounts after such a reset.
+
+- **Id of the account:** Google wants a number, not an e-mail address. Open [people.get](https://developers.google.com/people/api/rest/v1/people/get), choose **Try it**, fill in
+  `people/me` as `resourceName` and `metadata` as `personFields`, and log in with the account. The number is behind `"id"` in the answer.
+- **Use an account that you will not lose,** and preferably two. Without them nobody can set up the tablet after such a reset, and Tablora cannot help either.
+- **Test it on one tablet first.** It depends on Google Play Services and on the manufacturer: a tablet without them does nothing with it or says so under Compliance.
+- **Factory reset from Tablora** removes the protection, so you can set up the tablet again. A tablet in lost mode keeps it.
+- **Off** also means that a Google account of a user no longer locks the tablet after a reset.
+
+## Screen lock
+
+Under **Screen lock** in a profile you require a lock code, lock the tablet after a while, erase it after wrong codes and turn off parts of the lock screen.
+These need Device Owner. On the page of a tablet you can lock it, and administrators can set or remove its lock code. This needs https, and the tablet has to be online.
+
+- **After a restart, a tablet with a lock code is unreachable** until somebody enters the code on the tablet: Android starts no apps before that, so
+  Tablora neither. This also counts for restarts because of an Android update, and for a lost tablet. That is why a lock code does not go
+  together with kiosk mode. If somebody sets a code on a kiosk tablet by hand, its page warns you.
+- **Changing the code of a tablet that already has one:** Android first wants to see the current code. Try to change it once, enter the
+  current code on the tablet, and then change it from the server. If nobody knows the code, only a factory reset helps.
+- **Remember the code.** Tablora does not store or log it, and does not keep it for a tablet that is offline.
+- **A required code is not set by itself:** the tablet asks its user for one. Under **Compliance** you can report tablets without a code that is strong enough.
+- **Erasing after wrong codes** erases everything and cannot be undone. It also works when a factory reset is blocked.
+- **After updating the app** from a version without these settings, Android may refuse some of them until you restart the tablet. You see that with the tablet.
+- **Taking the settings away**, or giving up Device Owner, undoes the rules. The lock code itself stays until you remove it, so do that first.
 
 ## Network
 
@@ -312,7 +427,8 @@ lost mode brings back the previous situation. Remote screen, restart and factory
 - **Location:** as long as it is lost, the tablet reports its location at least every 15 minutes, also if that is off in its settings. See
   [Location](#location).
 - It needs Device Owner, and a version of the app that knows lost mode; the page tells you if the app is too old.
-- It does not protect against a reset through the recovery menu of Android, or against someone who already has access over USB debugging.
+- It does not protect against a reset through the recovery menu of Android, unless you use [factory reset protection](#factory-reset-protection), or against someone who
+  already has access over USB debugging.
   To erase the data, use **Factory reset**.
 - Restoring a backup also restores which tablets are lost. Check this afterwards.
 - End lost mode, and wait for the tablet to follow, before you delete a tablet from Tablora. Otherwise it stays locked and has to be reset.
@@ -543,7 +659,7 @@ The fields in JSON:
 | Field | Contents |
 |---|---|
 | `time` | When it happened, in UTC, such as `2026-01-31T12:00:00.000Z` |
-| `event` | `offline`, `compliance`, `battery`, `temp`, `storage`, `unplugged`, `unlocked`, `update`, `rollout`, `wipe`, `backup`, `certificate`, `workflow`, `login`, `pin`, `test` or `other` |
+| `event` | `offline`, `compliance`, `battery`, `temp`, `storage`, `unplugged`, `unlocked`, `update`, `rollout`, `wipe`, `backup`, `certificate`, `clientCertificate`, `workflow`, `login`, `pin`, `test` or `other` |
 | `recovery` | `true` if the problem is over |
 | `tablet` | Name of the tablet, or `null` if it is about the server |
 | `message` | What happened, in the language of the server |
@@ -552,6 +668,55 @@ The fields in JSON:
 - **Addresses in your own network are allowed** on purpose, because Home Assistant and ntfy often run there. Only administrators can set the
   address. Redirects are not followed.
 - The token is not shown again after saving. The address is visible to administrators. Backups contain both, so encrypt them.
+
+## API for other systems
+
+Another system, such as a script or a planning tool, can use Tablora with an **API token**. Administrators make them under **Users > API tokens**, with a name, permissions or a
+role, all tablets or only some tablets and groups, and how long it is valid. The token is shown once. The server only keeps a hash of it.
+
+- **What a token can do:** the same as a user with those permissions, on those tablets. Without permissions it can only view. Everything for administrators is refused, such as users,
+  tokens, settings, backups, groups, scripts and erasing a tablet, and so is everything that asks for your password again. Tokens also work if two-factor authentication is mandatory.
+- **To change a token**, make a new one and revoke the old one. Revoking works right away. A token does not end when the user who made it is deleted, so look at the list then.
+- **Log:** what a token does is there under its name, followed by `(API)`. The list shows when each token was last used.
+- **Wrong or expired tokens** are in the log. After 8 failures an address has to wait for 5 minutes, also with a right token, and you get an alert.
+- **Backup:** after restoring one, only tokens remain that are both in the backup and still valid on the server at that moment, as they are then. On a new server you have to make new ones.
+- **Use https,** and keep the token out of scripts that others can read. Live updates and the remote screen (websocket) do not work with a token, so ask again now and then.
+
+Send the token in the header `Authorization`. With the automatic certificate, download it under **Settings** and add `--cacert tablora-ca.crt`:
+
+```
+URL=https://tablora.example.com:8443/api
+AUTH="Authorization: Bearer tablora_..."
+
+# All tablets that the token may see, and one of them
+curl -H "$AUTH" $URL/devices
+curl -H "$AUTH" $URL/devices/0123456789ab
+
+# Run an action. With ?queue=1 an offline tablet does it later, if that makes sense
+curl -H "$AUTH" -X POST "$URL/devices/0123456789ab/actions/reload"
+curl -H "$AUTH" -H "Content-Type: application/json" -d '{"text":"Back at 2 pm"}' "$URL/devices/0123456789ab/actions/message?queue=1"
+
+# Assign profiles, highest priority first. This is the complete list
+curl -H "$AUTH" -H "Content-Type: application/json" -X PATCH -d '{"profileIds":["abc123","default"]}' $URL/devices/0123456789ab
+
+# A report as JSON or CSV
+curl -H "$AUTH" "$URL/reports/availability?days=30"
+curl -H "$AUTH" "$URL/reports/tablets/csv?language=en" -o tablets.csv
+```
+
+| Request | Permission | |
+|---|---|---|
+| `GET /devices`, `GET /devices/<id>` | none | Count on `id`, `name`, `online`, `lastSeen`, `groups`, `profileIds`, `info` (what the tablet is), `state` (how it is doing), `alerts` and `compliance`. Other fields can change. |
+| `POST /devices/<id>/actions/<action>` | control | `reload`, `home`, `reboot`, `locate`, `screen` with `{"on":true}`, `volume` and `brightness` with `{"value":50}`, `speak` and `message` with `{"text":"..."}` |
+| | settings | `loadUrl` with `{"url":"..."}`, `unlock` with `{"minutes":10}`, `relock` |
+| | apps | `apps.open` and `apps.uninstall` with `{"package":"com.example.app"}` |
+| `PATCH /devices/<id>` | settings | `{"name":"..."}` or `{"profileIds":[...]}`. Only profiles that are already on a tablet of this token. |
+| `GET /reports/<report>` | none, or apps | `tablets`, `availability`, `compliance` or `apps`; add `/csv` for a file. With `days`, `group` and `tablets` you choose what is in it. |
+| `GET /overview` | none | `profiles` and `groups` with their `id` and `name`, for the requests above. The rest can change. |
+
+- **Groups** cannot be changed with a token, because they decide who gets access. Put a profile on the tablet, or use a [group with rules](#groups-that-fill-themselves).
+- **Errors** have a status such as 401 (token), 403 (permission), 404 (unknown tablet, or not for this token), 409 (tablet is offline, for example) or 429 (too many attempts), and
+  JSON with the reason in `error`.
 
 ## Unlocking the kiosk
 

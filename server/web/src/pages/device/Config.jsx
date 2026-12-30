@@ -1,8 +1,10 @@
 import { useState } from 'react';
 import { Box, FormGroup, Link, Typography } from '@mui/material';
 import { act, api, reload, run, useRun } from '../../api.js';
+import { TabletCerts } from '../../components/ClientCerts.jsx';
 import { Collapsible } from '../../components/Collapsible.jsx';
 import { ConfigFields, defaults, useConfig } from '../../components/ConfigFields.jsx';
+import { groupLabel } from '../../components/GroupRules.jsx';
 import { OldApp } from '../../components/OldApp.jsx';
 import { ProfilePicker } from '../../components/ProfilePicker.jsx';
 import { Check, Dim, Field, Fields, Form, Note, Page, Row, RunButton, Section, StickyBar, Submit, useVersion } from '../../components/ui.jsx';
@@ -88,7 +90,7 @@ function Groups({ d }) {
   return (
     <Section title={t('Groups')}>
       <Dim small>{t('Users with access to a group get access to all tablets in it.')} <Link href="#/groups">{t('Manage groups')}</Link></Dim>
-      {db.groups.length > 0 && <FormGroup row>{byName(db.groups).map((g) => <Check key={g.id} label={g.name} checked={d.groups.includes(g.id)} disabled={busy} onChange={(e) => change(g.id, e.target.checked)} />)}</FormGroup>}
+      {db.groups.length > 0 && <FormGroup row>{byName(db.groups).map((g) => <Check key={g.id} label={groupLabel(g)} checked={d.groups.includes(g.id)} disabled={busy || !!g.rules} onChange={(e) => change(g.id, e.target.checked)} />)}</FormGroup>}
     </Section>
   );
 }
@@ -121,5 +123,5 @@ const Management = ({ d, admin }) => {
 export function Config({ d }) {
   const db = useDb();
   const [version, renew] = useVersion();
-  return <><ConfigForm key={version} d={d} onSaved={renew} />{db.me.admin && <Groups d={d} />}<Management d={d} admin={db.me.admin} /></>;
+  return <><ConfigForm key={version} d={d} onSaved={renew} /><TabletCerts d={d} />{db.me.admin && <Groups d={d} />}<Management d={d} admin={db.me.admin} /></>;
 }

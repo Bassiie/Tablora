@@ -141,14 +141,15 @@ export function Releases() {
       <Section title={t('Upload a new version or app')}>
         {admin ? (
           <Row>
-            <FileButton variant="contained" accept=".apk" loading={adding} onFiles={addApk}>{t('Choose APK')}</FileButton>
+            <FileButton variant="contained" accept=".apk,.apks,.xapk,.apkm" loading={adding} onFiles={addApk}>{t('Choose APK')}</FileButton>
             <Check label={t('Hold back for a staged rollout')} checked={hold} onChange={(e) => setHold(e.target.checked)} />
           </Row>
         ) : <Typography>{t('Only administrators can upload.')}</Typography>}
+        <Dim small>{t('A bundle with several APKs of one app (.apks, .xapk or .apkm) is possible too. Every tablet installs the parts that it needs.')}</Dim>
         <Dim small>{t('Tablets install new versions by themselves if their profile says so, under Apps. A version that is held back is only installed by a rollout or by hand.')}</Dim>
       </Section>
       <Section title={t('Available APKs')}>
-        {apps.length ? <DataTable head={[t('Package'), t('Version'), t('Size'), t('Uploaded'), '']} rows={apps.map((a) => ({ key: a.pkg, cells: [label(a.r, a.versions.length === 1), version(a), size(a.r.size), when(a.r.uploadedAt), <Fragment key={a.r.id}>{buttons(a.r)}</Fragment>] }))} />
+        {apps.length ? <DataTable head={[t('Package'), t('Version'), t('Size'), t('Uploaded'), '']} rows={apps.map((a) => ({ key: a.pkg, cells: [label(a.r, a.versions.length === 1), version(a), a.r.parts ? `${size(a.r.size)}, ${t('{count} APKs', { count: a.r.parts })}` : size(a.r.size), when(a.r.uploadedAt), <Fragment key={a.r.id}>{buttons(a.r)}</Fragment>] }))} />
           : <Dim>{t('Nothing uploaded yet.')}</Dim>}
       </Section>
     </Page>

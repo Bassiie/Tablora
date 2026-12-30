@@ -41,4 +41,6 @@
     <string name="lost_call">Please call %1$s</string>
     <string name="messages">Messages</string>
     <string name="message_title">Message from the administrator</string>
+    <string name="lock_needed">This tablet needs a lock code</string>
+    <string name="lock_needed_tap">Tap to choose one</string>
 </resources>

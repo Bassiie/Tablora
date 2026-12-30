@@ -117,6 +117,16 @@ object Prefs {
         get() = sp.getBoolean("locationSwitched", false)
         set(v) { sp.edit().putBoolean("locationSwitched", v).commit() }
 
+    /** For changing the lock code, encrypted; see [ScreenLock]. */
+    var lockToken
+        get() = str("lockToken")
+        set(v) { sp.edit().putString("lockToken", v).commit() }
+
+    /** The lock code came from the server and was not removed from there. */
+    var lockCodeSet
+        get() = sp.getBoolean("lockCodeSet", false)
+        set(v) { if (v != lockCodeSet) sp.edit().putBoolean("lockCodeSet", v).commit() }
+
     // ---------- lost mode ----------
     @Volatile private var lostCache: LostInfo? = null
 
@@ -238,6 +248,14 @@ object Prefs {
     val orientation get() = config.optString("orientation", "auto")
     val autoBrightness get() = config.optBoolean("autoBrightness")
 
+    val lockComplexity get() = config.optString("lockComplexity", "none")
+    val lockTimeoutSec get() = config.optLong("lockTimeoutSec")
+    val lockWipeFails get() = config.optInt("lockWipeFails")
+    val lockNoCamera get() = config.optBoolean("lockNoCamera")
+    val lockNoNotifications get() = config.optBoolean("lockNoNotifications")
+    val lockNoBiometrics get() = config.optBoolean("lockNoBiometrics")
+    val lockNoTrust get() = config.optBoolean("lockNoTrust")
+
     val motionEnabled get() = config.optBoolean("motionEnabled")
     val motionWake get() = config.optBoolean("motionWake", true)
     val motionOffSec get() = config.optLong("motionOffSec")
@@ -264,6 +282,12 @@ object Prefs {
     val updateUntil get() = config.optString("updateUntil", "05:00")
     val freezeFrom get() = config.optString("freezeFrom")
     val freezeUntil get() = config.optString("freezeUntil")
+    val frpMode get() = config.optString("frpMode", "default")
+    /** Ids of Google accounts. */
+    val frpAccounts get() = list("frpAccounts")
+    val supportMessage get() = config.optString("supportMessage")
+    val supportDetails get() = config.optString("supportDetails")
+    val lockMessage get() = config.optString("lockMessage")
     val timeZone get() = config.optString("timeZone")
     val speechLanguage get() = config.optString("speechLanguage", "en-US")
     val stateIntervalSec get() = config.optLong("stateIntervalSec", 60)

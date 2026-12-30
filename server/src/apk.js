@@ -1,9 +1,10 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import apkReader from '@devicefarmer/adbkit-apkreader';
-import { HttpError } from './errors.js';
+import yauzl from 'yauzl';
 
 const ApkReader = apkReader.default || apkReader;
+const MAX_MANIFEST = 16 * 1024 ** 2;
 const SCHEMES = [0x7109871a, 0xf05368c0]; // APK Signature Scheme v2 and v3
 
 /** Reads a block that is preceded by its length (uint32). */
@@ -31,16 +32,29 @@ export function certChecksum(file) {
   return null;
 }
 
-export async function readApk(file) {
+/** The manifest is read into memory, so its size is checked first. */
+async function checkManifest(file) {
+  const zip = await yauzl.openPromise(file, { autoClose: false });
   try {
-    const m = await (await ApkReader.open(file)).readManifest();
-    return {
-      package: m.package,
-      versionCode: Number(m.versionCode),
-      versionName: String(m.versionName ?? m.versionCode),
-      cert: certChecksum(file),
-    };
-  } catch {
-    throw new HttpError(400, 'This is not a valid APK file');
+    for await (const e of zip.eachEntry()) if (e.fileName === 'AndroidManifest.xml') {
+      if (e.uncompressedSize > MAX_MANIFEST) throw new Error('size');
+      return;
+    }
+  } finally {
+    zip.close();
   }
+}
+
+/** `split` is the name of a part of an app, or empty for a complete or base APK. Fails if this is not an APK. */
+export async function readApk(file) {
+  await checkManifest(file);
+  const m = await (await ApkReader.open(file)).readManifest();
+  if (typeof m.package !== 'string' || !Number.isSafeInteger(Number(m.versionCode))) throw new Error('manifest');
+  return {
+    package: m.package,
+    versionCode: Number(m.versionCode),
+    versionName: String(m.versionName ?? m.versionCode),
+    cert: certChecksum(file),
+    split: String(m.split ?? ''),
+  };
 }

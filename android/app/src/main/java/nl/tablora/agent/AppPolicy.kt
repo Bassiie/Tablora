@@ -122,13 +122,17 @@ object AppPolicy {
         }
     }
 
-    private fun bundle(items: List<JSONObject>) = Bundle().apply {
+    private fun objects(a: JSONArray) = List(a.length()) { a.getJSONObject(it) }
+
+    private fun bundle(items: List<JSONObject>): Bundle = Bundle().apply {
         for (s in items) {
             val key = s.getString("key")
             when (s.getString("type")) {
                 "bool" -> putBoolean(key, s.getBoolean("value"))
                 "int" -> putInt(key, s.getInt("value"))
                 "list" -> putStringArray(key, s.getJSONArray("value").let { a -> Array(a.length()) { a.getString(it) } })
+                "bundle" -> putBundle(key, bundle(objects(s.getJSONArray("value"))))
+                "bundles" -> putParcelableArray(key, s.getJSONArray("value").let { a -> Array(a.length()) { bundle(objects(a.getJSONArray(it))) } })
                 else -> putString(key, s.getString("value"))
             }
         }
@@ -136,9 +140,10 @@ object AppPolicy {
 
     /** To compare; Android removes white space around texts. */
     @Suppress("DEPRECATION")
-    private fun plain(b: Bundle) = b.keySet().associateWith { key ->
+    private fun plain(b: Bundle): Map<String, Any?> = b.keySet().associateWith { key ->
         when (val v = b.get(key)) {
-            is Array<*> -> v.map { it.toString().trim() }
+            is Array<*> -> v.map { if (it is Bundle) plain(it) else it.toString().trim() }
+            is Bundle -> plain(v)
             is String -> v.trim()
             else -> v
         }
@@ -166,8 +171,22 @@ object AppPolicy {
         val entries = ctx.getSystemService(RestrictionsManager::class.java).getManifestRestrictions(pkg).orEmpty()
         return JSONObject().put("package", pkg).put("label", app.applicationInfo!!.loadLabel(pm).toString()).put("permissions", JSONArray(permissions))
             .put("settings", JSONArray(entries.mapNotNull(::setting)))
-            .put("nested", entries.count { it.type == RestrictionEntry.TYPE_BUNDLE || it.type == RestrictionEntry.TYPE_BUNDLE_ARRAY })
+            .put("nested", entries.count(::isNested)).put("bundles", JSONArray(entries.filter(::isNested).mapNotNull { nested(it, 1) }))
     }
+
+    private fun isNested(e: RestrictionEntry) = e.type == RestrictionEntry.TYPE_BUNDLE || e.type == RestrictionEntry.TYPE_BUNDLE_ARRAY
+
+    /** A setting with "parts" of its own; the server accepts them up to the same depth. The parts of a list of groups are described by the groups in it. */
+    private fun nested(e: RestrictionEntry, depth: Int): JSONObject? {
+        if (depth > 8) return null
+        val array = e.type == RestrictionEntry.TYPE_BUNDLE_ARRAY
+        val inside = e.restrictions.orEmpty().toList().let { l -> if (array) l.flatMap { it.restrictions.orEmpty().toList() }.distinctBy { it.key } else l }
+        return about(e).put("type", if (array) "bundles" else "bundle").put("value", JSONArray()).put("choices", JSONArray())
+            .put("parts", JSONArray(inside.mapNotNull { if (isNested(it)) nested(it, depth + 1) else setting(it) }))
+    }
+
+    private fun about(e: RestrictionEntry) = JSONObject().put("key", e.key)
+        .put("title", e.title.orEmpty().take(200)).put("description", e.description.orEmpty().take(500))
 
     private fun setting(e: RestrictionEntry): JSONObject? {
         val (type, value) = when (e.type) {
@@ -179,8 +198,7 @@ object AppPolicy {
         }
         val values = e.choiceValues.orEmpty()
         val names = e.choiceEntries.orEmpty()
-        return JSONObject().put("key", e.key).put("type", type).put("value", value)
-            .put("title", e.title.orEmpty().take(200)).put("description", e.description.orEmpty().take(500))
+        return about(e).put("type", type).put("value", value)
             .put("choices", JSONArray(values.mapIndexed { i, v -> JSONArray(listOf(v, names.getOrElse(i) { v })) }))
     }
 }

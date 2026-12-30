@@ -41,4 +41,6 @@
     <string name="lost_call">Bitte rufen Sie %1$s an</string>
     <string name="messages">Nachrichten</string>
     <string name="message_title">Nachricht vom Administrator</string>
+    <string name="lock_needed">Dieses Tablet braucht einen Sperrcode</string>
+    <string name="lock_needed_tap">Tippen, um einen festzulegen</string>
 </resources>

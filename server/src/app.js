@@ -12,7 +12,7 @@ import { Auth, Limiter, PERMISSIONS } from './auth.js';
 import { AGENT_PACKAGE, Devices } from './devices.js';
 import { Enrollments } from './enrollment.js';
 import { HttpError } from './errors.js';
-import { readApk } from './apk.js';
+import { readRelease } from './bundle.js';
 import { SCHEMA } from './schema.js';
 import { Settings } from './settings.js';
 import { Tls } from './tls.js';
@@ -31,10 +31,13 @@ import { Reports } from './reports.js';
 import { Scripts } from './scripts.js';
 import { Workflows } from './workflows.js';
 import { Areas } from './areas.js';
+import { checkLockAction } from './screenLock.js';
 import { Attestation } from './attestation.js';
 import { LANGUAGES, translate } from './i18n.js';
 import { COMMANDS, HomeAssistant, testMqtt } from './mqtt.js';
 import { forwardedHttps, fromLocalNetwork, inRanges, suggestRange } from './network.js';
+import { Oidc } from './oidc.js';
+import { Tokens } from './tokens.js';
 import { Vault } from './vault.js';
 import { csp, webui } from './webui.js';
 
@@ -65,7 +68,9 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
   const auth = new Auth(store);
   const can = auth.can.bind(auth);
   await auth.init(adminPassword);
+  const tokens = new Tokens(store, auth);
   const settings = new Settings(store);
+  const oidc = new Oidc(auth, settings);
   const tls = useTls ? new Tls(dataDir, vault) : null;
   /** Fingerprint only if the address leads straight to us and uses our own certificate. */
   const ownCert = () => !!tls?.own && !settings.all.trustProxy; // behind a proxy, tablets see the certificate of the proxy
@@ -100,11 +105,18 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     } catch { return; }
     fn();
   };
-  auth.onFail = (user, ip, last) => {
+  auth.onFail = (user, ip, last, why) => {
     // What was typed can be a password in the wrong field, so an unknown name is not stored.
-    within(failLog, () => (user ? store.audit(user.username, 'Login failed', ip) : store.audit('Tablora', 'Login failed: unknown user name', ip)));
+    if (why) within(failLog, () => store.audit(user?.username || 'Tablora', 'Login through the provider failed: {$reason}', ip, why));
+    else within(failLog, () => (user ? store.audit(user.username, 'Login failed', ip) : store.audit('Tablora', 'Login failed: unknown user name', ip)));
     if (last) within(failAlerts, () => (user ? alerts.event('too many failed logins for {name}, last from {ip}', { name: user.username, ip }, undefined, { event: 'login' })
       : alerts.event('too many failed logins from {ip}', { ip }, undefined, { event: 'login' })));
+  };
+  // Something that keeps trying with an old token must not use up the room for other failures.
+  const tokenLog = new Limiter(20, 60), tokenAlerts = new Limiter(1, 60);
+  tokens.onFail = (token, ip, last) => {
+    within(tokenLog, () => (token ? store.audit(token.name, 'API token has expired', ip) : store.audit('Tablora', 'Unknown API token', ip)));
+    if (last) within(tokenAlerts, () => alerts.event('too many attempts with an invalid API token from {ip}', { ip }, undefined, { event: 'login' }));
   };
   /** Without a list of addresses any machine that connects to us directly counts as the proxy. */
   const isProxy = (address) => settings.all.trustProxy && (!settings.all.proxies.length || inRanges(address, settings.all.proxies));
@@ -189,8 +201,18 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     clearTimeout(t.timer);
     return t;
   };
-  app.get('/device/releases/:id/apk', deviceAuth, (req, res) =>
-    res.sendFile(path.resolve(store.apkPath(release(req.params.id)))));
+  app.get('/device/releases/:id/apk', deviceAuth, (req, res) => {
+    const r = release(req.params.id);
+    if (r.parts) throw new HttpError(409, 'The MDM app on this tablet is too old for apps that consist of several APKs. Update the MDM app.');
+    res.sendFile(path.resolve(store.apkPath(r)));
+  });
+  /** One of the APKs of a bundle; they are stored one after another in a single file. */
+  app.get('/device/releases/:id/parts/:n', deviceAuth, (req, res) => {
+    const r = release(req.params.id);
+    const part = /^\d{1,3}$/.test(req.params.n) && r.parts?.[req.params.n];
+    if (!part) throw new HttpError(404, 'APK not found');
+    res.sendFile(path.resolve(store.apkPath(r)), { start: part.offset, end: part.offset + part.size - 1, acceptRanges: false, etag: false, lastModified: false });
+  });
   app.get('/device/files/:id', deviceAuth, (req, res) =>
     res.sendFile(path.resolve(store.filePath(resources.allowed(req.deviceId, req.params.id)))));
 
@@ -210,9 +232,18 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
   });
 
   // ---------- management ----------
+  // Another system: its token decides who this is, whatever cookies came along. A browser never sends this header by itself, so CSRF is not possible.
+  app.use('/api', (req, res, next) => {
+    const user = tokens.user(req);
+    if (user) {
+      req.user = user;
+      delete req.headers.cookie;
+    }
+    next();
+  });
   // Changes need our own header: together with SameSite=Strict this prevents CSRF.
   app.use('/api', (req, res, next) => {
-    if (req.method !== 'GET' && req.headers['x-mdm'] !== '1') throw new HttpError(403, 'Request refused');
+    if (!req.user && req.method !== 'GET' && req.headers['x-mdm'] !== '1') throw new HttpError(403, 'Request refused');
     res.set('Cache-Control', 'no-store'); // nothing of this belongs in a browser that somebody else uses later
     next();
   });
@@ -220,7 +251,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     auth.seen(sid, req.ip, req.headers['user-agent']);
     const options = { httpOnly: true, sameSite: 'strict', secure: req.secure };
     res.cookie('mdm_sid', sid, { ...options, maxAge });
-    res.cookie('mdm_known', auth.knownBrowser(user), { ...options, maxAge: 365 * 86400_000, path: '/api/login' });
+    if (user.password) res.cookie('mdm_known', auth.knownBrowser(user), { ...options, maxAge: 365 * 86400_000, path: '/api/login' });
   };
   app.post('/api/login', json, async (req, res) => {
     const r = await auth.login(req.ip, req.body?.username, req.body?.password, req.body?.code, /(?:^|;\s*)mdm_known=([\w.-]+)/.exec(req.headers.cookie || '')?.[1]);
@@ -234,6 +265,27 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     store.audit(r.user.username, 'Logged in with a passkey', req.ip);
     startSession(req, res, r);
     res.json({ ok: true });
+  });
+  // Logging in with OpenID Connect. The browser comes back from another site, so this cookie cannot be SameSite=Strict.
+  const FLOW = '__Host-mdm_oidc';
+  const flowOptions = { httpOnly: true, sameSite: 'lax', secure: true, path: '/' };
+  const flowId = (req) => new RegExp(`(?:^|;\\s*)${FLOW}=([\\w-]+)`).exec(req.headers.cookie || '')?.[1];
+  const startFlow = async (purpose, req, res) => {
+    const { id, url, maxAge } = await oidc.start(purpose, { ip: req.ip, origin: req.headers.origin, user: req.user, sid: auth.sid(req) });
+    res.cookie(FLOW, id, { ...flowOptions, maxAge }).json({ url });
+  };
+  app.get('/api/login/oidc', (req, res) => res.json({ name: oidc.name }));
+  app.post('/api/login/oidc', (req, res) => startFlow('login', req, res));
+  app.get('/api/login/oidc/callback', async (req, res) => {
+    const session = await oidc.finish(req.ip, flowId(req), new URL(req.originalUrl, 'http://x').searchParams);
+    if (session) startSession(req, res, session);
+    kick((c) => !auth.sessions.has(c.sid) || c.userId === session?.user.id);
+    if (session) changed();
+    res.redirect(302, '/#/oidc'); // the page asks for the result
+  });
+  app.get('/api/login/oidc/result', (req, res) => {
+    const result = oidc.result(flowId(req));
+    res.clearCookie(FLOW, flowOptions).json(result);
   });
   // A new server has no users yet: whoever is on the home network and can read the log of the server creates the first administrator.
   app.get('/api/setup', (req, res) => res.json({ needed: auth.needsSetup, allowed: fromLocalNetwork(req) }));
@@ -283,6 +335,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     res.json({ ok: true });
   });
   app.use('/api', (req, res, next) => {
+    if (req.user) return next(); // an API token
     const sid = auth.sid(req);
     req.user = auth.user(sid);
     if (req.user) auth.seen(sid, req.ip, req.headers['user-agent']);
@@ -295,16 +348,18 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     next();
   });
 
-  const mustSetup = (user) => settings.all.require2fa && !user.totp;
+  /** Whoever logged in through the provider has two-factor authentication there. An API token cannot have it. */
+  const mustSetup = (user, sid) => settings.all.require2fa && !user.totp && !user.token && !(user.oidc && auth.sessions.get(sid)?.provider);
   // Required two-factor authentication: until it is set up, only the own account is available.
   app.use('/api', (req, res, next) => {
-    if (!mustSetup(req.user) || req.path === '/logout' || req.path.startsWith('/me/')) return next();
+    if (!mustSetup(req.user, auth.sid(req)) || req.path === '/logout' || req.path.startsWith('/me/')) return next();
     if (req.path === '/overview') return res.json({ me: auth.view(req.user), mustSetup2fa: true });
     throw new HttpError(403, 'Set up two-factor authentication first');
   });
 
   /** For what does the most damage: whoever takes over an open browser or a session still has to know the password. */
   const mustBeRecent = (req) => {
+    if (req.user.token) throw new HttpError(403, 'Not possible with an API token');
     if (!auth.recent(auth.sid(req))) throw new HttpError(403, 'Confirm that it is you', { needConfirm: true, twofa: !!req.user.totp });
   };
   const recent = (req, res, next) => {
@@ -336,6 +391,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
       delete v.overrides;
       delete v.base;
       delete v.from;
+      delete v.clientCerts;
     }
     if (!can(user, id, 'control')) delete v.messages;
     v.metrics = metrics.of(id);
@@ -370,6 +426,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     res.json({ ok: true });
   });
   app.post('/api/me/confirm/options', (req, res) => res.json(auth.passkeys.request(req.headers.origin, req.user)));
+  app.post('/api/me/confirm/oidc', (req, res) => startFlow('confirm', req, res));
   const accountView = (req) => ({ sessions: auth.sessionsOf(req.user, auth.sid(req)), passkeys: auth.passkeys.view(req.user) });
   app.get('/api/me/security', (req, res) => res.json(accountView(req)));
   /** Closes the screens that belong to a session that was ended. */
@@ -394,6 +451,13 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
   app.delete('/api/me/passkeys/:id', recent, (req, res) => {
     log(req, 'Removed a passkey', auth.passkeys.remove(req.user, req.params.id).name);
     res.json(accountView(req));
+  });
+  app.post('/api/me/oidc', recent, (req, res) => startFlow('link', req, res));
+  app.delete('/api/me/oidc', recent, (req, res) => {
+    oidc.unlink(req.user, auth.sid(req));
+    kickEnded();
+    log(req, 'Unlinked the account at the provider');
+    res.json({ ok: true });
   });
   app.post('/api/me/password', json, async (req, res) => {
     await auth.changeOwn(req.user, auth.sid(req), req.body?.current, req.body?.next);
@@ -431,7 +495,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
       devices: Object.keys(store.data.devices).filter((id) => can(user, id)).map((id) => deviceView(user, id)),
       profiles: store.data.profiles.filter((p) => known.has(p.id)).map((p) => profileView(user, p)),
       groups: groups.visible(user),
-      releases: auth.has(user, 'apps') ? store.data.releases : [],
+      releases: auth.has(user, 'apps') ? store.data.releases.map((r) => (r.parts ? { ...r, parts: r.parts.length } : r)) : [],
       images: auth.has(user, 'config') ? resources.images() : [],
       schema: SCHEMA,
       permissions: PERMISSIONS,
@@ -439,8 +503,9 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
       agentPackage: AGENT_PACKAGE,
       httpsUrl: settings.all.httpsUrl,
       map: settings.all.location.map,
+      provider: oidc.name,
       ...(admin && store.data.setup && { setup: true }),
-      ...(admin && { users: auth.users.map((u) => auth.view(u)), roles: auth.roles, enrollments: enrollments.views(), rollouts: store.data.rollouts, workflows: workflows.view(), areas: areas.list, files: store.data.files, scripts: scripts.list, sources: Object.entries(SOURCES).map(([key, { msg, unit = '', kind }]) => ({ key, msg, unit, kind })) }),
+      ...(admin && { users: auth.users.map((u) => auth.view(u)), roles: auth.roles, tokens: tokens.view(), enrollments: enrollments.views(), rollouts: store.data.rollouts, workflows: workflows.view(), areas: areas.list, files: store.data.files, scripts: scripts.list, sources: Object.entries(SOURCES).map(([key, { msg, unit = '', kind }]) => ({ key, msg, unit, kind })) }),
     });
   });
 
@@ -463,6 +528,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     tls: tls && { own: ownCert(), ca: ownCert() && !!tls.ca, custom: tls.custom && { subject: tls.custom.subject, names: tls.custom.names, validTo: tls.custom.validTo } },
     onHttp: Object.values(store.data.devices).filter((d) => d.secure === false).map((d) => d.name),
     homeAssistant: homeAssistant.view(), commands: COMMANDS,
+    oidcRedirect: oidc.redirect,
     mail: mailer.status, webhookStatus: webhook.status,
     attestationStatus: attestation.status, backupStatus: backups.status, backups: backups.list(),
   });
@@ -483,11 +549,13 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     }
     const { map } = settings.all.location;
     settings.save(patch);
+    oidc.apply(auth.sid(req));
+    kickEnded();
     await applySettings();
     if (next.httpsOnly) devices.disconnectInsecure();
     log(req, 'Changed server settings', Object.keys(req.body || {}).join(', '));
     if (patch.language) devices.emit('reset'); // names in Home Assistant
-    kick((c) => map !== next.location.map || mustSetup(auth.get(c.userId))); // open pages fetch the overview again and follow the map
+    kick((c) => map !== next.location.map || mustSetup(auth.get(c.userId), c.sid)); // open pages fetch the overview again and follow the map
     res.json(settingsView(req));
   });
   app.post('/api/settings/testmail', adminOnly, json, async (req, res) => {
@@ -508,6 +576,10 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     } catch (e) {
       throw new HttpError(502, 'Sending failed: {reason}', { params: { reason: e.message } });
     }
+    res.json({ ok: true });
+  });
+  app.post('/api/settings/testoidc', adminOnly, json, async (req, res) => {
+    await oidc.test(settings.merged({ oidc: { ...req.body, enabled: true } }).oidc);
     res.json({ ok: true });
   });
   app.get('/api/settings/mqtt', adminOnly, (req, res) => res.json(homeAssistant.view()));
@@ -539,9 +611,11 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     workflows.load();
     areas.load();
     metrics.load();
+    groups.refresh();
     await applySettings();
     auth.sessions.clear();
     auth.pending.clear();
+    oidc.reset();
     devices.disconnectAll();
     kick(() => true);
     devices.emit('reset');
@@ -609,6 +683,15 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     log(req, 'Deleted role', auth.removeRole(req.params.id).name);
     res.json({ ok: true });
   });
+  app.post('/api/tokens', adminOnly, recent, json, (req, res) => {
+    const t = tokens.create(req.body || {}, req.user.username);
+    log(req, 'Created API token', t.name);
+    res.json(t);
+  });
+  app.delete('/api/tokens/:id', adminOnly, (req, res) => {
+    log(req, 'Revoked API token', tokens.remove(req.params.id).name);
+    res.json({ ok: true });
+  });
   app.post('/api/enrollments', adminOnly, recent, json, async (req, res) => {
     if (settings.all.httpsOnly && !/^https:/i.test(req.body?.server)) throw new HttpError(400, HTTPS_ONLY);
     const e = await enrollments.create(req.body || {}, req.user.username);
@@ -655,6 +738,17 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     broadcast((u) => ({ type: 'groups', groups: groups.visible(u) }));
     return result;
   };
+  groups.around = regroup;
+  /** Which tablets fit rules that are not saved yet. */
+  app.get('/api/groups/preview', adminOnly, (req, res) => {
+    let rules;
+    try {
+      rules = JSON.parse(req.query.rules);
+    } catch {
+      throw new HttpError(400, 'Invalid request');
+    }
+    res.json({ devices: groups.preview(rules || {}) });
+  });
   app.post('/api/groups', adminOnly, json, (req, res) => {
     const g = regroup(() => groups.save(null, req.body || {}));
     log(req, 'Created group', g.name);
@@ -740,6 +834,8 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
   });
 
   // ---------- tablets ----------
+  app.get('/api/devices', ({ user }, res) => res.json(Object.keys(store.data.devices).filter((id) => can(user, id)).map((id) => deviceView(user, id))));
+  app.get('/api/devices/:id', allowed(), (req, res) => res.json(deviceView(req.user, req.params.id)));
   /** Only administrators, because a group can give users access to the tablet. */
   app.put('/api/devices/:id/groups', adminOnly, json, (req, res) => {
     const d = devices.get(req.params.id);
@@ -753,6 +849,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     // Assigning a profile shows its contents, so that is only possible with profiles that this user already sees.
     const known = knownProfiles(req.user);
     if (Array.isArray(profileIds) && profileIds.some((p) => !known.has(p) && store.data.profiles.some((x) => x.id === p))) throw new HttpError(403, 'Only administrators can assign a profile that is on none of your tablets');
+    if (name !== undefined) groups.checkRename(req.user, d, name);
     if (config || profileIds !== undefined) devices.setConfig(d.id, config, profileIds);
     if (name !== undefined) devices.rename(d.id, name);
     log(req, 'Changed settings', d.name);
@@ -798,6 +895,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     if (permission === 'admin' && !req.user.admin) throw new HttpError(403, 'Administrators only');
     if (permission === 'admin') mustBeRecent(req);
     if (action === 'releaseOwner' && d.lost) throw new HttpError(409, 'End lost mode first');
+    if (action.startsWith('lock.')) checkLockAction(d, devices.config(d), action);
     const duration = action === 'unlock' && Number.isInteger(req.body?.minutes) && `${req.body.minutes} min`;
     const target = [d.name, req.body?.path || req.body?.package || duration].filter(Boolean).join(', ');
     const message = action === 'message' && devices.messages.add(d.id, actionArgs(action, req.body), req.user.username);
@@ -832,6 +930,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
   app.post('/api/devices/:id/install/:release', async (req, res) => {
     const d = allow(req, 'apps');
     const r = release(req.params.release);
+    if (devices.conns.has(d.id)) devices.checkRelease(d.id, r);
     log(req, 'Installation of {package} {version}', d.name, { package: r.package, version: r.versionName });
     if (!devices.conns.has(d.id)) {
       queue.add(d.id, 'install', { releaseId: r.id, package: r.package }, req.user.username);
@@ -889,7 +988,8 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     const id = randomToken(9);
     const file = store.apkPath({ id });
     try {
-      const r = { id, ...(await receive(req, file)), uploadedAt: Date.now(), ...(await readApk(file)), ...(req.query.hold && { held: true }) };
+      const r = { id, ...(await receive(req, file)), uploadedAt: Date.now(), ...(await readRelease(file, (n) => path.join(dataDir, `upload-${id}-${n}.part`))), ...(req.query.hold && { held: true }) };
+      if (r.package === AGENT_PACKAGE && r.parts) throw new HttpError(400, 'The MDM app has to be a single APK');
       const known = store.data.releases.find((x) => x.package === r.package);
       if (r.package === AGENT_PACKAGE && known && known.cert !== r.cert) {
         throw new HttpError(409, 'This MDM app is signed with a different key; tablets would refuse the update');
@@ -997,6 +1097,19 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     log(req, 'Command cancelled: {command}', d.name, { command: queue.remove(d.id, req.params.item).action });
     res.json({ ok: true });
   });
+  /** The certificate of one tablet; the private key goes in, but never out again. */
+  app.put('/api/devices/:id/certificates', recent, json, (req, res) => {
+    const d = allow(req, 'config');
+    const { name } = resources.addClientCert(d.id, req.body || {});
+    log(req, 'Added client certificate', [d.name, name].join(', '));
+    res.json(deviceView(req.user, d.id));
+  });
+  app.delete('/api/devices/:id/certificates/:name', (req, res) => {
+    const d = allow(req, 'config');
+    resources.removeClientCert(d.id, req.params.name);
+    log(req, 'Removed client certificate', [d.name, req.params.name].join(', '));
+    res.json(deviceView(req.user, d.id));
+  });
   app.post('/api/devices/:id/sync', async (req, res) => {
     const d = allow(req, 'config');
     if (!devices.conns.has(d.id)) throw new HttpError(409, 'Tablet is offline');
@@ -1057,7 +1170,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
       } catch { /* no valid Origin */ }
       const sid = auth.sid(req);
       const user = auth.user(sid);
-      if (!sameOrigin || !user || mustSetup(user) || !(secure || allowHttp)) return deny(socket);
+      if (!sameOrigin || !user || mustSetup(user, sid) || !(secure || allowHttp)) return deny(socket);
       return wss.handleUpgrade(req, socket, head, (ws) => attachUi(ws, sid, user.id));
     }
     deny(socket);
@@ -1080,7 +1193,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
       try {
         const m = JSON.parse(data.toString());
         const user = auth.user(sid);
-        if (!user || mustSetup(user)) return ws.close(4003, 'session expired');
+        if (!user || mustSetup(user, sid)) return ws.close(4003, 'session expired');
         if (m.type === 'watch') {
           stop();
           const d = devices.get(m.device);
@@ -1137,6 +1250,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     } catch (e) {
       console.error('Saving measurements failed', e); // a full disk, for example; the rest has to go on
     }
+    groups.refresh();
     workflows.tick();
     rollouts.tick();
     queue.tick();
@@ -1162,5 +1276,6 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     wss.clients.forEach((c) => c.terminate());
     store.close();
   });
-  return { server, httpsServer, store, database, devices, scripts, auth, enrollments, settings, mailer, webhook, alerts, backups, tls, queue, rollouts, software, resources, history, metrics, locations, workflows, areas, attestation, homeAssistant, applySettings };
+  groups.refresh(); // what became too old while the server was off
+  return { server, httpsServer, store, groups, tokens, database, devices, scripts, auth, oidc, enrollments, settings, mailer, webhook, alerts, backups, tls, queue, rollouts, software, resources, history, metrics, locations, workflows, areas, attestation, homeAssistant, applySettings };
 }

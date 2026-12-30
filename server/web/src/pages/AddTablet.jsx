@@ -63,7 +63,7 @@ export function AddTablet() {
                 <Field label={t('Address of this server as the tablet sees it')} name="server" type="url" required defaultValue={db.httpsUrl || (local ? '' : window.location.origin)} placeholder="https://192.168.1.10:8443" help={db.httpsUrl ? undefined : t('For an encrypted connection, first fill in the addresses under Settings.')} />
                 <Field label={t('Name of the tablet')} name="name" placeholder={t('Living room')} htmlInput={{ maxLength: 50 }} />
                 <ProfilePicker ids={picked} onChange={setPicked} />
-                {db.groups.length > 0 && <Box><Dim small>{t('Groups')}</Dim><FormGroup>{byName(db.groups).map((g) => <Check key={g.id} name="group" value={g.id} label={g.name} />)}</FormGroup></Box>}
+                {db.groups.some((g) => !g.rules) && <Box><Dim small>{t('Groups')}</Dim><FormGroup>{byName(db.groups.filter((g) => !g.rules)).map((g) => <Check key={g.id} name="group" value={g.id} label={g.name} />)}</FormGroup></Box>}
                 <Page>
                   <Field label={t('Number of tablets with this code')} name="uses" type="number" defaultValue="1" required htmlInput={{ min: 1, max: 500 }} />
                   <Field label={t('Valid for (hours)')} name="hours" type="number" defaultValue="24" required htmlInput={{ min: 1, max: 720 }} />
