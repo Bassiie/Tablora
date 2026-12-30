@@ -20,6 +20,16 @@
     <string name="not_set_up">Tablora is nog niet ingericht.\nVoer provision.ps1 uit op je pc.</string>
     <string name="enrolling">Aanmelden bij %1$s</string>
     <string name="no_start_page">Aangemeld.\nStel een startpagina in via de beheerpagina.</string>
+    <string name="consent_title">Deze tablet wordt beheerd</string>
+    <string name="consent_who">De beheerder van %1$s gaat deze tablet beheren. Ga alleen verder als je daarmee akkoord gaat.</string>
+    <string name="consent_sees_title">De beheerder kan zien</string>
+    <string name="consent_sees">• De toestand van de tablet, zoals de batterij, het netwerk, de opslag en de geïnstalleerde apps\n• De pagina die in Tablora open is\n• Het scherm, het klembord en de bestanden, voor beheer op afstand\n• De locatie, als de beheerder dat aanzet of de tablet als kwijt markeert</string>
+    <string name="consent_does_title">De beheerder kan</string>
+    <string name="consent_does">• De tablet op afstand bedienen, vergrendelen en herstarten\n• Apps installeren, bijwerken, verbergen en verwijderen\n• Instellingen, netwerken en rechten van apps wijzigen, en scripts uitvoeren\n• De tablet wissen</string>
+    <string name="consent_data">Tablora stuurt deze gegevens naar de server hierboven. Bewegingsdetectie vergelijkt de camerabeelden op de tablet zelf en verstuurt ze niet.</string>
+    <string name="consent_agree">Akkoord en verder</string>
+    <string name="consent_decline">Niet akkoord</string>
+    <string name="consent_decline_warning">Als je niet akkoord gaat, maakt Tablora geen verbinding met de server en stopt het instellen. Misschien moet je de tablet terugzetten naar de fabrieksinstellingen voordat je hem kunt gebruiken.</string>
     <string name="checklist_title">Tablet is aangemeld. Geef nog deze rechten:</string>
     <string name="not_available">Niet beschikbaar op deze tablet</string>
     <string name="skip">Overslaan en afronden</string>

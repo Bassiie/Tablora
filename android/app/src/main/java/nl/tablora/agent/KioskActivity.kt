@@ -140,6 +140,7 @@ class KioskActivity : Activity() {
     override fun onResume() {
         super.onResume()
         resumed = true
+        if (Prefs.offer != null) startActivity(Intent(this, PolicyComplianceActivity::class.java))
         applyConfig()
         onUserInteraction()
         if (dialog?.isShowing != true) showMessages()

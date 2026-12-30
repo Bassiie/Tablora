@@ -41,6 +41,11 @@ object Prefs {
         get() = sp.getBoolean("setupDone", false)
         set(v) { sp.edit().putBoolean("setupDone", v).commit() }
 
+    /** Server, token and fingerprint from the QR code, while nobody has agreed yet; see [Setup.offer]. */
+    var offer: JSONObject?
+        get() = sp.getString("offer", null)?.let(::JSONObject)
+        set(v) { sp.edit().putString("offer", v?.toString()).commit() }
+
     /** Same server and enrollment, different address. */
     fun move(server: String, pin: String) = sp.edit().putString("server", server.trimEnd('/')).putString("serverPin", pin).commit()
 
