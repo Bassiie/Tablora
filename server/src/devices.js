@@ -415,14 +415,29 @@ export class Devices extends EventEmitter {
     this.emit('removed', id);
   }
 
+  /** An older app would install only the base of a bundle. Not a temporary error, so nothing tries it again by itself. */
+  canInstall(id, release) {
+    return !release.parts || !!this.get(id).info.features?.includes('splitApks');
+  }
+
+  checkRelease(id, release) {
+    if (!this.canInstall(id, release)) throw new HttpError(400, 'The MDM app on this tablet is too old for apps that consist of several APKs. Update the MDM app.');
+  }
+
+  async sendRelease(id, release) {
+    this.checkRelease(id, release);
+    const files = release.parts ? { parts: release.parts.map(({ name, size, sha256 }) => ({ name, size, sha256 })) } : { sha256: release.sha256 };
+    return this.send(id, 'install', { releaseId: release.id, package: release.package, ...files }, INSTALL_TIMEOUT);
+  }
+
   /** Resolves when the tablet has downloaded the app and handed it to Android; the result follows in onInstall. */
   async install(id, release) {
     this.installs.set(id, { at: Date.now(), msg: 'Sending {package} {version}', params: { package: release.package, version: release.versionName } });
     this.emit('change', id);
     try {
-      await this.send(id, 'install', { releaseId: release.id, sha256: release.sha256, package: release.package }, INSTALL_TIMEOUT);
+      await this.sendRelease(id, release);
     } catch (e) {
-      this.installs.set(id, { at: Date.now(), msg: '{package}: failed, {reason}', params: { package: release.package, reason: e.message } });
+      this.installs.set(id, { at: Date.now(), msg: '{package}: failed, {$reason}', params: { package: release.package, $reason: e.message } });
       if (this.store.data.devices[id]) {
         this.emit('installFailed', id, release.package, e.message, e.status);
         this.emit('change', id);

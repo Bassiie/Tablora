@@ -133,6 +133,9 @@ Tick tablets on the **Tablets** page and choose an action. You only see actions 
 
 - **Apps:** upload APKs under **Updates & apps > Apps** and list the package names in the profile, under Apps. Tablets install and update
   them silently, and remove or hide unwanted apps.
+- **Apps that consist of several APKs:** upload the whole bundle, as `.apks` (from bundletool), `.xapk` or `.apkm`. Every tablet installs the base and the
+  parts for its processor, screen and languages. If you change the language of a tablet later, install the app again. Not possible are encrypted bundles, bundles with
+  extra data files (OBB), and Tablora itself. Tablets with an older version of the MDM app do not get a bundle; the page of the tablet, the rollout and compliance say so.
 - **Files, wifi and certificates** are modules of a profile. Upload the files first, under **Updates & apps > Files for profiles**. Tablets check them when they connect, after a change and every few
   hours. What you take off the list is removed again, except a wifi network that is in use. The server stores wifi passwords
   readable and sends them to the tablets, so use https and encrypt your backups.

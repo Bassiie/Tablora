@@ -12,7 +12,7 @@ import { Auth, Limiter, PERMISSIONS } from './auth.js';
 import { AGENT_PACKAGE, Devices } from './devices.js';
 import { Enrollments } from './enrollment.js';
 import { HttpError } from './errors.js';
-import { readApk } from './apk.js';
+import { readRelease } from './bundle.js';
 import { SCHEMA } from './schema.js';
 import { Settings } from './settings.js';
 import { Tls } from './tls.js';
@@ -189,8 +189,18 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     clearTimeout(t.timer);
     return t;
   };
-  app.get('/device/releases/:id/apk', deviceAuth, (req, res) =>
-    res.sendFile(path.resolve(store.apkPath(release(req.params.id)))));
+  app.get('/device/releases/:id/apk', deviceAuth, (req, res) => {
+    const r = release(req.params.id);
+    if (r.parts) throw new HttpError(409, 'The MDM app on this tablet is too old for apps that consist of several APKs. Update the MDM app.');
+    res.sendFile(path.resolve(store.apkPath(r)));
+  });
+  /** One of the APKs of a bundle; they are stored one after another in a single file. */
+  app.get('/device/releases/:id/parts/:n', deviceAuth, (req, res) => {
+    const r = release(req.params.id);
+    const part = /^\d{1,3}$/.test(req.params.n) && r.parts?.[req.params.n];
+    if (!part) throw new HttpError(404, 'APK not found');
+    res.sendFile(path.resolve(store.apkPath(r)), { start: part.offset, end: part.offset + part.size - 1, acceptRanges: false, etag: false, lastModified: false });
+  });
   app.get('/device/files/:id', deviceAuth, (req, res) =>
     res.sendFile(path.resolve(store.filePath(resources.allowed(req.deviceId, req.params.id)))));
 
@@ -431,7 +441,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
       devices: Object.keys(store.data.devices).filter((id) => can(user, id)).map((id) => deviceView(user, id)),
       profiles: store.data.profiles.filter((p) => known.has(p.id)).map((p) => profileView(user, p)),
       groups: groups.visible(user),
-      releases: auth.has(user, 'apps') ? store.data.releases : [],
+      releases: auth.has(user, 'apps') ? store.data.releases.map((r) => (r.parts ? { ...r, parts: r.parts.length } : r)) : [],
       images: auth.has(user, 'config') ? resources.images() : [],
       schema: SCHEMA,
       permissions: PERMISSIONS,
@@ -832,6 +842,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
   app.post('/api/devices/:id/install/:release', async (req, res) => {
     const d = allow(req, 'apps');
     const r = release(req.params.release);
+    if (devices.conns.has(d.id)) devices.checkRelease(d.id, r);
     log(req, 'Installation of {package} {version}', d.name, { package: r.package, version: r.versionName });
     if (!devices.conns.has(d.id)) {
       queue.add(d.id, 'install', { releaseId: r.id, package: r.package }, req.user.username);
@@ -889,7 +900,8 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     const id = randomToken(9);
     const file = store.apkPath({ id });
     try {
-      const r = { id, ...(await receive(req, file)), uploadedAt: Date.now(), ...(await readApk(file)), ...(req.query.hold && { held: true }) };
+      const r = { id, ...(await receive(req, file)), uploadedAt: Date.now(), ...(await readRelease(file, (n) => path.join(dataDir, `upload-${id}-${n}.part`))), ...(req.query.hold && { held: true }) };
+      if (r.package === AGENT_PACKAGE && r.parts) throw new HttpError(400, 'The MDM app has to be a single APK');
       const known = store.data.releases.find((x) => x.package === r.package);
       if (r.package === AGENT_PACKAGE && known && known.cert !== r.cert) {
         throw new HttpError(409, 'This MDM app is signed with a different key; tablets would refuse the update');

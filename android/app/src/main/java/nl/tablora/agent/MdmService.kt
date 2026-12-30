@@ -565,14 +565,37 @@ class MdmService : Service() {
         }
         "install" -> {
             val apk = File(cacheDir, "update.apk")
+            val path = "releases/${a.getString("releaseId")}"
+            val parts = a.optJSONArray("parts")
             synchronized(Installer) {
-                download("releases/${a.getString("releaseId")}/apk", File(cacheDir, "update.part"), apk)
-                Installer.install(this, apk, a.getString("sha256"), a.getString("package"))
-                apk.delete()
+                if (parts != null) installParts(path, List(parts.length()) { parts.getJSONObject(it) }, a.getString("package"))
+                else {
+                    download("$path/apk", File(cacheDir, "update.part"), apk)
+                    Installer.install(this, listOf(apk to a.getString("sha256")), a.getString("package"))
+                    apk.delete()
+                }
             }
             Unit
         }
         else -> error("Unknown command; update the app")
+    }
+
+    /** An app that consists of several APKs, the base first; only downloads what this tablet needs. */
+    private fun installParts(path: String, parts: List<JSONObject>, pkg: String) {
+        val dir = File(cacheDir, "parts")
+        dir.deleteRecursively()
+        try {
+            check(dir.mkdirs()) { "The folder cannot be created" }
+            val chosen = Splits.choose(this, parts.map { it.getString("name") })
+            val apks = parts.withIndex().filter { it.value.getString("name") in chosen }.map { (i, p) ->
+                val apk = File(dir, "$i.apk")
+                download("$path/parts/$i", File(dir, "part"), apk)
+                apk to p.getString("sha256")
+            }
+            Installer.install(this, apks, pkg)
+        } finally {
+            dir.deleteRecursively()
+        }
     }
 
     private fun activity() = KioskActivity.instance ?: run { KioskActivity.show(this); error("The browser is starting, try again") }
@@ -630,7 +653,7 @@ class MdmService : Service() {
         .put("files", Environment.isExternalStorageManager()).put("proximity", presence.hasSensor)
         .put("keyLevel", TabletKey.level).put("sdk", Build.VERSION.SDK_INT).put("patch", Build.VERSION.SECURITY_PATCH)
         .put("adb", Settings.Global.getInt(contentResolver, Settings.Global.ADB_ENABLED, 0) == 1)
-        .put("features", JSONArray(listOf("sync", "lost", "messages", "location", "appPolicy", "attestation", "network", "look", "clipboard", "scripts", "androidSettings", "pinLimit") + if (Build.VERSION.SDK_INT >= 34) listOf("blackScreen") else emptyList())).put("packages", packages())
+        .put("features", JSONArray(listOf("sync", "lost", "messages", "location", "appPolicy", "attestation", "network", "look", "clipboard", "scripts", "androidSettings", "pinLimit", "splitApks") + if (Build.VERSION.SDK_INT >= 34) listOf("blackScreen") else emptyList())).put("packages", packages())
 
     /** Version per app, without the apps that came with the tablet unless they are updated or required. */
     private fun packages() = JSONObject().also { o ->
