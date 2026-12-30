@@ -118,6 +118,87 @@ A backup cannot be restored in an organization if another one on the same server
 **Limits:** everything runs in one process. If the database of one organization is damaged, the others go on, and the page shows the reason. But an organization that keeps the server very
 busy does slow down the others. For organizations that do not trust each other at all, a server for each is still the strongest separation.
 
+## Two servers
+
+With a second server, management goes on when the first one fails. One is **active**; the other one is **standby**: it copies everything continuously and can take over. This is off unless you
+set it up. The tablets themselves keep working without a server, so this is about managing them, messages, alerts and the remote screen.
+
+**What you need:** two computers with the same version of Tablora, that can reach each other on the https port (8443), and one address that leads to whichever is active. For that address there
+are two ways:
+
+- **A reverse proxy or load balancer** in front of both. Let it check `http://<server>:8080/ready`, which answers `200` only on the active server and `503` on the other one. For HAProxy:
+  ```
+  backend tablora
+    option httpchk GET /ready
+    http-check expect status 200
+    default-server check inter 2s fall 2 rise 1
+    server one 192.168.1.10:8080
+    server two 192.168.1.11:8080
+  ```
+  Everything depends on that proxy now, so it should not be on one of the two servers.
+- **A virtual IP address** that moves along, with keepalived on both servers (Linux) and this check:
+  ```
+  vrrp_script tablora {
+    script "/usr/bin/curl -fs -m 2 http://127.0.0.1:8080/ready"
+    interval 2
+    fall 2
+  }
+  ```
+  Use `state BACKUP` and the same priority on both, and add the check with `track_script`.
+
+Use that shared address under **Settings > Address and certificate**. `/health` is something else: it only says that the program works, and is fine on both.
+
+**Setting it up**
+
+1. Make a secret and put the same file on both servers: `openssl rand -base64 32 > tablora-ha.secret`. On Linux the container has to be able to read it (`chown 1000`, `chmod 400`). Whoever has it can
+   get all data. If you use `SECRET_KEY_FILE`, both need that same key as well. The servers check this, and never send either of them.
+2. Fill in [docker-compose.standby.yml](../docker-compose.standby.yml) on both. `HA_PARTNER` is the address of the other server itself. No certificate has to be copied: the servers recognize each
+   other by the secret, also with a certificate of their own, and notice it if something in between changes the connection. So there cannot be a proxy between them.
+3. Start the existing server with `HA_ROLE: active` and the new one with `HA_ROLE: standby`. The standby server shows a page at `https://<its address>:8443` that tells whether it is up to date.
+   **About Tablora** on the active one shows it too, and you get an alert if the standby server cannot be reached for five minutes.
+
+Data that the standby server already had is not lost: it moves to `ha-old` in the data folder.
+
+**What is copied:** the databases of all organizations, apps, files and the certificates. Changes follow within about a tenth of a second, uploaded files as fast as the network allows. If the active
+server fails suddenly, you lose what was changed in the last moment, normally less than half a second, and files that were still being copied. When the servers were out of contact before that, you lose everything since then.
+**Not copied** are backups: each server has its own folder for them, and only the active one makes them.
+
+**Taking over by hand**
+
+- Open the page of the standby server, log in as an administrator of the main organization and choose **Take over**. Somebody who can only log in through a provider or with a passkey uses the command.
+- Or on that server: `docker compose exec tablora node src/takeover.js`. With `--status` it only shows how it is doing.
+
+If the active server can be reached, it hands over the last changes and stops. Nothing is lost, and it becomes the standby server. That is also the way for maintenance. If it cannot be reached, first make sure that
+it is really off or cut off from the tablets, and confirm that on the page or with `--force`.
+
+**Taking over by itself** is a choice, with `HA_TAKEOVER_SECONDS` (at least 15; 30 is a good start). The standby server then takes over after so many seconds without contact, plus a few to be sure. Set it to the same on both servers.
+
+**Both active: the risk.** Two servers cannot know whether the other one is broken or only the network between them. If that network breaks while both still work, automatic takeover makes both active for a
+while. Tablets and people then change things on two servers, and only one of the two can stay. Tablora does this about it:
+
+- Every takeover gets a higher number. As soon as the servers reach each other again, the one with the lower number stops immediately, moves its own data to `ha-old/<date>` and follows the other one. Changes that were
+  made there in the meantime are **not** combined; you have to look them up in that folder. It is a complete data folder, so you can start a separate server with it. The last five are kept, and they contain the same secrets as the server.
+- With `HA_WITNESS`, an address with a port that both can reach, such as the router (`192.168.1.1:80`), a server that has lost both the other server and the witness knows that it is cut off itself. The standby server then does not take over, and the
+  active one stops before the other one takes over. This covers a broken cable or switch port, the most common case.
+- What stays possible: both reach the witness, but not each other. So connect both servers and the router to the same switch. If you never want two active servers, take over by hand only.
+- The active server that lost everything around it only starts again once it can reach the other server, or when you decide so with `takeover.js --force`.
+
+**After a takeover** everybody has to log in again, and tablets connect again by themselves. Commands that were waiting for an offline tablet still go out; one that was sent in the last moment can arrive twice, such as a message or a
+restart. After a takeover without the other server, a waiting **factory reset** is cancelled, with an alert, because it may just have been called off and erasing cannot be undone. Start it again if it is still needed.
+Rollouts and workflows go on where they were. An alert can be sent twice.
+
+**Going back:** start the old server again. It notices that it was replaced and becomes the standby server, also with `HA_ROLE: active`, because that only counts the first time. When it is up to date you can take over there, but you do not have to.
+
+**Updating both servers**
+
+1. Update the standby server, and wait until its page says that it is up to date.
+2. Take over on it. The new version is now in use.
+3. Update the other one. Until then it follows, but cannot take over, because an older version cannot read the data of a newer one.
+
+`reset.js` works on the active server. If taking over happens by itself, restart that server within the number of seconds that you chose.
+
+**Stopping with two servers:** take the `HA_` lines out on the active server and turn the other one off first. Never start both without them.
+
 ## Settings, profiles and users
 
 - All settings of the app are in the web UI. A **profile** applies to several tablets; settings can differ per tablet.

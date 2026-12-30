@@ -45,7 +45,7 @@ import { Tokens } from './tokens.js';
 import { Vault } from './vault.js';
 import { csp, webui } from './webui.js';
 
-const { version: VERSION } = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url)));
+export const { version: VERSION } = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url)));
 const TRANSFER_WAIT = 20000;
 const TRANSFER_MAX = 60 * 60 * 1000;
 /** Lines of the log per page. */
@@ -63,13 +63,14 @@ const validGrid = (grid) => {
 
 /**
  * `tls`: also serve https. `httpsPort` is the port as browsers see it. `allowHttp`: allow management over unencrypted http.
+ * `standby`: tells how the standby server is doing, if there is one; see Ha.
  * `keyFile`: file with the key that encrypts the database. `adminPassword`: create the account "admin" and skip the setup page.
  */
-export async function createApp({ dataDir, adminPassword, backupDir = path.join(dataDir, 'backups'), tls: useTls, httpsPort = 8443, allowHttp = !useTls, keyFile, mailDelay }) {
+export async function createApp({ dataDir, adminPassword, backupDir = path.join(dataDir, 'backups'), tls: useTls, httpsPort = 8443, allowHttp = !useTls, keyFile, mailDelay, standby = null }) {
   const vault = Vault.read(keyFile);
   const shared = { httpsPort, allowHttp, mailDelay };
   const organizations = new Organizations({ dataDir, backupDir, vault, make: (own) => createOrganization({ ...shared, ...own }) });
-  const main = await createOrganization({ ...shared, dataDir, backupDir, vault, adminPassword, useTls, others: organizations.others(null), organizations });
+  const main = await createOrganization({ ...shared, dataDir, backupDir, vault, adminPassword, useTls, standby, others: organizations.others(null), organizations });
   await organizations.start(main);
   const { tls } = main;
   if (tls && organizations.hosts.length) await main.applySettings(); // now with the names of the others in the certificate
@@ -124,7 +125,7 @@ async function createOrganization(options) {
   }
 }
 
-async function build(store, started, { dataDir, backupDir, vault, adminPassword, useTls, httpsPort, allowHttp, mailDelay, organizations = null, organization = null, others, disk = null }) {
+async function build(store, started, { dataDir, backupDir, vault, adminPassword, useTls, httpsPort, allowHttp, mailDelay, standby = null, organizations = null, organization = null, others, disk = null }) {
   const { database } = store;
   const auth = new Auth(store, organization);
   const can = auth.can.bind(auth);
@@ -218,6 +219,8 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
     database.prepare('SELECT 1').get();
     res.json({ ok: true });
   });
+  // For a load balancer: with a standby server only the active one says yes; see Ha.
+  app.get('/ready', (req, res) => res.json({ ok: true }));
   // Management over https only; tablets and the setup wizard may use http as well.
   app.use((req, res, next) => {
     // The setup page of a new server may be opened through it; without users there is nothing else to reach.
@@ -601,7 +604,7 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
   const startedAt = Date.now();
   app.get('/api/about', ({ user }, res) => res.json({
     version: VERSION,
-    ...(user.admin && { app: store.latest(AGENT_PACKAGE)?.versionName, ...(!organization && { node: process.versions.node, startedAt }) }),
+    ...(user.admin && { app: store.latest(AGENT_PACKAGE)?.versionName, ...(!organization && { node: process.versions.node, startedAt }), ...(standby && { standby: standby() }) }),
   }));
 
   // ---------- administrators only ----------
