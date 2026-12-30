@@ -264,6 +264,12 @@ object Prefs {
     val updateUntil get() = config.optString("updateUntil", "05:00")
     val freezeFrom get() = config.optString("freezeFrom")
     val freezeUntil get() = config.optString("freezeUntil")
+    val frpMode get() = config.optString("frpMode", "default")
+    /** Ids of Google accounts. */
+    val frpAccounts get() = list("frpAccounts")
+    val supportMessage get() = config.optString("supportMessage")
+    val supportDetails get() = config.optString("supportDetails")
+    val lockMessage get() = config.optString("lockMessage")
     val timeZone get() = config.optString("timeZone")
     val speechLanguage get() = config.optString("speechLanguage", "en-US")
     val stateIntervalSec get() = config.optLong("stateIntervalSec", 60)
