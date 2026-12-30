@@ -79,6 +79,11 @@ object Prefs {
         get() = JSONObject(sp.getString("network", "{}")!!)
         set(v) { sp.edit().putString("network", v.toString()).commit() }
 
+    /** See [Apn]. */
+    var apn: JSONObject
+        get() = JSONObject(sp.getString("apn", "{}")!!)
+        set(v) { sp.edit().putString("apn", v.toString()).commit() }
+
     /** Private DNS was chosen by us and has to go back to automatic later. */
     var dnsSet
         get() = sp.getBoolean("dnsSet", false)

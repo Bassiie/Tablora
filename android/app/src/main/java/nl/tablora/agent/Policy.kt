@@ -81,6 +81,7 @@ object Policy {
         dpm.setStatusBarDisabled(admin, kiosk && (lost || !Prefs.showStatusBar))
         ScreenLock.sync(ctx)
         NetworkPolicy.sync(ctx)
+        Apn.follow(ctx)
         device(ctx, dpm, admin)
         Protection.apply(ctx)
     }
@@ -245,6 +246,7 @@ object Policy {
         AndroidSettings.apply(ctx)
         Certificates.release(ctx)
         try { Usage.release(ctx) } catch (e: Exception) { Log.w(TAG, "Mobile data stays blocked: ${e.message}") }
+        try { Apn.release(ctx) } catch (e: Exception) { Log.w(TAG, "The APNs stay behind: ${e.message}") }
         try { ScreenLock.forget(ctx) } catch (e: Exception) { Log.w(TAG, "Removing the token for the lock code failed: ${e.message}") }
         dpm(ctx).setUserControlDisabledPackages(admin(ctx), emptyList())
         dpm(ctx).clearDeviceOwnerApp(ctx.packageName)

@@ -14,7 +14,7 @@ import java.io.File
 import java.security.MessageDigest
 
 /**
- * Brings certificates, wifi networks, permissions and settings of apps, settings of Android, and files in line with the profile, and runs the
+ * Brings certificates, wifi networks, APNs, permissions and settings of apps, settings of Android, and files in line with the profile, and runs the
  * scripts of the profile. Remembers what it added itself, so it only removes its own work. Runs on a background thread.
  */
 object Sync {
@@ -49,6 +49,7 @@ object Sync {
         val certs = want.optJSONArray("certs").objects()
         val wifi = want.optJSONArray("wifi").objects()
         val clientCerts = want.optJSONArray("clientCerts").objects()
+        val apns = want.optJSONArray("apns") ?: JSONArray()
         val files = want.optJSONArray("files").objects()
         val scripts = want.optJSONArray("scripts").objects()
         try {
@@ -56,8 +57,9 @@ object Sync {
                 certificates(ctx, certs, managed.group("certs"), problems)
                 Certificates.sync(ctx, clientCerts, managed.group("clientCerts"), problems)
                 networks(ctx, wifi, managed.group("wifi"), problems)
+                Apn.sync(ctx, apns)
                 AppPolicy.apply(ctx, problems::add)
-            } else if (certs.isNotEmpty() || wifi.isNotEmpty() || clientCerts.isNotEmpty() || AppPolicy.wanted) problems.add("The app is not Device Owner")
+            } else if (certs.isNotEmpty() || wifi.isNotEmpty() || clientCerts.isNotEmpty() || apns.length() > 0 || AppPolicy.wanted) problems.add("The app is not Device Owner")
             AndroidSettings.apply(ctx, problems::add)
             if (files.isNotEmpty() || managed.group("files").length() > 0) {
                 if (Environment.isExternalStorageManager()) files(ctx, files, managed.group("files"), problems, fetch)
