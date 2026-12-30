@@ -336,6 +336,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
       delete v.overrides;
       delete v.base;
       delete v.from;
+      delete v.clientCerts;
     }
     if (!can(user, id, 'control')) delete v.messages;
     v.metrics = metrics.of(id);
@@ -996,6 +997,19 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     else if (q && !req.user.admin) throw new HttpError(403, 'Administrators only');
     log(req, 'Command cancelled: {command}', d.name, { command: queue.remove(d.id, req.params.item).action });
     res.json({ ok: true });
+  });
+  /** The certificate of one tablet; the private key goes in, but never out again. */
+  app.put('/api/devices/:id/certificates', recent, json, (req, res) => {
+    const d = allow(req, 'config');
+    const { name } = resources.addClientCert(d.id, req.body || {});
+    log(req, 'Added client certificate', [d.name, name].join(', '));
+    res.json(deviceView(req.user, d.id));
+  });
+  app.delete('/api/devices/:id/certificates/:name', (req, res) => {
+    const d = allow(req, 'config');
+    resources.removeClientCert(d.id, req.params.name);
+    log(req, 'Removed client certificate', [d.name, req.params.name].join(', '));
+    res.json(deviceView(req.user, d.id));
   });
   app.post('/api/devices/:id/sync', async (req, res) => {
     const d = allow(req, 'config');

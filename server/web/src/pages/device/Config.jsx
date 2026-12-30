@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Box, FormGroup, Link, Typography } from '@mui/material';
 import { act, api, reload, run, useRun } from '../../api.js';
+import { TabletCerts } from '../../components/ClientCerts.jsx';
 import { Collapsible } from '../../components/Collapsible.jsx';
 import { ConfigFields, defaults, useConfig } from '../../components/ConfigFields.jsx';
 import { OldApp } from '../../components/OldApp.jsx';
@@ -121,5 +122,5 @@ const Management = ({ d, admin }) => {
 export function Config({ d }) {
   const db = useDb();
   const [version, renew] = useVersion();
-  return <><ConfigForm key={version} d={d} onSaved={renew} />{db.me.admin && <Groups d={d} />}<Management d={d} admin={db.me.admin} /></>;
+  return <><ConfigForm key={version} d={d} onSaved={renew} /><TabletCerts d={d} />{db.me.admin && <Groups d={d} />}<Management d={d} admin={db.me.admin} /></>;
 }

@@ -5,6 +5,7 @@ import { translate } from './i18n.js';
 import { AGENT_PACKAGE } from './devices.js';
 
 const MIN = 60_000;
+const DAY = 24 * 60 * MIN;
 const RETRY = [1, 5, 15, 60].map((m) => m * MIN);
 const KEEP = 24 * 60 * MIN;
 const LATE = 5 * MIN;
@@ -16,6 +17,7 @@ const NON_COMPLIANT_AFTER = 10 * MIN;
 export const PROBLEMS = {
   offline: 'alertOfflineMin', battery: 'alertBatteryLow', unplugged: 'alertUnpluggedMin', temp: 'alertBatteryTemp', storage: 'alertStorageFree',
   compliance: 'alertCompliance', unlocked: 'alertUnlocked', pin: 'alertPinFails', update: 'alertUpdateFailed',
+  clientCertificate: 'alertCertDays',
 };
 
 /** One way to send alerts, with a queue of its own. Messages are kept until they are sent, for a day at most. */
@@ -239,6 +241,9 @@ export class Alerts {
     if (!wrong.length) this.failing.delete(id);
     else if (!this.failing.has(id)) this.failing.set(id, now);
     rule('compliance', c.alertCompliance, wrong.length && now - this.failing.get(id) >= NON_COMPLIANT_AFTER, !wrong.length, 'not compliant ({count} problem(s))', 'compliant again', { count: wrong.length });
+    const [first] = this.devices.resources.clientCerts(d).sort((x, y) => x.validTo - y.validTo);
+    const soon = !!first && first.validTo - now < c.alertCertDays * DAY;
+    rule('clientCertificate', c.alertCertDays, soon, !soon, 'client certificate {certificate} expires on {date}', 'the client certificates are valid again', { certificate: first?.name, date: first && new Date(first.validTo).toISOString().slice(0, 10) });
     if (!online || s.battery == null) return;
 
     const battery = { percent: s.battery };

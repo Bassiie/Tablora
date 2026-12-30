@@ -154,6 +154,7 @@ export const SCHEMA = [
     { key: 'alertUpdateFailed', type: 'bool', def: true, label: 'Installation or update failed' },
     { key: 'alertPinFails', type: 'bool', def: true, feature: 'pinLimit', label: 'Wrong PIN entered 5 times or more' },
     { key: 'alertUnlocked', type: 'bool', def: false, label: 'Kiosk unlocked with the PIN' },
+    { key: 'alertCertDays', type: 'int', def: 30, min: 0, max: 365, label: 'Client certificate expires within (days)' },
     { key: 'alertCompliance', type: 'bool', def: false, label: 'Tablet not compliant for more than 10 minutes' },
   ]),
   ...G('Restrictions', [
@@ -256,6 +257,6 @@ export function validateCombination(c, wifi = []) {
   // Android also applies these rules to the networks that we add.
   for (const { ssid, security } of wifi) {
     if (c.wifiPolicy !== 'any' && c.wifiSsids.includes(ssid) !== (c.wifiPolicy === 'allow')) throw new HttpError(400, 'Wifi network {ssid} is not allowed by the settings under Network', { params: { ssid } });
-    if (c.wifiMinSecurity === 'enterprise' || (c.wifiMinSecurity === 'personal' && security === 'open')) throw new HttpError(400, 'Wifi network {ssid} is less secure than the settings under Network allow', { params: { ssid } });
+    if ((c.wifiMinSecurity === 'enterprise' && security !== 'enterprise') || (c.wifiMinSecurity === 'personal' && security === 'open')) throw new HttpError(400, 'Wifi network {ssid} is less secure than the settings under Network allow', { params: { ssid } });
   }
 }

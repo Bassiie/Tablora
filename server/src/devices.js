@@ -105,7 +105,7 @@ export class Devices extends EventEmitter {
   }
 
   view(id) {
-    const { tokenHash, key, autoPin, queue = [], ...d } = this.get(id);
+    const { tokenHash, key, autoPin, queue = [], clientCerts, ...d } = this.get(id);
     const latest = this.store.latest(AGENT_PACKAGE);
     const install = this.installs.get(id);
     const { config: base, from } = this.merged(d);
@@ -115,6 +115,7 @@ export class Devices extends EventEmitter {
       activeProfileIds: this.profileIds(d),
       base, from,
       config: this.config(this.get(id)),
+      clientCerts: this.resources.clientCertView(this.get(id)),
       online: this.conns.has(id),
       secure: this.conns.has(id) ? d.secure : null,
       lost: this.lostView(d),
@@ -402,6 +403,7 @@ export class Devices extends EventEmitter {
     this.get(id).name = clean;
     this.store.flush();
     this.emit('change', id);
+    this.resources.sync(id); // the name can be the user name for wifi
   }
 
   remove(id) {

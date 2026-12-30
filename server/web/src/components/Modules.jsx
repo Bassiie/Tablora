@@ -4,6 +4,7 @@ import Add from '@mui/icons-material/Add';
 import AndroidIcon from '@mui/icons-material/Android';
 import AppsIcon from '@mui/icons-material/Apps';
 import Block from '@mui/icons-material/Block';
+import Badge from '@mui/icons-material/BadgeOutlined';
 import Certificate from '@mui/icons-material/VerifiedUserOutlined';
 import Close from '@mui/icons-material/Close';
 import Extension from '@mui/icons-material/Extension';
@@ -16,6 +17,7 @@ import Lock from '@mui/icons-material/LockOutlined';
 import Notifications from '@mui/icons-material/NotificationsOutlined';
 import Palette from '@mui/icons-material/PaletteOutlined';
 import Place from '@mui/icons-material/PlaceOutlined';
+import PhoneLock from '@mui/icons-material/PhonelinkLock';
 import PublicIcon from '@mui/icons-material/Public';
 import Remote from '@mui/icons-material/ScreenshotMonitor';
 import RuleIcon from '@mui/icons-material/Rule';
@@ -34,7 +36,7 @@ import { Dim, IconAction, Page, Section } from './ui.jsx';
 const ICONS = {
   Browser: PublicIcon, 'Browser rules': RuleIcon, Kiosk: Lock, 'Look of the menu': Palette, Apps: AppsIcon, 'App permissions and app settings': Key, Screen: LightMode,
   'Motion and proximity': Sensors, 'Remote management': Remote, Location: Place, Network: Lan, Tablet: TabletIcon, 'Android settings': Tune, 'Android updates': SystemUpdate,
-  Compliance: Fact, Alerts: Notifications, Restrictions: Block, 'Files on the tablet': FileIcon, 'Wifi networks': WifiIcon, Certificates: Certificate, Scripts: Terminal,
+  Compliance: Fact, Alerts: Notifications, Restrictions: Block, 'Files on the tablet': FileIcon, 'Wifi networks': WifiIcon, Certificates: Certificate, 'Client certificates': Badge, 'Screen lock': PhoneLock, Scripts: Terminal,
 };
 const iconOf = (id) => ICONS[id] || AndroidIcon;
 const twoLines = { display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' };

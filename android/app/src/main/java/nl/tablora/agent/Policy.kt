@@ -11,6 +11,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.hardware.display.DisplayManager
+import android.net.Uri
 import android.os.Build
 import android.os.UserManager
 import android.provider.Settings
@@ -23,6 +24,8 @@ import java.util.TimeZone
 
 class AdminReceiver : DeviceAdminReceiver() {
     override fun onProfileProvisioningComplete(context: Context, intent: Intent) = Setup.provision(context, Setup.extras(intent))
+    /** Without this an app in the kiosk could not get a certificate: the screen of Android to choose one is not allowed there. */
+    override fun onChoosePrivateKeyAlias(context: Context, intent: Intent, uid: Int, uri: Uri?, alias: String?) = Certificates.choose(Certificates.names, alias)
 }
 
 /** Everything that goes through Device Owner. */
@@ -220,6 +223,7 @@ object Policy {
         apply(ctx)
         AppPolicy.apply(ctx)
         AndroidSettings.apply(ctx)
+        Certificates.release(ctx)
         dpm(ctx).setUserControlDisabledPackages(admin(ctx), emptyList())
         dpm(ctx).clearDeviceOwnerApp(ctx.packageName)
         Log.i(TAG, "Device Owner was given up")
