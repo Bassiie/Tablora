@@ -539,6 +539,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     workflows.load();
     areas.load();
     metrics.load();
+    groups.refresh();
     await applySettings();
     auth.sessions.clear();
     auth.pending.clear();
@@ -655,6 +656,17 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     broadcast((u) => ({ type: 'groups', groups: groups.visible(u) }));
     return result;
   };
+  groups.around = regroup;
+  /** Which tablets fit rules that are not saved yet. */
+  app.get('/api/groups/preview', adminOnly, (req, res) => {
+    let rules;
+    try {
+      rules = JSON.parse(req.query.rules);
+    } catch {
+      throw new HttpError(400, 'Invalid request');
+    }
+    res.json({ devices: groups.preview(rules || {}) });
+  });
   app.post('/api/groups', adminOnly, json, (req, res) => {
     const g = regroup(() => groups.save(null, req.body || {}));
     log(req, 'Created group', g.name);
@@ -753,6 +765,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     // Assigning a profile shows its contents, so that is only possible with profiles that this user already sees.
     const known = knownProfiles(req.user);
     if (Array.isArray(profileIds) && profileIds.some((p) => !known.has(p) && store.data.profiles.some((x) => x.id === p))) throw new HttpError(403, 'Only administrators can assign a profile that is on none of your tablets');
+    if (name !== undefined) groups.checkRename(req.user, d, name);
     if (config || profileIds !== undefined) devices.setConfig(d.id, config, profileIds);
     if (name !== undefined) devices.rename(d.id, name);
     log(req, 'Changed settings', d.name);
@@ -1137,6 +1150,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     } catch (e) {
       console.error('Saving measurements failed', e); // a full disk, for example; the rest has to go on
     }
+    groups.refresh();
     workflows.tick();
     rollouts.tick();
     queue.tick();
@@ -1162,5 +1176,6 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     wss.clients.forEach((c) => c.terminate());
     store.close();
   });
-  return { server, httpsServer, store, database, devices, scripts, auth, enrollments, settings, mailer, webhook, alerts, backups, tls, queue, rollouts, software, resources, history, metrics, locations, workflows, areas, attestation, homeAssistant, applySettings };
+  groups.refresh(); // what became too old while the server was off
+  return { server, httpsServer, store, groups, database, devices, scripts, auth, enrollments, settings, mailer, webhook, alerts, backups, tls, queue, rollouts, software, resources, history, metrics, locations, workflows, areas, attestation, homeAssistant, applySettings };
 }

@@ -93,7 +93,7 @@ forged afterwards, so recording them now is of no use.
 - **Groups** bring tablets together, for example per floor. A tablet can be in several. Under Tablets you can filter by group and then select
   everything that is shown. A user can get access to a group instead of separate tablets: access then follows the tablets that are put
   into the group or taken out of it, right away. That is why only administrators change groups. Settings come
-  from profiles, which can be assigned to a group.
+  from profiles, which can be assigned to a group. A group can also [fill itself](#groups-that-fill-themselves).
 - **Confirming:** ten minutes after logging in, the server asks for your password again (or a code from your authenticator app, or your passkey) for erasing a tablet,
   scripts, workflows, profiles, uploading apps, enrollment codes, moving a tablet, backups, users and the settings of the server. So an open browser is not enough to do the most harm.
 - **Failed logins** are in the log, and too many of them give an alert. After 8 failures an address has to wait for 5 minutes, and after 20 failures a
@@ -108,6 +108,23 @@ forged afterwards, so recording them now is of no use.
   names in Home Assistant is set under Settings. Texts on the tablet itself follow the language of Android.
   The texts are in `server/public/i18n/`; the English text is the key. A new file there needs an entry in `LANGUAGES` in
   `web/src/i18n.js`.
+
+## Groups that fill themselves
+
+Choose **By rules** on the page of a group. Tablets then join and leave by themselves, and with that get or lose the profiles, workflows, areas and so on of the group.
+
+- **Rules** are about the model, the manufacturer, the name in Tablora, the version of Android, the age of the security patch, the version of the MDM app or an installed
+  app. Choose whether all rules have to fit, or at least one. While you edit, you see which tablets fit now.
+- **Versions:** "is 8" also fits 8.1. A tablet that did not report something yet does not fit. There is no "is not".
+- **When:** after a tablet connects or reports something new, after renaming it, after changing the rules, and every minute for the age of the security patch. An offline
+  tablet keeps the last known values, and gets its other settings once it connects. A tablet only gets its settings again if its profiles really change.
+- **By hand** you cannot add or take out tablets, and an enrollment code cannot contain such a group. If you change the group back to one by hand, it keeps the tablets that it has.
+- **Installed app:** apps that came with the tablet only count if they were updated or are in a profile, as under [Reports](#reports).
+- **If profiles contradict each other** on a tablet that joins or leaves, that tablet stays as it was for that group. The Groups page and the log show why, and it is tried again every minute.
+- **Going in and out:** a profile of the group can change what a rule is about, for example by removing the app. After joining 5 times within an hour, the tablet stays out for a while.
+- **Be careful with access and secrets.** The rules rely on what a tablet says about itself, and somebody who controls a tablet can change that, also its name when it is
+  enrolled. The tablet then gets the profiles of the group, with for example wifi passwords, and the users with access to the group get access to the tablet. Choose tablets by
+  hand where that matters. Users who are not administrators cannot give a tablet a name with which it would change groups. Users who may install apps can influence a rule about an app.
 
 ## The table of tablets
 

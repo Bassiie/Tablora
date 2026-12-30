@@ -19,12 +19,13 @@ const INSTALL_TIMEOUT = 15 * 60_000; // includes the download by the tablet
 const INSTALLED_SHOWN = 10 * 60_000;
 
 /**
- * Keeps track of tablet connections and sends commands. Events: change, removed, frame, hello, applied, installFailed, installed, problem,
+ * Keeps track of tablet connections and sends commands. Events: change, described (name or info is new), removed, frame, hello, applied, installFailed, installed, problem,
  * points (as sent by the tablet), location (one stored point: { at, lat, lon, accuracy }) and located (the stored points changed).
  */
 export class Devices extends EventEmitter {
   constructor(store, enrollments) {
     super();
+    this.setMaxListeners(30); // many parts of the server listen
     this.store = store;
     this.enrollments = enrollments;
     this.keys = new TabletKeys(store);
@@ -157,6 +158,7 @@ export class Devices extends EventEmitter {
     this.store.audit(d.name, 'Tablet enrolled', e.createdBy);
     this.enrollments.purge();
     this.store.flush();
+    this.emit('described', id);
     this.emit('change', id);
     return { deviceId: id, deviceToken };
   }
@@ -216,6 +218,7 @@ export class Devices extends EventEmitter {
     if (m.type === 'hello') {
       const before = d.info.versionCode;
       d.info = cleanInfo(m.info);
+      this.emit('described', id);
       if (before && before !== d.info.versionCode) this.installs.delete(id);
     } else if (m.type === 'state') {
       d.state = cleanState(m.state);
@@ -401,6 +404,7 @@ export class Devices extends EventEmitter {
     if (!clean) throw new HttpError(400, 'The name cannot be empty');
     this.get(id).name = clean;
     this.store.flush();
+    this.emit('described', id);
     this.emit('change', id);
   }
 

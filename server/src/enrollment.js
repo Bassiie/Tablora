@@ -3,7 +3,7 @@ import { randomToken, safeEqual, sha256 } from './store.js';
 import { AGENT_PACKAGE } from './devices.js';
 import { HttpError } from './errors.js';
 import { activeIds, checkIds, checkTogether, fallbackIds } from './profiles.js';
-import { checkGroups } from './groups.js';
+import { byRule, checkGroups } from './groups.js';
 
 const X = 'android.app.extra.PROVISIONING_';
 
@@ -98,6 +98,7 @@ export class Enrollments {
     if (/^https?:\/\/(localhost|127\.|\[::1\])/.test(url)) throw new HttpError(400, 'The tablet cannot reach "localhost"; enter the IP address of the server');
     checkIds(this.store, profileIds);
     const inGroups = checkGroups(this.store, groups);
+    if (this.store.data.groups.some((g) => g.rules && inGroups.includes(g.id))) throw byRule();
     if (!Number.isInteger(hours) || hours < 1 || hours > 720) throw new HttpError(400, 'Validity: 1 to 720 hours');
     if (!Number.isInteger(maxUses) || maxUses < 1 || maxUses > 500) throw new HttpError(400, 'Number of tablets: 1 to 500');
     if (wifi?.ssid && (typeof wifi.ssid !== 'string' || wifi.ssid.length > 32 || String(wifi.password || '').length > 63)) throw new HttpError(400, 'Invalid wifi details');
