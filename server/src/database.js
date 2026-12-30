@@ -25,6 +25,15 @@ const TABLES = {
     columns: ['device', 'at', 'id', 'lat', 'lon', 'accuracy'],
     sql: 'device TEXT NOT NULL, at INTEGER NOT NULL, id TEXT NOT NULL, lat REAL NOT NULL, lon REAL NOT NULL, accuracy REAL NOT NULL, PRIMARY KEY (device, at, id), UNIQUE (device, id)',
   },
+  // Per calendar day of the tablet. An empty name is the whole tablet, which is more than its apps together.
+  usage_data: {
+    columns: ['device', 'day', 'app', 'mobile', 'wifi'],
+    sql: 'device TEXT NOT NULL, day TEXT NOT NULL, app TEXT NOT NULL, mobile INTEGER NOT NULL, wifi INTEGER NOT NULL, PRIMARY KEY (device, day, app)',
+  },
+  usage_screen: {
+    columns: ['device', 'day', 'app', 'seconds'],
+    sql: 'device TEXT NOT NULL, day TEXT NOT NULL, app TEXT NOT NULL, seconds INTEGER NOT NULL, PRIMARY KEY (device, day, app)',
+  },
   // The value is a number or a text, so its column has no type.
   samples: {
     columns: ['metric', 'device', 'at', 'value'],

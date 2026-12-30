@@ -125,6 +125,21 @@ function Location({ s, save }) {
   );
 }
 
+function Usage({ s, save }) {
+  return (
+    <Section title={t('Usage of apps')}>
+      <Form ok={t('Saved')} onSend={(f) => save({ usage: { days: Number(f.get('days')) } })}>
+        {(busy) => (
+          <Page>
+            <Fields><Field label={t('Keep the usage of apps for (days)')} name="days" type="number" defaultValue={s.usage.days} required help={t('Data usage and screen time per app. Older days are deleted, also after lowering this.')} htmlInput={{ min: 1, max: 3650 }} /></Fields>
+            <div><Submit busy={busy}>{t('Save')}</Submit></div>
+          </Page>
+        )}
+      </Form>
+    </Section>
+  );
+}
+
 function Log({ s, save }) {
   return (
     <Section title={t('Log')}>
@@ -261,6 +276,7 @@ export function Settings() {
         <>
           <General key={key('general')} s={s} save={save('general')} />
           <Location key={key('location')} s={s} save={save('location')} />
+          <Usage key={key('usage')} s={s} save={save('usage')} />
           <Log key={key('log')} s={s} save={save('log')} />
           <Authenticity key={key('attestation')} s={s} save={save('attestation')} />
         </>

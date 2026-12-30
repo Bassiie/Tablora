@@ -18,7 +18,7 @@ const kinds = (kind, keys) => keys.split(' ').map((k) => [k, kind]);
 const INFO = new Map([
   ...kinds(text, 'manufacturer model android versionName webview patch keyLevel'),
   ...kinds(number, 'versionCode sdk'),
-  ...kinds(bool, 'deviceOwner remote files proximity adb'),
+  ...kinds(bool, 'deviceOwner remote files proximity adb usageAccess'),
   ['features', features], ['packages', packages],
 ]);
 const STATE = new Map([

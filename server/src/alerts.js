@@ -3,6 +3,7 @@ import https from 'node:https';
 import nodemailer from 'nodemailer';
 import { translate } from './i18n.js';
 import { AGENT_PACKAGE } from './devices.js';
+import { dataUsed } from './usage.js';
 
 const MIN = 60_000;
 const DAY = 24 * 60 * MIN;
@@ -17,7 +18,7 @@ const NON_COMPLIANT_AFTER = 10 * MIN;
 export const PROBLEMS = {
   offline: 'alertOfflineMin', battery: 'alertBatteryLow', unplugged: 'alertUnpluggedMin', temp: 'alertBatteryTemp', storage: 'alertStorageFree',
   compliance: 'alertCompliance', unlocked: 'alertUnlocked', pin: 'alertPinFails', update: 'alertUpdateFailed',
-  clientCertificate: 'alertCertDays',
+  clientCertificate: 'alertCertDays', dataWarning: 'dataWarnPercent', dataLimit: 'dataLimitMb',
 };
 
 /** One way to send alerts, with a queue of its own. Messages are kept until they are sent, for a day at most. */
@@ -244,6 +245,11 @@ export class Alerts {
     const [first] = this.devices.resources.clientCerts(d).sort((x, y) => x.validTo - y.validTo);
     const soon = !!first && first.validTo - now < c.alertCertDays * DAY;
     rule('clientCertificate', c.alertCertDays, soon, !soon, 'client certificate {certificate} expires on {date}', 'the client certificates are valid again', { certificate: first?.name, date: first && new Date(first.validTo).toISOString().slice(0, 10) });
+    // The amount itself is only for users who may see it, so it is not in these texts.
+    const used = c.dataLimitMb ? dataUsed(d, c) : null;
+    const over = (key, limit, msg, params) => rule(key, limit, used && used.bytes >= limit, used && (used.bytes < limit || a[key]?.params?.start !== used.start), msg, 'mobile data is below the limit again', { ...params, start: used?.start });
+    over('dataWarning', c.dataLimitMb * 1e4 * c.dataWarnPercent, '{percent}% of the monthly limit for mobile data is used', { percent: c.dataWarnPercent });
+    over('dataLimit', c.dataLimitMb * 1e6, 'the monthly limit for mobile data was reached (month from {start})');
     if (!online || s.battery == null) return;
 
     const battery = { percent: s.battery };

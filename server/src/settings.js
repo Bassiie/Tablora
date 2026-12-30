@@ -14,10 +14,11 @@ const DEFAULTS = {
   oidc: { enabled: false, name: 'OpenID Connect', issuer: '', clientId: '', clientSecret: '', scopes: 'openid profile email', only: false, create: false, claim: 'groups', rules: [] },
   backup: { enabled: true, time: '03:30', keep: 14, passphrase: '', plain: false },
   location: { days: 30, map: false },
+  usage: { days: 90 },
   attestation: { revocation: false },
   log: { days: 365 },
 };
-const GROUPS = ['mqtt', 'smtp', 'webhook', 'oidc', 'backup', 'location', 'attestation', 'log'];
+const GROUPS = ['mqtt', 'smtp', 'webhook', 'oidc', 'backup', 'location', 'usage', 'attestation', 'log'];
 const SECRETS = [['mqtt', 'password'], ['smtp', 'password'], ['webhook', 'token'], ['oidc', 'clientSecret'], ['backup', 'passphrase']];
 
 const text = (max) => (v) => typeof v === 'string' && v.length <= max && !/[\r\n]/.test(v);
@@ -68,6 +69,7 @@ const RULES = {
     plain: [bool, 'Without encryption'], keep: [int(1, 365), 'Number to keep'], passphrase: [(v) => v === '' || (text(200)(v) && v.length >= 8), 'Passphrase of at least 8 characters'],
   },
   location: { days: [int(1, 3650), 'Keep locations for (days)'], map: [bool, 'Show locations on a map'] },
+  usage: { days: [int(1, 3650), 'Keep the usage of apps for (days)'] },
   attestation: { revocation: [bool, 'Check for revoked keys'] },
   log: { days: [int(1, 3650), 'Keep the log for (days)'] },
 };

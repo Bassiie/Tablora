@@ -20,7 +20,8 @@ const INSTALLED_SHOWN = 10 * 60_000;
 
 /**
  * Keeps track of tablet connections and sends commands. Events: change, described (name or info is new), removed, frame, hello, applied, installFailed, installed, problem,
- * points (as sent by the tablet), location (one stored point: { at, lat, lon, accuracy }) and located (the stored points changed).
+ * points (as sent by the tablet), location (one stored point: { at, lat, lon, accuracy }) and located (the stored points changed),
+ * usage (as sent by the tablet) and used (the stored usage changed).
  */
 export class Devices extends EventEmitter {
   constructor(store, enrollments) {
@@ -106,7 +107,7 @@ export class Devices extends EventEmitter {
   }
 
   view(id) {
-    const { tokenHash, key, autoPin, queue = [], clientCerts, ...d } = this.get(id);
+    const { tokenHash, key, autoPin, queue = [], clientCerts, dataUse, ...d } = this.get(id);
     const latest = this.store.latest(AGENT_PACKAGE);
     const install = this.installs.get(id);
     const { config: base, from } = this.merged(d);
@@ -234,6 +235,9 @@ export class Devices extends EventEmitter {
     } else if (m.type === 'location') {
       this.touch(id);
       return this.emit('points', id, m); // nothing of this shows in the view of the tablet
+    } else if (m.type === 'usage') {
+      this.touch(id);
+      return this.emit('usage', id, m); // the same
     } else return;
     this.touch(id);
     this.emit('change', id);

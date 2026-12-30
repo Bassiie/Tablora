@@ -25,6 +25,7 @@ import { Software } from './software.js';
 import { Resources } from './resources.js';
 import { History } from './history.js';
 import { Locations } from './locations.js';
+import { Usage, isDay } from './usage.js';
 import { Groups } from './groups.js';
 import { Metrics, SOURCES } from './metrics.js';
 import { Reports } from './reports.js';
@@ -90,6 +91,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
   const homeAssistant = new HomeAssistant(devices, store, settings);
   const history = new History(database, devices, dataDir);
   const locations = new Locations(database, devices, settings);
+  const usage = new Usage(database, devices, settings);
   const metrics = new Metrics(store, devices, scripts);
   const areas = new Areas(store, devices, locations, workflows);
   const attestation = new Attestation(store, devices, settings, dataDir);
@@ -124,7 +126,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
   /** Puts the settings of the server into effect, at the start and after every change. */
   const applySettings = async () => {
     await tls?.load(settings.certNames());
-    locations.last = 0; // the number of days can be different
+    locations.last = usage.last = 0; // the number of days can be different
     store.trim(Date.now() - settings.all.log.days * 86400_000);
     attestation.refresh();
     homeAssistant.apply().catch((e) => console.error('MQTT', e));
@@ -397,7 +399,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     v.metrics = metrics.of(id);
     return v;
   };
-  const reports = new Reports(store, auth, groups, deviceView);
+  const reports = new Reports(store, auth, groups, deviceView, usage);
 
   app.post('/api/logout', (req, res) => {
     const sid = auth.sid(req);
@@ -1089,6 +1091,17 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     log(req, 'Deleted location history', d.name);
     res.json({ ok: true });
   });
+  app.get('/api/devices/:id/usage', allowed('usage'), (req, res) => {
+    const { from, to } = req.query;
+    if (!isDay(from) || !isDay(to)) throw new HttpError(400, 'Choose a period');
+    res.json(usage.view(req.params.id, from, to));
+  });
+  app.delete('/api/devices/:id/usage', adminOnly, (req, res) => {
+    const d = devices.get(req.params.id);
+    usage.clear(d.id);
+    log(req, 'Deleted usage history', d.name);
+    res.json({ ok: true });
+  });
   app.delete('/api/devices/:id/queue/:item', (req, res) => {
     const d = allow(req);
     const q = queue.list(d.id).find((x) => x.id === req.params.item);
@@ -1228,6 +1241,10 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
   for (const event of ['alerts', 'measured']) devices.on(event, (id) => broadcast((u) => can(u, id) && { type: 'device', device: deviceView(u, id) }));
   // Without the position itself: the page fetches that.
   devices.on('located', (id) => broadcast((u) => can(u, id, 'location') && { type: 'located', tablet: id }));
+  devices.on('used', (id) => {
+    alerts.check(id);
+    broadcast((u) => can(u, id, 'usage') && { type: 'used', tablet: id });
+  });
   devices.on('removed', (id) => broadcast(() => ({ type: 'removed', id })));
   devices.on('rollouts', () => broadcast((u) => u.admin && { type: 'rollouts', rollouts: store.data.rollouts }));
   devices.on('workflows', () => broadcast((u) => u.admin && { type: 'workflows', workflows: workflows.view() }));
@@ -1246,6 +1263,7 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     try {
       history.tick();
       locations.tick();
+      usage.tick();
       metrics.tick();
     } catch (e) {
       console.error('Saving measurements failed', e); // a full disk, for example; the rest has to go on
@@ -1277,5 +1295,5 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     store.close();
   });
   groups.refresh(); // what became too old while the server was off
-  return { server, httpsServer, store, groups, tokens, database, devices, scripts, auth, oidc, enrollments, settings, mailer, webhook, alerts, backups, tls, queue, rollouts, software, resources, history, metrics, locations, workflows, areas, attestation, homeAssistant, applySettings };
+  return { server, httpsServer, store, groups, tokens, database, devices, scripts, auth, oidc, enrollments, settings, mailer, webhook, alerts, backups, tls, queue, rollouts, software, resources, history, metrics, locations, usage, workflows, areas, attestation, homeAssistant, applySettings };
 }
