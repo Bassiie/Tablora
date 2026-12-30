@@ -39,7 +39,7 @@ database is slow. Passwords from version 0.9.1 and older get the stronger hash b
 **Encrypting the database** is optional. In the database are secrets that the server has to be able to read, such as wifi passwords, PINs, the passwords for e-mail and MQTT, and
 the keys for two-factor authentication. With a key file the server encrypts the whole configuration and the private keys of its certificates (AES-256-GCM). That only
 helps if the key is not next to the data: then somebody who gets a copy of the data folder, or an old disk, has nothing. It does not help against somebody who can run commands
-on the server itself. Not encrypted are the log, measurements, locations, APKs and files.
+on the server itself. Not encrypted are the log, measurements, locations, the usage of apps, APKs and files.
 
 1. Make the key in a place that is not backed up together with the data:
    ```
@@ -78,7 +78,7 @@ forged afterwards, so recording them now is of no use.
 - A profile consists of **modules**, such as Browser, Kiosk or Wifi networks. A new profile is empty: choose **Add module** for every part that it
   has to take care of. You can search there for a module or for a single setting. A field that you leave empty is not part of the profile, so the other
   profiles of the tablet decide, or otherwise the default. A module in which nothing is filled in is not kept when you save.
-- **Users** get permissions per part (control, screen, files, apps, settings, location) and per tablet. Only administrators manage users,
+- **Users** get permissions per part (control, screen, files, apps, settings, location, usage) and per tablet. Only administrators manage users,
   profiles, new tablets, rollouts and uploads, and only they can erase a tablet.
 - A **role** is a named set of permissions for several users, made under Users > Roles. A user has a role or own permissions, not both. Changing a
   role applies right away to everyone who has it. Which tablets a user may see is still chosen per user.
@@ -453,6 +453,39 @@ shows the last position and the history. The notification of the app says that t
   IP address of the browser, the address of this server and which part of the map is shown, so roughly where your tablets are. Without the
   map nothing is requested; a link opens a position in OpenStreetMap only when you click it.
 
+## Usage of apps and mobile data
+
+Under **Usage and mobile data** in a profile, or for one tablet, you choose what a tablet reports about its apps, and a limit for mobile data. Everything
+is off by default. The page of the tablet then shows it under **Usage**: a chart per day and a table per app, for a period that you choose.
+
+- **Who sees it:** administrators, and users with the permission **See the data usage and screen time of apps**. Nobody else gets that permission by
+  itself. It does not go to Home Assistant. It is part of backups, so encrypt those.
+- **Privacy:** how long somebody uses which app says a lot about that person. In many countries you need a good reason for it and have to tell the person. While one
+  of the two is on, the notification of the app says that the organization can see how apps are used. Nothing from before you turned it on is reported, except that data starts at the
+  last even hour (UTC), because Android counts data in blocks of two hours.
+- **Data usage per app** is separate for mobile data and wifi. The total comes from Android and includes the system, a hotspot and apps that were removed, so
+  it can be more than the apps together. Networks other than mobile and wifi, such as a cable, are not counted. Apps that share an id with Android show up under the name of one of them.
+- **Screen time per app** is how long an app is in front with the screen on. The kiosk and its web pages count as Tablora. Android has no way for a Device Owner to
+  allow this by itself. `scripts/provision.ps1` does it over USB. After setting up with a QR code, somebody has to do it once: unlock the kiosk, open the admin menu
+  and choose **Allow seeing the screen time of apps**, or run `adb shell appops set nl.tablora.agent GET_USAGE_STATS allow`. Until then the page of the tablet says so, and everything else works.
+- **How often:** about every hour, but only while the tablet is awake, and with **Update now**. Days are those of the time zone of the tablet. Without a connection the tablet keeps up to 40 days and sends them later.
+- **When you turn it off,** the server refuses new reports right away. What is stored stays until it is too old. Only administrators can delete it earlier, and the log mentions that.
+- **Settings > Usage of apps:** days are kept for 90 days, unless you choose another number.
+- **Reports > Usage** has the totals per tablet, and **Usage per app** every app per day as CSV.
+
+### Limit for mobile data
+
+Fill in the limit in MB (1000 MB is 1 GB) and the day on which your subscription starts a new month. The tablet counts itself, also without a connection to the server, including
+what it used earlier in that month and while roaming. Your provider can count differently, so stay a little below your subscription.
+
+- **Alerts:** one at the percentage you choose and one at the limit, once per month, by e-mail or webhook like all [alerts](#motion-alerts-and-backup). Workflows can start with them too. An alert has no amounts in it, because everybody who may see the tablet sees it.
+- **Block mobile data for apps:** Android then refuses all mobile data to all apps, in front and in the background. This ends by itself in the new month, and also when you raise the limit, turn it off
+  or give up Device Owner. A restart changes nothing. The tablet notices the limit within some megabytes, but a fast download can go over it.
+- **What keeps working:** Tablora itself, with the web pages in the kiosk, so those keep using data. Also Android itself, VPN apps, the app that makes calls over the mobile network, and the apps that you
+  except. Android does not let anybody block other apps that are a device administrator.
+- **Wifi:** Android does not block mobile data as such, but every metered network. That includes wifi that Android or the user sees as metered, such as the hotspot of a phone. Other wifi is not limited.
+- The tablet goes by its own clock. **Block changing the date and time** prevents that somebody starts a new month by hand.
+
 ## Areas
 
 An area is a circle around a place. Administrators make them under **Areas**, for all tablets or for groups, and choose the centre by typing
@@ -597,6 +630,7 @@ Under **Reports** you choose a report and, where it applies, a period of up to 9
 - **Apps** needs the permission for apps. Apps that came with the tablet are only included if they were updated or are in a profile. A tablet
   reports the version code; the name of the version is known if that APK was uploaded.
 - **Log** is for administrators. How long it is kept is set under **Settings > General**.
+- **Usage** and **Usage per app** need the permission for the usage of apps, see [Usage of apps and mobile data](#usage-of-apps-and-mobile-data).
 - **All measurements** gives every measurement of the tablets that you tick, only as CSV.
 - **Saved values** does the same for what you save yourself, see [Measurements](#measurements).
 - **The CSV file** is UTF-8 with commas, a point in decimal numbers and times in UTC. If Excel puts everything in one column, open the file through
@@ -611,7 +645,7 @@ Under **Reports** you choose a report and, where it applies, a period of up to 9
 - **E-mail alerts:** set up the mail server (SMTP) under Settings, and the limits per profile or tablet under Alerts.
 - **Alerts to a webhook:** see [below](#alerts-to-a-webhook). E-mail and the webhook work independently of each other.
 - **Backup:** every day in `BACKUP_PATH` (see `.env.example`). Put that folder on another disk. No backups are made until you choose a passphrase to encrypt
-  them, or choose to make them without encryption. Keep the passphrase somewhere else. An installation that already made backups without one keeps doing so. They contain all data, measurements, locations, APKs, files and the certificate; after restoring on a new server with the same address the tablets
+  them, or choose to make them without encryption. Keep the passphrase somewhere else. An installation that already made backups without one keeps doing so. They contain all data, measurements, locations, the usage of apps, APKs, files and the certificate; after restoring on a new server with the same address the tablets
   connect by themselves. The signing key of the app is not in it. A backup cannot be restored on a server with an older version.
 - **Database:** everything is in one SQLite database, `tablora.db` in the data folder: tablets, profiles, users, settings, the log, measurements and
   locations. Only APKs, files and certificates are separate files. Use a backup to copy it, or stop the server first. When the server starts after an
@@ -659,7 +693,7 @@ The fields in JSON:
 | Field | Contents |
 |---|---|
 | `time` | When it happened, in UTC, such as `2026-01-31T12:00:00.000Z` |
-| `event` | `offline`, `compliance`, `battery`, `temp`, `storage`, `unplugged`, `unlocked`, `update`, `rollout`, `wipe`, `backup`, `certificate`, `clientCertificate`, `workflow`, `login`, `pin`, `test` or `other` |
+| `event` | `offline`, `compliance`, `battery`, `temp`, `storage`, `unplugged`, `unlocked`, `update`, `rollout`, `wipe`, `backup`, `certificate`, `clientCertificate`, `dataWarning`, `dataLimit`, `workflow`, `login`, `pin`, `test` or `other` |
 | `recovery` | `true` if the problem is over |
 | `tablet` | Name of the tablet, or `null` if it is about the server |
 | `message` | What happened, in the language of the server |
@@ -709,6 +743,7 @@ curl -H "$AUTH" "$URL/reports/tablets/csv?language=en" -o tablets.csv
 | `GET /devices`, `GET /devices/<id>` | none | Count on `id`, `name`, `online`, `lastSeen`, `groups`, `profileIds`, `info` (what the tablet is), `state` (how it is doing), `alerts` and `compliance`. Other fields can change. |
 | `POST /devices/<id>/actions/<action>` | control | `reload`, `home`, `reboot`, `locate`, `screen` with `{"on":true}`, `volume` and `brightness` with `{"value":50}`, `speak` and `message` with `{"text":"..."}` |
 | | settings | `loadUrl` with `{"url":"..."}`, `unlock` with `{"minutes":10}`, `relock` |
+| | usage | `usage`: asks for the usage of apps, see `GET /devices/<id>/usage` |
 | | apps | `apps.open` and `apps.uninstall` with `{"package":"com.example.app"}` |
 | `PATCH /devices/<id>` | settings | `{"name":"..."}` or `{"profileIds":[...]}`. Only profiles that are already on a tablet of this token. |
 | `GET /reports/<report>` | none, or apps | `tablets`, `availability`, `compliance` or `apps`; add `/csv` for a file. With `days`, `group` and `tablets` you choose what is in it. |
