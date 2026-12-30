@@ -78,9 +78,17 @@ const confirmIdentity = (twofa) => (confirming ??= (async () => {
 /** Before a download or an upload: those cannot ask halfway. */
 export const confirmFirst = () => api('GET', 'me/recent');
 
+/** The organization that was filled in on this browser when logging in. Only that needs it: after that the server knows it from the session. */
+export const organization = {
+  get: () => localStorage.getItem('organization') || '',
+  set: (v) => (v ? localStorage.setItem('organization', v) : localStorage.removeItem('organization')),
+};
+const chosen = (url) => (/^(login|setup)\b/.test(url) ? getState().join?.id || (getState().organizations ? organization.get() : '') : '');
+
 export async function api(method, url, body, headers) {
   const raw = body instanceof Blob;
-  const all = { 'X-MDM': '1', ...(body && !raw && { 'Content-Type': 'application/json' }), ...headers };
+  const org = chosen(url);
+  const all = { 'X-MDM': '1', ...(org && { 'X-Organization': encodeURIComponent(org) }), ...(body && !raw && { 'Content-Type': 'application/json' }), ...headers };
   const res = raw ? await upload(method, `/api/${url}`, body, all) : await fetch(`/api/${url}`, { method, headers: all, body: body && JSON.stringify(body) });
   const data = await res.json().catch(() => ({}));
   if (res.status === 401 && !url.startsWith('login')) {

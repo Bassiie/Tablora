@@ -1,4 +1,4 @@
-import { CONFIRM, api, reload } from './api.js';
+import { CONFIRM, api, organization, reload } from './api.js';
 import { LANGUAGES, setLanguage, t } from './i18n.js';
 import { getState, setDb, setState, toast } from './store.js';
 
@@ -53,6 +53,13 @@ export async function start() {
   if (!db.mustSetup2fa) connect();
 }
 
+/** After filling in who you are. With several organizations the page is loaded again, because what the browser allows (the map) is a setting of each. */
+export async function entered() {
+  if (!getState().organizations && !getState().join) return start();
+  window.location.reload();
+  await new Promise(() => {});
+}
+
 export function toLogin() {
   const old = socket;
   socket = null;
@@ -84,6 +91,7 @@ async function fromProvider() {
   }
   window.history.replaceState(null, '', (purpose === 'link' && '#/account') || (!error && sessionStorage.getItem('back')) || '#/');
   sessionStorage.removeItem('back');
+  if (purpose === 'login' && !error && organization.get()) return entered();
   if (error) toast(t(error.msg, error.params), 'error');
   else if (purpose === 'link') toast(t('The account is linked'), 'success');
 }
@@ -99,8 +107,11 @@ export async function toProvider(from) {
 export async function boot() {
   const known = localStorage.getItem('language');
   await setLanguage(Object.hasOwn(LANGUAGES, known) ? known : 'en');
+  const { needed, allowed, organizations = false } = await api('GET', 'setup').catch(() => ({}));
+  setState({ organizations });
   if (window.location.hash === '#/oidc') await fromProvider().catch(() => {});
-  const { needed, allowed } = await api('GET', 'setup').catch(() => ({}));
+  const [, id, code] = /^#\/join\/(\w+)\/([\w-]+)$/.exec(window.location.hash) || [];
+  if (code) return setState({ phase: 'join', join: { id, code } });
   if (needed) return setState({ phase: 'setup', setupAllowed: allowed });
   await start().catch(() => getState().db || setState({ phase: 'login' }));
 }

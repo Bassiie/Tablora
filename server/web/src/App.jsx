@@ -17,6 +17,7 @@ const Compliance = page(() => import('./pages/Compliance.jsx'), 'Compliance');
 const Device = page(() => import('./pages/device/Device.jsx'), 'Device');
 const Groups = page(() => import('./pages/Groups.jsx'), 'Groups');
 const Metrics = page(() => import('./pages/Metrics.jsx'), 'Metrics');
+const Organizations = page(() => import('./pages/Organizations.jsx'), 'Organizations');
 const Profiles = page(() => import('./pages/Profiles.jsx'), 'Profiles');
 const ProfileFiles = page(() => import('./pages/Releases.jsx'), 'ProfileFiles');
 const Releases = page(() => import('./pages/Releases.jsx'), 'Releases');
@@ -49,7 +50,7 @@ function Page() {
     last.current = name;
     reload().catch(() => {});
   }, [name]);
-  const Shown = PAGES[name] || (name === 'apps' && may(db, 'apps') && Releases) || (db.me.admin && ADMIN_PAGES[name]) || Tablets;
+  const Shown = PAGES[name] || (name === 'organizations' && db.organizations !== undefined && Organizations) || (name === 'apps' && may(db, 'apps') && Releases) || (db.me.admin && ADMIN_PAGES[name]) || Tablets;
   return <Suspense fallback={<Loading />}><Shown /></Suspense>;
 }
 
@@ -57,7 +58,7 @@ function Screen() {
   const { phase, db } = useStore();
   const [name] = useRoute();
   if (phase === 'loading') return <Loading height="100vh" />;
-  if (phase === 'setup') return <SetupAccount />;
+  if (phase === 'setup' || phase === 'join') return <SetupAccount />;
   if (phase === 'login' || !db) return <Login />;
   if (db.mustSetup2fa) return <Layout bare><TwoFactor must /></Layout>;
   if (db.setup || (db.me.admin && name === 'setup')) return <SetupSteps />;
