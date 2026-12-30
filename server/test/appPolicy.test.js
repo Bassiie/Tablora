@@ -162,3 +162,32 @@ test('app policy: refusals and an old app count for compliance', async (t) => {
   assert.ok(texts.length >= 7, texts.join('\n'));
   for (const l of LANGUAGES.filter((x) => x !== 'en')) for (const x of texts) assert.notEqual(translate(l, x), x, `${l}: ${x}`);
 });
+
+test('app policy: nested settings are checked, and only go to an app that knows them', async (t) => {
+  const s = await start(t);
+  const api = s.as('admin');
+  const save = (...appSettings) => api('PATCH', 'profiles/default', { name: 'Default', config: { appSettings } });
+  const part = (value, type = 'string', key = 'k') => ({ key, type, value });
+  const bundle = (value, extra) => setting(value, { key: 'b', type: 'bundle', ...extra });
+  const deep = (levels) => { let v = [part(SECRET)]; for (let i = 1; i < levels; i++) v = [part(v, 'bundle')]; return bundle(v); };
+  for (const wrong of [
+    bundle({}), bundle([null]), bundle([[]]), bundle([part(SECRET, 'int')]), bundle([part(SECRET, 'x')]), bundle([part(SECRET, 'constructor')]), bundle([{ ...part(SECRET), extra: 1 }]), bundle([part(SECRET, 'string', '')]),
+    bundle([part(SECRET), part('b')]), bundle([part(SECRET)], { type: 'bundles' }), bundle([[part(SECRET, 'bool')]], { type: 'bundles' }), bundle(Array(101).fill([]), { type: 'bundles' }), deep(9),
+    bundle(Array.from({ length: 10 }, (_, i) => part('x'.repeat(9000), 'string', `k${i}`))),
+  ]) {
+    const r = await save(wrong);
+    assert.equal(r.status, 400, JSON.stringify(wrong).slice(0, 100));
+    assert.ok(!r.text.includes(SECRET));
+  }
+  assert.equal((await save(deep(8))).status, 200);
+  const steps = bundle([[part('wifi'), part([part(true, 'bool')], 'bundle', 'more')], [part(['a'], 'list')], []], { type: 'bundles', key: 'steps' });
+  assert.equal((await save(setting('flat'), steps)).status, 200);
+
+  const old = await s.tablet(), v = await s.tablet(['sync', 'appPolicy', 'nestedSettings']);
+  await until(() => v.config()?.appSettings.length === 2, 'sent once the features are known');
+  assert.deepEqual(v.config().appSettings, [setting('flat'), steps]);
+  await until(() => old.config(), 'configuration');
+  assert.deepEqual(old.config().appSettings, [setting('flat')], 'would become a text');
+  await until(() => s.devices.get(old.id).sync && s.devices.get(v.id).sync, 'first check');
+  assert.deepEqual([s.devices.compliance(v.id), s.devices.compliance(old.id)], [[], [{ msg: 'The MDM app is too old for settings of apps that consist of several parts' }]]);
+});

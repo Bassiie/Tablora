@@ -152,11 +152,14 @@ choose from its apps and from what an app asks for. Otherwise type the names, su
 - **What Android refuses** is shown with the tablet, and counts for compliance. Since Android 12 it can refuse to allow the location, camera,
   microphone, physical activity and body sensors, depending on how the tablet was set up. Refusing them is possible, except for some apps that came with the tablet. For the location in
   the background, also allow the location itself. The permissions of Tablora itself cannot be changed.
-- **Settings of apps** only work for apps that were made for it ("managed configurations"), such as many browsers and business apps. Settings that
-  consist of several parts are not possible.
+- **Settings of apps** only work for apps that were made for it ("managed configurations"), such as many browsers and business apps.
+- **Groups of settings:** some apps have settings that consist of several parts, or a list of those. OEMConfig apps, with which a manufacturer such as Zebra or
+  Samsung lets you change the device itself, work this way. Add the group first and then the settings in it; what you do not add is not sent. Groups can be at most 8 levels
+  deep, and all settings of apps together at most 64 kB. Tablets with an older version of the MDM app do not get groups. Tablora does not show whether the app
+  carried out a setting; look for that in the app itself.
 - **Secrets:** the values are readable for everyone who may change settings, and they are in backups, so encrypt those. They are not in the
   log, reports or diagnostics.
-- **Several profiles** are added together. If two have a rule for the same permission or the same setting of an app, the highest profile wins. If you
+- **Several profiles** are added together. If two have a rule for the same permission or the same setting of an app, the highest profile wins; a group counts as one setting. If you
   change the list for one tablet, that tablet has its own list from then on.
 - **Taking a rule away** gives the choice back to the user; the app keeps the permission until somebody changes it. A setting of an app is
   cleared.

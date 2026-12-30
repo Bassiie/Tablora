@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { isDeepStrictEqual } from 'node:util';
-import { AGENT_PACKAGE } from './appPolicy.js';
+import { AGENT_PACKAGE, isNested } from './appPolicy.js';
 import { randomToken, sha256 } from './store.js';
 import { HttpError } from './errors.js';
 import { DEFAULTS, validateCombination, validateConfig } from './schema.js';
@@ -215,7 +215,10 @@ export class Devices extends EventEmitter {
     }
     if (m.type === 'hello') {
       const before = d.info.versionCode;
+      const nested = d.info.features?.includes('nestedSettings');
       d.info = cleanInfo(m.info);
+      // The configuration was already sent when the tablet connected, before this was known.
+      if (!nested !== !d.info.features?.includes('nestedSettings') && this.config(d).appSettings.some(isNested)) this.pushConfig(id);
       if (before && before !== d.info.versionCode) this.installs.delete(id);
     } else if (m.type === 'state') {
       d.state = cleanState(m.state);
@@ -303,9 +306,15 @@ export class Devices extends EventEmitter {
     this.conns.get(id)?.ws.send(JSON.stringify({ cmd, args }));
   }
 
+  /** Older apps would pass on a nested setting as text, so they do not get those. */
+  forTablet(d) {
+    const c = this.config(d);
+    return d.info.features?.includes('nestedSettings') ? c : { ...c, appSettings: c.appSettings.filter((s) => !isNested(s)) };
+  }
+
   pushConfig(id) {
     if (this.conns.has(id)) {
-      this.send(id, 'config', this.config(this.get(id))).catch((e) => console.warn(`[${id}] config: ${e.message}`));
+      this.send(id, 'config', this.forTablet(this.get(id))).catch((e) => console.warn(`[${id}] config: ${e.message}`));
     }
   }
 

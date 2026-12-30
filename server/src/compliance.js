@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
-import { AGENT_PACKAGE, usesAppPolicy } from './appPolicy.js';
+import { AGENT_PACKAGE, isNested, usesAppPolicy } from './appPolicy.js';
 import { SCHEMA } from './schema.js';
 
 const DAY = 86400_000;
@@ -47,6 +47,7 @@ export function compliance(d, c, store, online, profileIds = d.profileIds, now =
     }
     if (!info.features?.includes('scripts') && store.data.profiles.some((p) => p.scripts?.length && profileIds.includes(p.id))) fail('The MDM app is too old for scripts');
     if (usesAppPolicy(c) && !info.features?.includes('appPolicy')) fail('The MDM app is too old for app permissions and app settings');
+    else if (c.appSettings.some(isNested) && !info.features?.includes('nestedSettings')) fail('The MDM app is too old for settings of apps that consist of several parts');
     for (const x of d.sync?.problems || []) fail(x.msg, x.params);
     if (info.features?.includes('network')) for (const x of readProblems(state.networkProblems)) fail(x.msg, x.params);
     else if (SCHEMA.some((f) => f.group === 'Network' && !isDeepStrictEqual(c[f.key], f.def))) fail('The MDM app is too old for the settings under Network. Update the app.');
