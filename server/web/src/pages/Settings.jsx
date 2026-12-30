@@ -9,6 +9,7 @@ import { LANGUAGES, size, t, when } from '../i18n.js';
 import { toLogin } from '../session.js';
 import { ask, askText, toast, useRoute } from '../store.js';
 import { HomeAssistantPanel, ServerPanel, names } from './Connect.jsx';
+import { ProviderPanel } from './Provider.jsx';
 
 const enc = encodeURIComponent;
 const kept = () => t('Set; leave empty to keep it');
@@ -245,6 +246,7 @@ export function Settings() {
         <Webhook key={key('webhook')} s={s} save={save('webhook')} />
       </>
     ),
+    login: <ProviderPanel key={key('login')} s={s} save={save('login')} />,
     backup: (
       <Section title={t('Backup')}>
         <Backup key={key('backup')} s={s} save={save('backup')} />
