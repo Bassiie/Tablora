@@ -137,6 +137,32 @@ Tick tablets on the **Tablets** page and choose an action. You only see actions 
   hours. What you take off the list is removed again, except a wifi network that is in use. The server stores wifi passwords
   readable and sends them to the tablets, so use https and encrypt your backups.
 
+### Wifi with a business login
+
+Choose **Business login (802.1X)** as the security of a wifi network, for networks where every tablet or user has its own login at a RADIUS server.
+
+- **Methods:** PEAP and TTLS with a user name and password, and TLS with a client certificate. In the user name, `{name}` becomes the name of the
+  tablet. With TLS an empty user name becomes the name in the certificate.
+- **The server is always checked**, because Android refuses such a network otherwise. Fill in the name in the certificate of the RADIUS server, and
+  upload the certificate of the CA that signed it. An app cannot choose the CAs of Android itself, so for a public CA you upload its root certificate.
+- **Only over https:** a tablet that uses http does not get these networks and keeps what it had. Passwords are never shown again; leave the
+  field empty to keep one.
+- **Try it on one tablet first.** Tablora sees that Android accepted the settings, not that the RADIUS server accepts the login. Keep another network
+  in the profile until it works.
+
+### Client certificates
+
+With a client certificate and its private key a tablet proves who it is, to wifi with TLS or to a server. Upload a `.p12` or `.pfx` file with its
+password, or PEM files, with an RSA or EC key.
+
+- **A certificate per tablet** is the normal case. In the profile, fill in a name for the certificate at the wifi network, such as `wifi`, and add a
+  certificate with that same name to each tablet, under **Settings** on its page. One in a profile is shared by all its tablets; that of the tablet itself goes first.
+- **Also for apps** puts the certificate in the credential storage of Android. If there is only one, every app that asks for a certificate
+  gets it, without a question. Taking it off the profile or tablet removes it again.
+- **Before it expires** you get an alert, 30 days ahead unless you change that under **Alerts**. Tablora does not renew certificates (no SCEP).
+- **Private keys** go to the tablet over https only and are never shown again. The server stores them readable, unless the database is
+  encrypted, and they are in the backups, so encrypt those too.
+
 ## App permissions and app settings
 
 In a profile, or for one tablet, under **App permissions and app settings**. If a tablet with the current version of the app is online, you can
@@ -265,6 +291,22 @@ An older version of the app on the tablet ignores restrictions that it does not 
 - **Apps from the profile** are still installed and removed when doing that by hand is blocked.
 - **Turning a restriction off** gives the choice back to the user of the tablet. What Android turned off because of it, such as Bluetooth,
   roaming or a VPN, may have to be turned on again by hand.
+
+## Screen lock
+
+Under **Screen lock** in a profile you require a lock code, lock the tablet after a while, erase it after wrong codes and turn off parts of the lock screen.
+These need Device Owner. On the page of a tablet you can lock it, and administrators can set or remove its lock code. This needs https, and the tablet has to be online.
+
+- **After a restart, a tablet with a lock code is unreachable** until somebody enters the code on the tablet: Android starts no apps before that, so
+  Tablora neither. This also counts for restarts because of an Android update, and for a lost tablet. That is why a lock code does not go
+  together with kiosk mode. If somebody sets a code on a kiosk tablet by hand, its page warns you.
+- **Changing the code of a tablet that already has one:** Android first wants to see the current code. Try to change it once, enter the
+  current code on the tablet, and then change it from the server. If nobody knows the code, only a factory reset helps.
+- **Remember the code.** Tablora does not store or log it, and does not keep it for a tablet that is offline.
+- **A required code is not set by itself:** the tablet asks its user for one. Under **Compliance** you can report tablets without a code that is strong enough.
+- **Erasing after wrong codes** erases everything and cannot be undone. It also works when a factory reset is blocked.
+- **After updating the app** from a version without these settings, Android may refuse some of them until you restart the tablet. You see that with the tablet.
+- **Taking the settings away**, or giving up Device Owner, undoes the rules. The lock code itself stays until you remove it, so do that first.
 
 ## Network
 
@@ -543,7 +585,7 @@ The fields in JSON:
 | Field | Contents |
 |---|---|
 | `time` | When it happened, in UTC, such as `2026-01-31T12:00:00.000Z` |
-| `event` | `offline`, `compliance`, `battery`, `temp`, `storage`, `unplugged`, `unlocked`, `update`, `rollout`, `wipe`, `backup`, `certificate`, `workflow`, `login`, `pin`, `test` or `other` |
+| `event` | `offline`, `compliance`, `battery`, `temp`, `storage`, `unplugged`, `unlocked`, `update`, `rollout`, `wipe`, `backup`, `certificate`, `clientCertificate`, `workflow`, `login`, `pin`, `test` or `other` |
 | `recovery` | `true` if the problem is over |
 | `tablet` | Name of the tablet, or `null` if it is about the server |
 | `message` | What happened, in the language of the server |
