@@ -7,7 +7,7 @@ import PlayArrow from '@mui/icons-material/PlayArrow';
 import { api, reload } from '../api.js';
 import { Check, Code, DataTable, Dim, Field, Fields, Form, IconAction, Note, Page, PageTitle, Row, Section, Submit } from '../components/ui.jsx';
 import { size, t, when } from '../i18n.js';
-import { byName, go, toast, useRoute } from '../store.js';
+import { byName, go, setState, toast, useRoute } from '../store.js';
 
 const state = (x) => (x.state === 'failed' ? t('Cannot be opened: {reason}', { reason: x.error }) : x.state === 'suspended' ? t('Suspended') : x.waiting ? (x.inviteUntil > Date.now() ? t('Waits for its first administrator') : t('The link has expired')) : t('In use'));
 
@@ -65,7 +65,7 @@ export function Organizations() {
   const [list, setList] = useState(null);
   const [error, setError] = useState('');
   const [made, setMade] = useState(null); // only here, until the page is left
-  const refresh = async () => { setList(await api('GET', 'organizations')); await reload(); };
+  const refresh = async () => { const all = await api('GET', 'organizations'); setList(all); setState({ organizations: all.length > 0 }); await reload(); }; // the login page asks from now on
   useEffect(() => { refresh().catch((e) => setError(e.message)); }, []);
   if (error) return <Note severity="error">{error}</Note>;
   if (!list) return <Dim>{t('Loading')}</Dim>;
