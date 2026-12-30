@@ -85,6 +85,8 @@ docker compose logs tablora
 
 ![Setup page](docs/images/setup.png)
 
+Do you have a backup of another or an earlier server? Choose **Restore from a backup** in the first step.
+
 > Do the setup before you make the server reachable from outside. A restart gives a new setup code, until the administrator exists.
 
 On Linux or a NAS, first give the container its backup folder: `mkdir backups && sudo chown 1000 backups`.

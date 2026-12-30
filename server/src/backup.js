@@ -36,6 +36,7 @@ export class Backups {
     Object.assign(this, { store, database: store.database, settings, tls, dir, busy: false });
     fs.mkdirSync(dir, { recursive: true });
     for (const f of fs.readdirSync(dir)) if (/^(?:tablora|homemdm)-.*\.backup\.part$/.test(f)) fs.rmSync(path.join(dir, f));
+    for (const f of fs.readdirSync(store.dir)) if (/^upload-[\w-]+\.part$/.test(f)) fs.rmSync(path.join(store.dir, f));
     fs.rmSync(this.tmp, { recursive: true, force: true });
     fs.rmSync(this.copy, { force: true }); // left behind by an unexpected stop
     fs.access(dir, fs.constants.W_OK, (e) => e && console.warn(NO_WRITE));
@@ -229,14 +230,14 @@ export class Backups {
     }
   }
 
-  /** Replaces all data. The current state is saved as a backup first. */
-  restore(file, passphrase) {
+  /** Replaces all data. The current state is saved as a backup first, unless the server is `empty`. */
+  restore(file, passphrase, { empty = false } = {}) {
     return this.exclusive(async () => {
       fs.rmSync(this.tmp, { recursive: true, force: true });
       fs.mkdirSync(this.tmp, { recursive: true });
       try {
         const { db, names, measured } = await this.unpack(file, passphrase);
-        const safety = await this.write('before-restore');
+        const safety = empty ? null : await this.write('before-restore');
         const move = (n, to) => fs.renameSync(path.join(this.tmp, n), to);
         for (const n of names) if (n.startsWith('apks/')) move(n, path.join(this.store.apkDir, path.basename(n)));
         for (const n of names) if (n.startsWith('files/')) move(n, path.join(this.store.fileDir, path.basename(n)));
@@ -266,8 +267,8 @@ export class Backups {
   }
 
   /** Temporary file for an uploaded backup. */
-  uploadPath() {
-    return path.join(this.dir, `upload-${randomToken(9)}.part`);
+  uploadPath(dir = this.dir) {
+    return path.join(dir, `upload-${randomToken(9)}.part`);
   }
 
   /** Daily backup; a missed one (server was off) is made up for. */

@@ -111,6 +111,43 @@ test('a new server starts with the setup page', async () => {
   for (const [ip, yes] of [['192.168.1.5', 1], ['::ffff:172.18.0.1', 1], ['fe80::1%eth0', 1], ['8.8.8.8', 0], ['172.32.0.1', 0], ['2001:db8::1', 0], ['x', 0]]) assert.equal(isLocal(ip), !!yes, ip);
 });
 
+test('a new server can start from a backup', async () => {
+  const a = await start({ tls: true, adminPassword: 'secret123' });
+  a.settings.save({ backup: { passphrase: 'long passphrase é' }, trustProxy: true, proxies: ['203.0.113.1'], httpsUrl: 'https://old.example.com' });
+  const file = fs.readFileSync(a.backups.path(await a.backups.create()));
+
+  const blocked = path.join(root, 'no-folder');
+  const b = await start({ tls: true, allowHttp: false, backupDir: blocked });
+  fs.rmSync(blocked, { recursive: true }); // like a folder that the server cannot write to
+  const via = { 'X-Forwarded-Proto': 'https', 'X-Forwarded-For': '192.168.1.5', Origin: 'https://127.0.0.1' };
+  const put = async (body, code, passphrase, headers) => {
+    const r = await fetch(`${b.base}/api/setup/restore`, { method: 'PUT', headers: { 'X-MDM': '1', ...via, 'X-Setup-Code': encodeURIComponent(code), 'X-Passphrase': encodeURIComponent(passphrase), ...headers }, body });
+    return [r.status, (await r.json()).msg];
+  };
+  const code = b.auth.setupCode;
+  assert.equal((await b.api('POST', 'setup/check', { code: 'AAAA-AAAA' }, via)).status, 403);
+  assert.equal((await b.api('POST', 'setup/check', { code }, via)).status, 200);
+  assert.equal((await put('x', 'AAAA-AAAA', ''))[0], 403);
+  assert.equal((await put('x', code, '', { 'X-Forwarded-For': '203.0.113.9' }))[0], 403, 'not from the internet');
+  assert.match((await put(file, code, ''))[1], /encrypted/);
+  assert.match((await put(file, code, 'wrong'))[1], /Incorrect passphrase/);
+  assert.equal((await put('nonsense', code, ''))[0], 400);
+  assert.equal(b.auth.needsSetup, true, 'a failed attempt changes nothing');
+
+  const both = await Promise.all([put(file, code, 'long passphrase é'), put(file, code, 'long passphrase é')]);
+  assert.deepEqual(both.map(([status]) => status).sort(), [200, 409], 'only one can win');
+  assert.equal(b.tls.pin, a.tls.pin, 'tablets keep trusting the server');
+  assert.deepEqual([b.settings.all.trustProxy, b.settings.all.proxies, b.settings.all.httpsUrl], [true, [], 'https://old.example.com'], 'the proxy in use keeps working');
+  assert.deepEqual(fs.readdirSync(b.dataDir).filter((f) => f.endsWith('.part')), []);
+  assert.equal((await b.api('GET', 'setup', undefined, via)).body.needed, false);
+  assert.equal((await put(file, code, 'long passphrase é'))[0], 409);
+  assert.equal((await b.api('POST', 'setup/check', { code }, via)).status, 409);
+  assert.equal((await b.api('POST', 'login', { username: 'admin', password: 'secret123' }, via)).status, 200);
+  assert.equal((await b.api('GET', 'overview', undefined, via)).body.setup, undefined, 'the other steps are not needed');
+  await a.stop();
+  await b.stop();
+});
+
 test('Home Assistant: test, turn on, change and turn off from the settings', async () => {
   const s = await start({ adminPassword: 'secret123' });
   await s.api('POST', 'login', { username: 'admin', password: 'secret123' });
