@@ -56,6 +56,7 @@ export const PERMISSIONS = {
   apps: 'Open, install and uninstall apps',
   config: 'Change settings, including the PIN, and run diagnostics',
   location: 'See where tablets are and were',
+  usage: 'See the data usage and screen time of apps',
 };
 
 /** Takes 64 MB and part of a second, so guessing the passwords from a stolen database is slow. */

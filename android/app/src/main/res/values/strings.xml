@@ -5,12 +5,14 @@
     <string name="active">Tablora is active</string>
     <string name="motion_active">Motion detection is active</string>
     <string name="location_active">Your organization can see where this tablet is</string>
+    <string name="usage_active">Your organization can see how apps are used on this tablet</string>
     <string name="being_watched">An administrator is viewing this screen</string>
     <string name="black_screen">An administrator is working on this tablet</string>
     <string name="step_remote">Remote screen: turn on \"Tablora remote screen\"</string>
     <string name="step_files">Allow file management</string>
     <string name="step_orientation">Allow a fixed orientation</string>
     <string name="step_background">Stay reachable in the background</string>
+    <string name="step_usage">Allow seeing the screen time of apps</string>
     <string name="page_timeout">The page does not respond.</string>
     <string name="page_unreachable">The page cannot be reached (%1$s).</string>
     <string name="page_certificate">The security certificate of this page is invalid.</string>

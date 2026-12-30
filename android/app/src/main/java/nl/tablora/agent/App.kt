@@ -117,6 +117,11 @@ object Prefs {
         get() = JSONArray(sp.getString("locations", "[]")!!)
         set(v) { sp.edit().putString("locations", v.toString()).commit() }
 
+    /** What [Usage] counted and until where the server has it. */
+    var usage: JSONObject
+        get() = JSONObject(sp.getString("usage", "{}")!!)
+        set(v) { sp.edit().putString("usage", v.toString()).commit() }
+
     /** Location was off in Android and we turned it on. */
     var locationSwitched
         get() = sp.getBoolean("locationSwitched", false)
@@ -283,6 +288,14 @@ object Prefs {
 
     val locationEnabled get() = config.optBoolean("locationEnabled")
     val locationIntervalMin get() = config.optLong("locationIntervalMin", 15)
+
+    val usageData get() = config.optBoolean("usageData")
+    val usageScreen get() = config.optBoolean("usageScreen")
+    val dataLimitMb get() = config.optLong("dataLimitMb")
+    val dataLimitDay get() = config.optInt("dataLimitDay", 1)
+    val dataWarnPercent get() = config.optInt("dataWarnPercent", 80)
+    val dataLimitAction get() = config.optString("dataLimitAction", "alert")
+    val dataLimitExcept get() = list("dataLimitExcept")
 
     val systemUpdates get() = config.optString("systemUpdates", "default")
     val updateFrom get() = config.optString("updateFrom", "02:00")

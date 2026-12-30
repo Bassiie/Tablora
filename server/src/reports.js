@@ -3,14 +3,20 @@ import { STATUS } from './attestation.js';
 import { AGENT_PACKAGE } from './devices.js';
 import { HttpError } from './errors.js';
 import { translate } from './i18n.js';
+import { APPS, isoDay } from './usage.js';
 
 const DAY = 24 * 3600_000;
 const MAX_DAYS = 90;
 const BATCH = 1000;
+/** Only for users with the permission "usage" on the tablet. */
+const USAGE = ['usage', 'usageApps'];
+/** Only as CSV, because these can be very long. */
+const LONG = ['measurements', 'metrics', 'usageApps'];
 
 /** Values come from the tablet, so they can be anything. */
 const text = (v) => (typeof v === 'string' || typeof v === 'number' ? String(v) : '');
 const number = (v, digits = 0) => (Number.isFinite(v) ? Number(v.toFixed(digits)) : null);
+const per = (v, unit, digits) => (v === null ? null : number(v / unit, digits));
 
 /** Titles are English templates for the dictionaries. A column with `time` holds milliseconds. */
 const COLUMNS = {
@@ -24,6 +30,12 @@ const COLUMNS = {
   ],
   apps: [{ msg: 'Tablet' }, { msg: 'Groups' }, { msg: 'Package' }, { msg: 'Version' }, { msg: 'Version code' }],
   compliance: [{ msg: 'Tablet' }, { msg: 'Groups' }, { msg: 'Profiles' }, { msg: 'Status' }, { msg: 'Problem' }, { msg: 'Authenticity' }, { msg: 'Last seen', time: true }],
+  usage: [
+    { msg: 'Tablet' }, { msg: 'Groups' }, { msg: 'Mobile data', unit: 'MB' }, { msg: 'Data over wifi', unit: 'MB' }, { msg: 'Screen time', unit: 'min' }, { msg: 'Days with data' },
+  ],
+  usageApps: [
+    { msg: 'Tablet' }, { msg: 'Day' }, { msg: 'Package' }, { msg: 'Mobile data', unit: 'MB' }, { msg: 'Data over wifi', unit: 'MB' }, { msg: 'Screen time', unit: 'min' },
+  ],
   log: [{ msg: 'Time', time: true }, { msg: 'Who' }, { msg: 'What' }, { msg: 'On what' }],
   measurements: [
     { msg: 'Tablet' }, { msg: 'Time', time: true }, { msg: 'Connection' }, { msg: 'Battery', unit: '%' }, { msg: 'Battery temperature', unit: '°C' },
@@ -42,10 +54,10 @@ const line = (cells) => `${cells.join(',')}\r\n`;
 
 /** Every report is a list of columns with rows. A cell is a text, a number, null, or { msg, params } that still has to be translated. */
 export class Reports {
-  /** `view` gives a tablet as this user may see it. */
-  constructor(store, auth, groups, view) {
+  /** `view` gives a tablet as this user may see it, `used` the usage of its apps. */
+  constructor(store, auth, groups, view, used) {
     const { database } = store;
-    Object.assign(this, { store, auth, groups, view });
+    Object.assign(this, { store, auth, groups, view, used });
     // Without a connection there is a measurement without values.
     this.summary = database.prepare(`SELECT count(*) AS total, count(coalesce(battery, temp, wifi, storage, memory)) AS online,
       min(battery) AS low, avg(battery) AS average, max(temp) AS heat, min(storage) AS storage FROM measurements WHERE device = ? AND at >= ?`);
@@ -57,6 +69,7 @@ export class Reports {
   open(user, name, { days = 7, group = '', tablets } = {}) {
     if (!Object.hasOwn(COLUMNS, name)) throw new HttpError(404, 'Not found');
     if (name === 'log' && !user.admin) throw new HttpError(403, 'Administrators only');
+    if (USAGE.includes(name) && !this.auth.has(user, 'usage')) throw new HttpError(403, 'You do not have permission for this');
     if (name === 'apps' && !this.auth.has(user, 'apps')) throw new HttpError(403, 'You do not have permission for this');
     const period = Number(days);
     if (!Number.isInteger(period) || period < 1 || period > MAX_DAYS) throw new HttpError(400, 'Choose a period from 1 to {max} days', { params: { max: MAX_DAYS } });
@@ -112,6 +125,22 @@ export class Reports {
     }
   }
 
+  /** Per tablet over the whole period. Days are those of the tablet itself. */
+  *usage(devices, since) {
+    for (const d of devices) {
+      const { days, mobile, wifi, seconds } = this.used.total(d.id, isoDay(since));
+      yield [[d.name, d.groupNames, per(mobile, 1e6, 1), per(wifi, 1e6, 1), per(seconds, 60), days]];
+    }
+  }
+
+  *usageApps(devices, since) {
+    for (const d of devices) {
+      for (const day of this.used.days(d.id, isoDay(since))) {
+        yield this.used.apps(d.id, day, day).map((a) => [d.name, day, APPS[a.app] || a.app, per(a.mobile, 1e6, 3), per(a.wifi, 1e6, 3), per(a.seconds, 60, 1)]);
+      }
+    }
+  }
+
   *log(since) {
     yield this.store.log({ since }).map((a) => [a.at, a.user, { msg: a.action, params: a.params }, a.target]);
   }
@@ -155,7 +184,7 @@ export class Reports {
 
   /** For the page, which shows everything except the separate measurements and values. */
   async table(user, name, query) {
-    if (name === 'measurements' || name === 'metrics') throw new HttpError(404, 'Not found');
+    if (LONG.includes(name)) throw new HttpError(404, 'Not found');
     const { columns, batches } = this.open(user, name, query);
     const rows = [];
     for await (const batch of batches) rows.push(...batch);

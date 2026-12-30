@@ -47,6 +47,7 @@ export const ACTIONS = {
   'lock.code': ['admin', (a) => ({ code: lockCode(a.code) })],
   'lock.clear': ['admin', none],
   locate: ['control', none], // the position arrives separately, for users who may see it
+  usage: ['usage', none], // the same
   loadUrl: ['config', (a) => ({ url: httpUrl(a.url) })],
   clearWebData: ['config', none],
   relock: ['config', none],
@@ -65,7 +66,7 @@ export const ACTIONS = {
 };
 export const QUIET = new Set(['apps.list', 'apps.describe', 'fs.list', 'diagnostics']); // read only, not in the log
 
-const TIMEOUTS = { diagnostics: 45000, locate: 50000, 'lock.code': 30000, 'lock.clear': 30000, 'apps.describe': 30000 };
+const TIMEOUTS = { diagnostics: 45000, locate: 50000, usage: 60000, 'lock.code': 30000, 'lock.clear': 30000, 'apps.describe': 30000 };
 
 export function actionPermission(action) {
   if (!Object.hasOwn(ACTIONS, action)) throw new HttpError(400, 'Unknown command');

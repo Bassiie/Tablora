@@ -46,6 +46,10 @@ export function Reports() {
     ['tablets', t('Tablets'), t('Battery and storage of a tablet that is offline are the last known values.')],
     ['availability', t('Availability and battery'), t('Based on a measurement every 15 minutes, kept for 90 days. While this server is off there are no measurements.'), true],
     ...(may(db, 'apps') ? [['apps', t('Apps'), t('Apps that came with the tablet are only included if they were updated or are in a profile. The name of a version is known if its APK was uploaded.')]] : []),
+    ...(may(db, 'usage') ? [
+      ['usage', t('Usage'), t('Mobile data, data over wifi and screen time of the tablets that report these. A day is that of the tablet itself.'), true],
+      ['usageApps', t('Usage per app'), t('Only as CSV, with a row for every app, tablet and day.'), true],
+    ] : []),
     ['compliance', t('Compliance'), t('Every tablet is compared with the rules in its profiles, under Compliance.')],
     ...(db.me.admin ? [['log', t('Log'), t('How long the log is kept is set under Settings.'), true]] : []),
     ['measurements', t('All measurements'), t('Only as CSV, because there are up to 96 rows per tablet per day.'), true],
@@ -54,7 +58,7 @@ export function Reports() {
   const [report, , help, period] = reports.find(([k]) => k === wanted) || reports[0];
   const grouped = report !== 'log' && db.groups.length > 0;
   const group = grouped && (wantedGroup === 'none' || db.groups.some((g) => g.id === wantedGroup)) ? wantedGroup : '';
-  const raw = report === 'measurements' || report === 'metrics';
+  const raw = ['measurements', 'metrics', 'usageApps'].includes(report);
   const tablets = byName(db.devices).filter((d) => !group || (group === 'none' ? !d.groups.length : d.groups.includes(group)));
   const chosen = tablets.filter((d) => !skipped.includes(d.id));
   const query = String(new URLSearchParams({ ...(period && { days }), ...(group && { group }), ...(raw && chosen.length < tablets.length && { tablets: chosen.map((d) => d.id) }) }));

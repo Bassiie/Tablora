@@ -112,6 +112,15 @@ export const SCHEMA = [
     { key: 'locationEnabled', type: 'bool', def: false, label: 'Report the location of the tablet', help: 'Turns on location in Android as well. Only users with permission for it see where the tablet is. A lost tablet always reports its location.' },
     { key: 'locationIntervalMin', type: 'int', def: 15, min: 1, max: 1440, label: 'Report the location every (minutes)', help: 'More often uses more battery' },
   ]),
+  ...G('Usage and mobile data', [
+    { key: 'usageData', type: 'bool', def: false, label: 'Report data usage per app', help: 'How much every app sends and receives per day, over mobile data and wifi. Only users with permission for it see this. Tell whoever uses the tablet.' },
+    { key: 'usageScreen', type: 'bool', def: false, label: 'Report screen time per app', help: 'How long every app is in front per day. This shows how somebody uses the tablet, so only turn it on if you need it and tell them. The tablet needs a permission for it, see the page of the tablet under Usage.' },
+    { key: 'dataLimitMb', type: 'int', def: 0, min: 0, max: 100_000_000, label: 'Monthly limit for mobile data (MB)', help: '0 is off. The tablet counts by itself, which can differ from what the provider counts, so stay below your subscription. Works without the reports above.' },
+    { key: 'dataLimitDay', type: 'int', def: 1, min: 1, max: 28, label: 'Day on which a new month of mobile data starts' },
+    { key: 'dataWarnPercent', type: 'int', def: 80, min: 0, max: 99, label: 'Warn at (% of the limit)', help: '0 is off' },
+    { key: 'dataLimitAction', type: 'choice', def: 'alert', options: { alert: 'Only send an alert', block: 'Block mobile data for apps' }, label: 'When the limit is reached', help: 'Blocking lasts until the new month, also without a connection to this server. It also applies to wifi that Android sees as metered, such as a hotspot. Tablora itself, with the web pages in the kiosk, keeps working and using data.' },
+    { key: 'dataLimitExcept', type: 'packages', def: [], label: 'Apps that may always use mobile data', help: 'Package names, separated by commas. VPN apps are never blocked, because the tablet may need one to reach this server.' },
+  ].map((f) => ({ ...f, feature: 'usage' }))),
   ...G('Network', [
     { key: 'vpnPackage', type: 'package', def: '', label: 'VPN app that is always on', help: 'Package name. The VPN has to be set up in that app, which you can install under Apps. Empty is off.' },
     { key: 'vpnLockdown', type: 'bool', def: false, label: 'No network without the VPN', help: 'Except for Tablora itself, with the web pages in the kiosk. Otherwise you could not manage the tablet when the VPN does not work.' },
