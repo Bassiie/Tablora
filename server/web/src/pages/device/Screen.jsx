@@ -9,7 +9,7 @@ import ScreenOn from '@mui/icons-material/LightModeOutlined';
 import { act, run } from '../../api.js';
 import { Code, Dim, Field, Note, Page, Row, RunButton, Section } from '../../components/ui.jsx';
 import { t } from '../../i18n.js';
-import { imagesOnly, send, watchScreen } from '../../session.js';
+import { imagesOnly, send, watchAgain, watchScreen } from '../../session.js';
 import { may, useDb } from '../../store.js';
 import { painter, videoSupport } from '../../video.js';
 import { UnlockFields } from './Overview.jsx';
@@ -137,14 +137,14 @@ export function Screen({ d }) {
   useEffect(() => {
     let end = null;
     let gone = false;
-    videoSupport().then((config) => {
+    videoSupport().then((ways) => {
       if (gone) return;
       const paint = painter({
-        canvas: () => canvas.current, config, way: setWay,
+        canvas: () => canvas.current, ways, way: setWay, again: watchAgain,
         seen: (n) => send({ type: 'watch.seen', n }),
         failed: () => { setBroken(true); imagesOnly(); },
       });
-      const stop = watchScreen(d.id, !!config, paint.draw);
+      const stop = watchScreen(d.id, !!ways, paint.draw);
       end = () => { stop(); paint.close(); };
     });
     return () => { gone = true; end?.(); };

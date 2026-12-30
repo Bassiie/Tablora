@@ -48,6 +48,14 @@ export class Screens {
     this.restart(id);
   }
 
+  /** This viewer goes on with another decoder, so it needs a complete image. What went into the old one will never be shown. */
+  again(id, ws) {
+    const v = this.viewers.get(id)?.get(ws);
+    if (!v?.video) return;
+    Object.assign(v, { sent: [], best: Infinity, waiting: true });
+    this.restart(id);
+  }
+
   /** The tablet connected again, and starts counting again. */
   connected(id) {
     const all = this.viewers.get(id);

@@ -6,6 +6,7 @@ import path from 'node:path';
 import { once } from 'node:events';
 import WebSocket from 'ws';
 import { createApp } from '../src/app.js';
+import { describe, painter } from '../web/src/video.js';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tablora-remote-'));
 test.after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -196,5 +197,96 @@ test('video: asking at the tablet needs the permission for the remote screen', a
   await until(() => s.devices.get(s.id).state.video === 'permission', 'the state');
   s.tablet.send(JSON.stringify({ type: 'state', state: { video: '<b>' } }));
   await until(() => !('video' in s.devices.get(s.id).state), 'something unknown is left out');
+  await s.stop();
+});
+
+const sps = (hex) => Uint8Array.from(Buffer.from(`00000001${hex}`, 'hex'));
+
+test('video: the browser hears the real size and kind', () => {
+  // As a MediaTek tablet and the software of Android describe it, and one with the details of a higher profile.
+  assert.deepEqual(describe(sps('674200298d8d4028030d3501010107844235')), { codec: 'avc1.420029', codedWidth: 1280, codedHeight: 768 });
+  assert.deepEqual(describe(sps('67640028acd940780227e5c044000003000400000300f03c60c658')), { codec: 'avc1.640028', codedWidth: 1920, codedHeight: 1088 });
+  assert.equal(describe(new Uint8Array(20)), null);
+  assert.throws(() => describe(sps('674200298d')), /too short/);
+});
+
+test('video: a decoder that keeps frames to itself makes place for the next one', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  t.mock.method(console, 'warn', () => {});
+  const later = (ms) => { now += ms; t.mock.timers.tick(ms); };
+  const opened = [];
+  const old = { VideoDecoder: globalThis.VideoDecoder, EncodedVideoChunk: globalThis.EncodedVideoChunk };
+  t.after(() => Object.assign(globalThis, old));
+  globalThis.EncodedVideoChunk = class { constructor(x) { Object.assign(this, x); } };
+  globalThis.VideoDecoder = class {
+    constructor(x) { Object.assign(this, x, { state: 'open', frames: [] }); }
+    configure(c) { this.config = c; opened.push(this); }
+    decode(f) { this.frames.push(f); if (this.config.good) this.show(); }
+    show() { const { timestamp } = this.frames.shift(); this.output({ timestamp, displayWidth: 1280, displayHeight: 768, close() {} }); }
+    close() { this.state = 'closed'; }
+  };
+  const start = (ways) => {
+    const log = [];
+    const screen = { getContext: () => ({ drawImage() {} }) };
+    const p = painter({ canvas: () => screen, ways, seen: (n) => log.push(n), way: (w) => log.push(w), again: () => log.push('again'), failed: () => log.push('failed') });
+    let n = 0;
+    const send = (complete) => {
+      const head = Buffer.from([complete ? 1 : 2, 0, 0, 0, ++n]);
+      p.draw(new Uint8Array(Buffer.concat([head, complete ? sps('674200298d8d4028030d3501010107844235') : Buffer.from([0, 0, 0, 1, 0x41, 9])])).buffer);
+    };
+    return { log, send, p };
+  };
+
+  const ways = [{ name: 'slow' }, { name: 'fine', good: true }];
+  const a = start(ways);
+  a.send(true);
+  assert.deepEqual([opened[0].config.codedWidth, opened[0].config.codedHeight], [1280, 768]);
+  later(2900);
+  assert.deepEqual(a.log, [], 'the first frame may take a while');
+  opened[0].show();
+  a.send(false);
+  later(700);
+  a.send(false);
+  assert.deepEqual(a.log, ['video', 1]);
+  later(200);
+  assert.deepEqual(a.log, ['video', 1, 'again']);
+  a.send(false);
+  assert.equal(opened.length, 1, 'waits for a complete image');
+  a.send(true);
+  assert.equal(opened[1].config.name, 'fine');
+  later(10_000);
+  assert.deepEqual(a.log, ['video', 1, 'again', 5], 'a screen without changes is no problem');
+  assert.equal(ways[0].name, 'fine', 'also the first one the next time');
+  a.p.close();
+
+  // None of them works.
+  const b = start([{ name: 'slow' }, { name: 'slow too' }]);
+  b.send(true);
+  later(3000);
+  b.send(true);
+  later(3000);
+  assert.deepEqual(b.log, ['again', 'failed']);
+});
+
+test('video: a viewer with another decoder gets a complete image', async () => {
+  const s = await start();
+  const screens = s.devices.screens;
+  const cast = [];
+  screens.devices = { ...{ store: s.devices.store }, cast: (...x) => cast.push(x) };
+  screens.video = () => true;
+  const ws = { OPEN: 1, readyState: 1, sent: [], send(f) { this.sent.push(f[0]); } };
+  screens.viewers.set(s.id, new Map([[ws, { video: true, sent: [], best: Infinity, waiting: true }]]));
+  const frame = (kind, n) => screens.frame(s.id, Buffer.from([kind, 0, 0, 0, n, 9]));
+  frame(1, 1);
+  frame(2, 2);
+  screens.again(s.id, ws);
+  assert.deepEqual(cast.at(-1), [s.id, 'screen.mode', { video: true }]);
+  frame(2, 3);
+  frame(1, 4);
+  assert.deepEqual(ws.sent, [1, 2, 1]);
+  screens.again('unknown', ws);
+  screens.viewers.clear();
   await s.stop();
 });
