@@ -44,7 +44,7 @@ export class Router {
 
   pick(req) {
     const path = pathOf(req.url);
-    if (path === '/health') return this.main;
+    if (path === '/health' || path === '/ready') return this.main;
     // The id alone says enough, unless a folder was copied by hand. Then the tablet belongs to whoever accepts what it knows.
     if (path.startsWith('/device/')) return this.find((a) => a.devices.authenticate(req));
     if (path.startsWith('/enroll/')) return this.find((a) => a.enrollments.mayDownload(req.url.split(/[/?]/)[2]));
