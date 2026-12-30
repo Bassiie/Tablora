@@ -21,14 +21,19 @@ One server in Docker, one app on the tablets, no cloud and no accounts elsewhere
 
 - **Set up with a QR code** after a factory reset; no Google account needed.
 - **Profiles:** built from modules, such as the browser or wifi networks. Combine several per tablet, for example one for wifi, one for the kiosk and one for apps.
-- **Groups and several tablets at once:** assign a profile to tablets or to a group, with exceptions, and rename, install apps or send files for a whole selection.
+- **Groups and several tablets at once:** assign a profile to tablets or to a group, with exceptions, and rename, install apps or send files for a whole selection. A group can also fill
+  itself by rules, such as the model or the version of Android.
 - **One table of all tablets:** choose the columns, sort, filter, search and export.
 - **Apps and updates:** install, update, hide and remove apps silently. Update the app itself over the air (see [limitations](#limitations)), in stages or at a planned time, and plan the
   updates of Android.
-- **App permissions and settings:** allow or refuse the permissions of apps, such as the camera, and fill in their settings from a distance.
+- **App permissions and settings:** allow or refuse the permissions of apps, such as the camera, and fill in their settings from a distance, also those of OEMConfig apps.
+- **Apps of several APKs:** upload a bundle (`.apks`, `.xapk` or `.apkm`), and every tablet gets the parts that fit.
 - **Shell scripts and Android settings:** run scripts by hand or from a profile, with the rights of the app (no root), and set the global and system settings of Android.
 - **Restrictions and network:** turn off parts of Android, and set a VPN that is always on, a proxy, allowed wifi networks and private DNS. A tablet that
   loses the server because of a network setting goes back by itself.
+- **Business wifi and certificates:** wifi with a user name or a client certificate (802.1X), and certificates for apps.
+- **Screen lock:** require a lock code, and lock the tablet or change the code from a distance.
+- **Factory reset protection:** after a reset through the recovery menu, only your Google accounts can set up the tablet.
 - **Remote control:** watch, operate and scroll the screen, share the clipboard, restart, and manage files. Cover the tablet with a black screen while you work.
 
 **Keeping an eye on things**
@@ -45,7 +50,8 @@ One server in Docker, one app on the tablets, no cloud and no accounts elsewhere
 - **Workflows:** let something happen by itself, such as a message when the battery is almost empty or another profile at night.
 - **Areas:** start a workflow when a tablet enters or leaves a place, such as a building.
 - **Home Assistant:** every tablet appears by itself as a device, through MQTT.
-- **Users:** roles and permissions per tablet or group, passkeys, two-factor authentication and encrypted backups.
+- **Users:** roles and permissions per tablet or group, passkeys, two-factor authentication and encrypted backups. Log in with OpenID Connect if you like, such as Entra ID or Keycloak.
+- **API tokens:** let other systems read and control tablets, with only the permissions that they need.
 - **Languages:** English, Dutch, German, French and Spanish.
 
 | Control a tablet | Build profiles from modules |
@@ -194,7 +200,8 @@ Found a vulnerability? Please report it privately to the maintainer instead of o
   [guide](docs/guide.md#if-play-protect-blocks-an-update).
 - File management sees the shared storage, not the private data of other apps.
 - Camera and microphone in the web app only work if it runs over https (a browser requirement).
-- Wifi with a user name (802.1X) and client certificates are not supported.
+- Client certificates are uploaded by hand; requesting them automatically (SCEP) is not supported.
+- A tablet with a lock code is unreachable after a restart until somebody enters the code, so a lock code and kiosk mode do not go together.
 
 ## Development
 
