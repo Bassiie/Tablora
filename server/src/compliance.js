@@ -47,6 +47,7 @@ export function compliance(d, c, store, online, profileIds = d.profileIds, now =
     if (!info.features?.includes('scripts') && store.data.profiles.some((p) => p.scripts?.length && profileIds.includes(p.id))) fail('The MDM app is too old for scripts');
     if (usesAppPolicy(c) && !info.features?.includes('appPolicy')) fail('The MDM app is too old for app permissions and app settings');
     for (const x of d.sync?.problems || []) fail(x.msg, x.params);
+    for (const x of readProblems(state.policyProblems)) fail(x.msg, x.params);
     if (info.features?.includes('network')) for (const x of readProblems(state.networkProblems)) fail(x.msg, x.params);
     else if (SCHEMA.some((f) => f.group === 'Network' && !isDeepStrictEqual(c[f.key], f.def))) fail('The MDM app is too old for the settings under Network. Update the app.');
   }

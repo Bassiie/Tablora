@@ -8,7 +8,7 @@ import { Collapsible } from './Collapsible.jsx';
 import { Check, Field, Fields } from './ui.jsx';
 
 /** Forms for tablet settings, built from the schema of the server. */
-const COMMA = ['hosts', 'packages', 'wildcards'];
+const COMMA = ['hosts', 'packages', 'wildcards', 'accounts'];
 const LINES = ['links', 'ssids', 'rules'];
 /** Fields with a form of their own; their value is a list of rules. */
 const RULES = { appPermissions: AppPermissions, appSettings: AppSettings, androidSettings: AndroidSettings };

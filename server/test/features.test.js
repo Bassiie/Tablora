@@ -774,5 +774,5 @@ test('restrictions: off by default, and the app knows every one of them', () => 
   assert.ok(fields.every((f) => f.type === 'bool' && f.def === false));
   const policy = fs.readFileSync(path.join(import.meta.dirname, '../../android/app/src/main/java/nl/tablora/agent/Policy.kt'), 'utf8');
   const known = [...policy.matchAll(/"(block\w+)" to UserManager\.DISALLOW_/g)].map((m) => m[1]);
-  assert.deepEqual([...known, 'blockCamera'].sort(), fields.map((f) => f.key).sort());
+  assert.deepEqual([...known, 'blockCamera', 'blockScreenshots'].sort(), fields.map((f) => f.key).sort());
 });

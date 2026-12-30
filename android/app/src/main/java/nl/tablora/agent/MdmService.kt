@@ -418,8 +418,10 @@ class MdmService : Service() {
             }
             "wipe" -> {
                 Policy.requireOwner(this)
+                // Whoever found or stole the tablet should not get past the protection. The lost mode itself may not have arrived yet.
+                val keepProtection = Prefs.lost != null || a.optBoolean("lost")
                 // Answer first, then erase.
-                main.postDelayed({ try { Policy.wipe(this) } catch (e: Exception) { Log.e(TAG, "Erasing failed", e) } }, 1000)
+                main.postDelayed({ try { Policy.wipe(this, keepProtection) } catch (e: Exception) { Log.e(TAG, "Erasing failed", e) } }, 1000)
             }
             "brightness" -> {
                 Policy.requireOwner(this)
@@ -596,6 +598,7 @@ class MdmService : Service() {
 
     private fun startWatching() {
         val remote = RemoteService.instance ?: error("The accessibility service is off on the tablet")
+        Protection.screenshots(this)
         remote.startCapture { jpeg ->
             val s = socket
             open && s != null && s.queueSize() < 400_000 && s.send(jpeg.toByteString())
@@ -612,6 +615,7 @@ class MdmService : Service() {
     private fun stopWatching() {
         watching = false
         RemoteService.instance?.stopCapture()
+        Protection.screenshots(this)
     }
 
     @Suppress("DEPRECATION")
@@ -630,7 +634,7 @@ class MdmService : Service() {
         .put("files", Environment.isExternalStorageManager()).put("proximity", presence.hasSensor)
         .put("keyLevel", TabletKey.level).put("sdk", Build.VERSION.SDK_INT).put("patch", Build.VERSION.SECURITY_PATCH)
         .put("adb", Settings.Global.getInt(contentResolver, Settings.Global.ADB_ENABLED, 0) == 1)
-        .put("features", JSONArray(listOf("sync", "lost", "messages", "location", "appPolicy", "attestation", "network", "look", "clipboard", "scripts", "androidSettings", "pinLimit") + if (Build.VERSION.SDK_INT >= 34) listOf("blackScreen") else emptyList())).put("packages", packages())
+        .put("features", JSONArray(listOf("sync", "lost", "messages", "location", "appPolicy", "attestation", "network", "look", "clipboard", "scripts", "androidSettings", "pinLimit", "protection") + if (Build.VERSION.SDK_INT >= 34) listOf("blackScreen") else emptyList())).put("packages", packages())
 
     /** Version per app, without the apps that came with the tablet unless they are updated or required. */
     private fun packages() = JSONObject().also { o ->
@@ -666,7 +670,7 @@ class MdmService : Service() {
             .put("near", presence.near).put("proximityError", presence.error)
             .put("currentUrl", KioskActivity.instance?.currentUrl.orEmpty())
             .put("ip", ip).put("black", RemoteService.instance?.isBlack == true)
-            .put("networkProblems", NetworkPolicy.problems()).put("networkTrial", NetworkPolicy.onTrial)
+            .put("policyProblems", Protection.problems()).put("networkProblems", NetworkPolicy.problems()).put("networkTrial", NetworkPolicy.onTrial)
             .put("wifiRssi", wifi.rssi).put("wifiSpeed", wifi.linkSpeed).put("wifiFrequency", wifi.frequency)
             .put("storageFree", disk.availableBytes).put("storageTotal", disk.totalBytes)
             .put("ramFree", ram.availMem).put("ramTotal", ram.totalMem)

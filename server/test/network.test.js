@@ -147,3 +147,30 @@ test('network: the app knows every setting, and its messages are translated', ()
     assert.deepEqual(keys.filter((k) => !Object.hasOwn(words, k)), [], l);
   }
 });
+
+test('protection: needs accounts, a lost tablet keeps it when it is erased, and problems count for compliance', async (t) => {
+  for (const x of [['me@example.com'], ['123'], 'x']) assert.throws(() => validateConfig({ frpAccounts: x }));
+  assert.throws(() => validateCombination({ ...DEFAULTS, frpMode: 'accounts' }), /Google accounts/);
+  validateCombination({ ...DEFAULTS, frpMode: 'accounts', ...validateConfig({ frpAccounts: ['123456789012345678901'] }) });
+
+  const s = await start(t);
+  await s.hello(['sync', 'network', 'protection']);
+  s.say('state', { state: { policyProblems: [{ msg: 'Android refused factory reset protection: {reason}', params: { reason: 'x' } }] } });
+  await until(() => s.problems().length, 'state');
+  assert.deepEqual(s.problems(), ['Android refused factory reset protection: {reason}']);
+
+  const sent = [];
+  s.devices.conns.get(s.id).ws.send = (m) => sent.push(JSON.parse(m));
+  for (const lost of [undefined, { at: 1 }]) {
+    s.devices.get(s.id).lost = lost;
+    s.devices.send(s.id, 'wipe', { lost: 'x' }, 10).catch(() => {});
+  }
+  assert.deepEqual(sent.map((m) => m.args), [{ lost: false }, { lost: true }]);
+  await new Promise((r) => setTimeout(r, 30));
+
+  const here = path.join(import.meta.dirname, '..');
+  const source = fs.readFileSync(path.join(here, '../android/app/src/main/java/nl/tablora/agent/Protection.kt'), 'utf8');
+  const keys = [...source.matchAll(/attempt\("([^"]+)"/g)].map((m) => m[1]);
+  assert.equal(keys.length, 3);
+  for (const l of LANGUAGES.filter((x) => x !== 'en')) for (const k of keys) assert.notEqual(translate(l, k), k);
+});

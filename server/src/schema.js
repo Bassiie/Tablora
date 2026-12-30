@@ -175,7 +175,30 @@ export const SCHEMA = [
     { key: 'blockAirplaneMode', type: 'bool', def: false, label: 'Block airplane mode' },
     { key: 'blockVpnConfig', type: 'bool', def: false, label: 'Block VPN connections and settings', help: 'Also stops a VPN that is in use. Do not turn this on if the tablet reaches this server through a VPN. The VPN app under Network keeps working.' },
     { key: 'blockExternalMedia', type: 'bool', def: false, label: 'Block SD cards and USB storage' },
+    { key: 'blockAccounts', type: 'bool', def: false, feature: 'protection', label: 'Block adding and removing accounts', help: 'Such as a Google account' },
+    { key: 'blockDateTime', type: 'bool', def: false, feature: 'protection', label: 'Block changing the date and time' },
+    { key: 'blockLanguage', type: 'bool', def: false, feature: 'protection', label: 'Block changing the language' },
+    { key: 'blockLocationConfig', type: 'bool', def: false, feature: 'protection', label: 'Block changing location settings' },
+    { key: 'blockAppControl', type: 'bool', def: false, feature: 'protection', label: 'Block changing apps in the settings', help: 'Such as clearing data, forcing to stop and choosing default apps' },
+    { key: 'blockCredentials', type: 'bool', def: false, feature: 'protection', label: 'Block changing certificates and keys', help: 'Certificates from the profile are still installed' },
+    { key: 'blockWallpaper', type: 'bool', def: false, feature: 'protection', label: 'Block changing the wallpaper' },
+    { key: 'blockPrinting', type: 'bool', def: false, feature: 'protection', label: 'Block printing' },
+    { key: 'blockBluetoothSharing', type: 'bool', def: false, feature: 'protection', label: 'Block sending files over Bluetooth' },
+    { key: 'blockScreenshots', type: 'bool', def: false, feature: 'protection', label: 'Block screenshots and recording the screen', help: 'They are allowed for as long as somebody watches the remote screen, because that is made of screenshots' },
+    { key: 'blockNfc', type: 'bool', def: false, feature: 'protection', label: 'Turn off NFC completely', help: 'Needs Android 15 or newer' },
+    { key: 'blockCalls', type: 'bool', def: false, feature: 'protection', label: 'Block making phone calls', help: 'Emergency calls keep working' },
+    { key: 'blockSms', type: 'bool', def: false, feature: 'protection', label: 'Block text messages (SMS)' },
+    { key: 'block2g', type: 'bool', def: false, feature: 'protection', label: 'Block 2G networks', help: 'Needs Android 14 or newer. Old mobile networks are easy to eavesdrop on.' },
   ]),
+  ...G('Factory reset protection', [
+    { key: 'frpMode', type: 'choice', def: 'default', options: { default: 'Android decides', accounts: 'Only the Google accounts below', off: 'Off' }, label: 'After a reset through the recovery menu, the tablet can be set up by', help: 'Needs Google Play Services. With accounts, a stolen tablet is of no use after a reset. Try it on one tablet first: without such an account you cannot use the tablet either.' },
+    { key: 'frpAccounts', type: 'accounts', def: [], label: 'Ids of the Google accounts', help: 'The long number of an account, not the e-mail address, separated by commas. The guide tells how to find it.' },
+  ].map((f) => ({ ...f, feature: 'protection' }))),
+  ...G('Texts of Android', [
+    { key: 'lockMessage', type: 'text', def: '', max: 200, label: 'Text on the lock screen', help: 'For example whose tablet this is. In kiosk mode there is no lock screen.' },
+    { key: 'supportMessage', type: 'text', def: '', max: 200, label: 'Text when something is blocked', help: 'Android shows this when somebody tries to change a blocked setting' },
+    { key: 'supportDetails', type: 'text', def: '', max: 1000, label: 'Longer text about the management', help: 'Android shows this in the settings, with the app that manages the tablet' },
+  ].map((f) => ({ ...f, feature: 'protection' }))),
 ];
 
 const FIELDS = new Map(SCHEMA.map((f) => [f.key, f]));
@@ -213,6 +236,7 @@ const TYPES = {
   zone: zoneOk,
   package: str(/^\w+(\.\w+)+$/),
   packages: list(/^\w+(\.\w+)+$/),
+  accounts: list(/^\d{10,30}$/, 20),
   host: str(/^(?=.{1,253}$)[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/i),
   wildcards: list(/^(\*\.)?[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/i),
   ssids: (v) => Array.isArray(v) && v.length <= 50 && v.every(ssidOk),
@@ -252,6 +276,7 @@ export function validateCombination(c, wifi = []) {
   if (c.proxyMode === 'host' && !c.proxyHost) throw new HttpError(400, 'Fill in the address of the proxy');
   if (c.proxyMode === 'pac' && !c.proxyPac) throw new HttpError(400, 'Fill in the address of the PAC file');
   if (c.dnsMode === 'host' && !c.dnsHost) throw new HttpError(400, 'Fill in the private DNS server');
+  if (c.frpMode === 'accounts' && !c.frpAccounts.length) throw new HttpError(400, 'Fill in the ids of the Google accounts that may set up the tablet after a reset');
   if (c.wifiPolicy !== 'any' && !c.wifiSsids.length) throw new HttpError(400, 'Fill in the names of the wifi networks');
   // Android also applies these rules to the networks that we add.
   for (const { ssid, security } of wifi) {

@@ -284,6 +284,8 @@ export class Devices extends EventEmitter {
     this.get(id);
     const conn = this.conns.get(id);
     if (!conn) return Promise.reject(new HttpError(409, 'Tablet is offline'));
+    // A lost tablet keeps its factory reset protection.
+    if (cmd === 'wipe') args = { ...args, lost: !!this.get(id).lost };
     const rid = randomToken(9);
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {

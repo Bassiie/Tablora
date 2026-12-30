@@ -265,6 +265,20 @@ An older version of the app on the tablet ignores restrictions that it does not 
 - **Apps from the profile** are still installed and removed when doing that by hand is blocked.
 - **Turning a restriction off** gives the choice back to the user of the tablet. What Android turned off because of it, such as Bluetooth,
   roaming or a VPN, may have to be turned on again by hand.
+- **Screenshots:** when these are blocked, they are allowed again for as long as somebody watches the remote screen.
+- **Texts of Android**, a module of its own, sets what the lock screen says and what Android tells somebody who tries to change a blocked setting.
+
+### Factory reset protection
+
+Blocking a factory reset only stops the one in the settings. Somebody who holds the tablet can still reset it through the recovery menu, and then use it. With the module
+**Factory reset protection** the tablet asks for one of your Google accounts after such a reset.
+
+- **Id of the account:** Google wants a number, not an e-mail address. Open [people.get](https://developers.google.com/people/api/rest/v1/people/get), choose **Try it**, fill in
+  `people/me` as `resourceName` and `metadata` as `personFields`, and log in with the account. The number is behind `"id"` in the answer.
+- **Use an account that you will not lose,** and preferably two. Without them nobody can set up the tablet after such a reset, and Tablora cannot help either.
+- **Test it on one tablet first.** It depends on Google Play Services and on the manufacturer: a tablet without them does nothing with it or says so under Compliance.
+- **Factory reset from Tablora** removes the protection, so you can set up the tablet again. A tablet in lost mode keeps it.
+- **Off** also means that a Google account of a user no longer locks the tablet after a reset.
 
 ## Network
 
@@ -312,7 +326,8 @@ lost mode brings back the previous situation. Remote screen, restart and factory
 - **Location:** as long as it is lost, the tablet reports its location at least every 15 minutes, also if that is off in its settings. See
   [Location](#location).
 - It needs Device Owner, and a version of the app that knows lost mode; the page tells you if the app is too old.
-- It does not protect against a reset through the recovery menu of Android, or against someone who already has access over USB debugging.
+- It does not protect against a reset through the recovery menu of Android, unless you use [factory reset protection](#factory-reset-protection), or against someone who
+  already has access over USB debugging.
   To erase the data, use **Factory reset**.
 - Restoring a backup also restores which tablets are lost. Check this afterwards.
 - End lost mode, and wait for the tablet to follow, before you delete a tablet from Tablora. Otherwise it stays locked and has to be reset.
