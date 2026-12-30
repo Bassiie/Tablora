@@ -154,7 +154,8 @@ The APK ends up in `app/build/outputs/apk/release/`. This route has not been tes
 1. Choose **Add tablet**, pick the profiles and create the QR code.
 2. Reset the tablet to factory settings.
 3. Tap the same empty spot on the first welcome screen 6 times and scan the code.
-4. Follow the steps, and grant the last permissions that the app asks for. Android does not let an app do that by itself.
+4. Follow the steps, read what the administrator can see and do, and agree. Only then does the tablet connect to your server.
+5. Grant the last permissions that the app asks for. Android does not let an app do that by itself.
 
 Without a QR code it also works over USB, with `scripts/provision.ps1`. If Android cannot connect to the wifi from the code, try the
 checkbox for quotes around the network name.

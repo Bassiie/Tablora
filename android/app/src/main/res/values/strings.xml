@@ -20,6 +20,16 @@
     <string name="not_set_up">Tablora has not been set up yet.\nRun provision.ps1 on your PC.</string>
     <string name="enrolling">Connecting to %1$s</string>
     <string name="no_start_page">Connected.\nSet a start page on the admin page.</string>
+    <string name="consent_title">This tablet will be managed</string>
+    <string name="consent_who">The administrator of %1$s will manage this tablet. Only continue if you agree with that.</string>
+    <string name="consent_sees_title">The administrator can see</string>
+    <string name="consent_sees">• The state of the tablet, such as the battery, network, storage and installed apps\n• The page that is open in Tablora\n• The screen, the clipboard and the files, for remote control\n• The location, if the administrator turns that on or marks the tablet as lost</string>
+    <string name="consent_does_title">The administrator can</string>
+    <string name="consent_does">• Control, lock and restart the tablet from a distance\n• Install, update, hide and remove apps\n• Change settings, networks and the permissions of apps, and run scripts\n• Erase the tablet</string>
+    <string name="consent_data">Tablora sends this information to the server above. Motion detection compares the images of the camera on the tablet itself and does not send them.</string>
+    <string name="consent_agree">Agree and continue</string>
+    <string name="consent_decline">Do not agree</string>
+    <string name="consent_decline_warning">If you do not agree, Tablora does not connect to the server and the setup stops. You may have to reset the tablet to factory settings before you can use it.</string>
     <string name="checklist_title">The tablet is connected. Please grant these permissions:</string>
     <string name="not_available">Not available on this tablet</string>
     <string name="skip">Skip and finish</string>

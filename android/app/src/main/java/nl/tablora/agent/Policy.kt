@@ -24,7 +24,7 @@ import java.time.MonthDay
 import java.util.TimeZone
 
 class AdminReceiver : DeviceAdminReceiver() {
-    override fun onProfileProvisioningComplete(context: Context, intent: Intent) = Setup.provision(context, Setup.extras(intent))
+    override fun onProfileProvisioningComplete(context: Context, intent: Intent) = Setup.offer(Setup.extras(intent))
     override fun onPasswordChanged(context: Context, intent: Intent, user: UserHandle) { MdmService.instance?.stateSoon() }
     /** Without this an app in the kiosk could not get a certificate: the screen of Android to choose one is not allowed there. */
     override fun onChoosePrivateKeyAlias(context: Context, intent: Intent, uid: Int, uri: Uri?, alias: String?) = Certificates.choose(Certificates.names, alias)

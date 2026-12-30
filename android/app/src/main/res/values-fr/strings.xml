@@ -20,6 +20,16 @@
     <string name="not_set_up">Tablora n’est pas encore configuré.\nExécutez provision.ps1 sur votre PC.</string>
     <string name="enrolling">Connexion à %1$s</string>
     <string name="no_start_page">Connecté.\nDéfinissez une page d’accueil dans la page d’administration.</string>
+    <string name="consent_title">Cette tablette sera gérée</string>
+    <string name="consent_who">L’administrateur de %1$s va gérer cette tablette. Ne continuez que si vous êtes d’accord.</string>
+    <string name="consent_sees_title">L’administrateur peut voir</string>
+    <string name="consent_sees">• L’état de la tablette, comme la batterie, le réseau, le stockage et les applications installées\n• La page ouverte dans Tablora\n• L’écran, le presse-papiers et les fichiers, pour le contrôle à distance\n• La position, si l’administrateur l’active ou marque la tablette comme perdue</string>
+    <string name="consent_does_title">L’administrateur peut</string>
+    <string name="consent_does">• Contrôler, verrouiller et redémarrer la tablette à distance\n• Installer, mettre à jour, masquer et supprimer des applications\n• Modifier les réglages, les réseaux et les autorisations des applications, et exécuter des scripts\n• Effacer la tablette</string>
+    <string name="consent_data">Tablora envoie ces données au serveur indiqué ci-dessus. La détection de mouvement compare les images de la caméra sur la tablette elle-même et ne les envoie pas.</string>
+    <string name="consent_agree">Accepter et continuer</string>
+    <string name="consent_decline">Refuser</string>
+    <string name="consent_decline_warning">Si vous refusez, Tablora ne se connecte pas au serveur et la configuration s’arrête. Vous devrez peut-être rétablir les paramètres d’usine de la tablette avant de pouvoir l’utiliser.</string>
     <string name="checklist_title">La tablette est connectée. Accordez encore ces autorisations :</string>
     <string name="not_available">Non disponible sur cette tablette</string>
     <string name="skip">Ignorer et terminer</string>

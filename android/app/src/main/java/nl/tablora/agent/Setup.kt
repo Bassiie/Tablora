@@ -14,6 +14,7 @@ import android.os.Environment
 import android.os.PersistableBundle
 import android.os.PowerManager
 import android.provider.Settings
+import org.json.JSONObject
 
 /** Permissions that Android does not grant automatically with QR setup; over USB provision.ps1 takes care of them. */
 object Setup {
@@ -46,12 +47,20 @@ object Setup {
         if (!Prefs.setupDone && Prefs.enrolled && missing(ctx).isEmpty()) Prefs.setupDone = true
     }
 
-    fun provision(ctx: Context, extras: PersistableBundle?) {
+    /** Keeps the data of the QR code until somebody agrees in [PolicyComplianceActivity]; nothing goes to the server before that. */
+    fun offer(extras: PersistableBundle?) {
         val server = extras?.getString("server").orEmpty()
         val token = extras?.getString("token").orEmpty()
         // The data arrives in two ways; do not start over if it was already processed.
         if (server.isEmpty() || token.isEmpty() || Prefs.server.isNotEmpty()) return
-        Prefs.provision(server, token, "", extras?.getString("pin").orEmpty())
+        Prefs.offer = JSONObject().put("server", server).put("token", token).put("pin", extras?.getString("pin").orEmpty())
+    }
+
+    /** Enrolls with the server of the [offer]. */
+    fun agree(ctx: Context) {
+        val offer = Prefs.offer ?: return
+        // Also removes the offer.
+        Prefs.provision(offer.getString("server"), offer.getString("token"), "", offer.getString("pin"))
         MdmService.start(ctx, restart = true)
     }
 
@@ -68,17 +77,6 @@ class ProvisioningModeActivity : Activity() {
             Intent().putExtra(DevicePolicyManager.EXTRA_PROVISIONING_MODE, DevicePolicyManager.PROVISIONING_MODE_FULLY_MANAGED_DEVICE)
                 .putExtra(DevicePolicyManager.EXTRA_PROVISIONING_ADMIN_EXTRAS_BUNDLE, Setup.extras(intent)),
         )
-        finish()
-    }
-}
-
-/** Last step in the wizard: enroll with the server. */
-class PolicyComplianceActivity : Activity() {
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        Setup.provision(this, Setup.extras(intent))
-        Policy.apply(this)
-        setResult(RESULT_OK)
         finish()
     }
 }
