@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { isDeepStrictEqual } from 'node:util';
-import { AGENT_PACKAGE } from './appPolicy.js';
+import { AGENT_PACKAGE, isNested } from './appPolicy.js';
 import { randomToken, sha256 } from './store.js';
 import { HttpError } from './errors.js';
 import { DEFAULTS, validateCombination, validateConfig } from './schema.js';
@@ -215,7 +215,10 @@ export class Devices extends EventEmitter {
     }
     if (m.type === 'hello') {
       const before = d.info.versionCode;
+      const nested = d.info.features?.includes('nestedSettings');
       d.info = cleanInfo(m.info);
+      // The configuration was already sent when the tablet connected, before this was known.
+      if (!nested !== !d.info.features?.includes('nestedSettings') && this.config(d).appSettings.some(isNested)) this.pushConfig(id);
       if (before && before !== d.info.versionCode) this.installs.delete(id);
     } else if (m.type === 'state') {
       d.state = cleanState(m.state);
@@ -305,9 +308,15 @@ export class Devices extends EventEmitter {
     this.conns.get(id)?.ws.send(JSON.stringify({ cmd, args }));
   }
 
+  /** Older apps would pass on a nested setting as text, so they do not get those. */
+  forTablet(d) {
+    const c = this.config(d);
+    return d.info.features?.includes('nestedSettings') ? c : { ...c, appSettings: c.appSettings.filter((s) => !isNested(s)) };
+  }
+
   pushConfig(id) {
     if (this.conns.has(id)) {
-      this.send(id, 'config', this.config(this.get(id))).catch((e) => console.warn(`[${id}] config: ${e.message}`));
+      this.send(id, 'config', this.forTablet(this.get(id))).catch((e) => console.warn(`[${id}] config: ${e.message}`));
     }
   }
 
@@ -417,14 +426,29 @@ export class Devices extends EventEmitter {
     this.emit('removed', id);
   }
 
+  /** An older app would install only the base of a bundle. Not a temporary error, so nothing tries it again by itself. */
+  canInstall(id, release) {
+    return !release.parts || !!this.get(id).info.features?.includes('splitApks');
+  }
+
+  checkRelease(id, release) {
+    if (!this.canInstall(id, release)) throw new HttpError(400, 'The MDM app on this tablet is too old for apps that consist of several APKs. Update the MDM app.');
+  }
+
+  async sendRelease(id, release) {
+    this.checkRelease(id, release);
+    const files = release.parts ? { parts: release.parts.map(({ name, size, sha256 }) => ({ name, size, sha256 })) } : { sha256: release.sha256 };
+    return this.send(id, 'install', { releaseId: release.id, package: release.package, ...files }, INSTALL_TIMEOUT);
+  }
+
   /** Resolves when the tablet has downloaded the app and handed it to Android; the result follows in onInstall. */
   async install(id, release) {
     this.installs.set(id, { at: Date.now(), msg: 'Sending {package} {version}', params: { package: release.package, version: release.versionName } });
     this.emit('change', id);
     try {
-      await this.send(id, 'install', { releaseId: release.id, sha256: release.sha256, package: release.package }, INSTALL_TIMEOUT);
+      await this.sendRelease(id, release);
     } catch (e) {
-      this.installs.set(id, { at: Date.now(), msg: '{package}: failed, {reason}', params: { package: release.package, reason: e.message } });
+      this.installs.set(id, { at: Date.now(), msg: '{package}: failed, {$reason}', params: { package: release.package, $reason: e.message } });
       if (this.store.data.devices[id]) {
         this.emit('installFailed', id, release.package, e.message, e.status);
         this.emit('change', id);

@@ -133,6 +133,9 @@ Tick tablets on the **Tablets** page and choose an action. You only see actions 
 
 - **Apps:** upload APKs under **Updates & apps > Apps** and list the package names in the profile, under Apps. Tablets install and update
   them silently, and remove or hide unwanted apps.
+- **Apps that consist of several APKs:** upload the whole bundle, as `.apks` (from bundletool), `.xapk` or `.apkm`. Every tablet installs the base and the
+  parts for its processor, screen and languages. If you change the language of a tablet later, install the app again. Not possible are encrypted bundles, bundles with
+  extra data files (OBB), and Tablora itself. Tablets with an older version of the MDM app do not get a bundle; the page of the tablet, the rollout and compliance say so.
 - **Files, wifi and certificates** are modules of a profile. Upload the files first, under **Updates & apps > Files for profiles**. Tablets check them when they connect, after a change and every few
   hours. What you take off the list is removed again, except a wifi network that is in use. The server stores wifi passwords
   readable and sends them to the tablets, so use https and encrypt your backups.
@@ -149,11 +152,14 @@ choose from its apps and from what an app asks for. Otherwise type the names, su
 - **What Android refuses** is shown with the tablet, and counts for compliance. Since Android 12 it can refuse to allow the location, camera,
   microphone, physical activity and body sensors, depending on how the tablet was set up. Refusing them is possible, except for some apps that came with the tablet. For the location in
   the background, also allow the location itself. The permissions of Tablora itself cannot be changed.
-- **Settings of apps** only work for apps that were made for it ("managed configurations"), such as many browsers and business apps. Settings that
-  consist of several parts are not possible.
+- **Settings of apps** only work for apps that were made for it ("managed configurations"), such as many browsers and business apps.
+- **Groups of settings:** some apps have settings that consist of several parts, or a list of those. OEMConfig apps, with which a manufacturer such as Zebra or
+  Samsung lets you change the device itself, work this way. Add the group first and then the settings in it; what you do not add is not sent. Groups can be at most 8 levels
+  deep, and all settings of apps together at most 64 kB. Tablets with an older version of the MDM app do not get groups. Tablora does not show whether the app
+  carried out a setting; look for that in the app itself.
 - **Secrets:** the values are readable for everyone who may change settings, and they are in backups, so encrypt those. They are not in the
   log, reports or diagnostics.
-- **Several profiles** are added together. If two have a rule for the same permission or the same setting of an app, the highest profile wins. If you
+- **Several profiles** are added together. If two have a rule for the same permission or the same setting of an app, the highest profile wins; a group counts as one setting. If you
   change the list for one tablet, that tablet has its own list from then on.
 - **Taking a rule away** gives the choice back to the user; the app keeps the permission until somebody changes it. A setting of an app is
   cleared.

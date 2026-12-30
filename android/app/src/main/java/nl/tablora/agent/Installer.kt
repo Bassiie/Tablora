@@ -14,19 +14,19 @@ object Installer {
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
     ).intentSender
 
-    /** Checks the hash and package name; Android itself checks the version and signature. */
-    fun install(ctx: Context, apk: File, sha256: String, pkg: String) {
-        check(Sync.sha256(apk) == sha256) { "The checksum of the APK is wrong" }
+    /** [apks] with their hash, the base first. Checks the hashes and package name; Android itself checks the version and signature. */
+    fun install(ctx: Context, apks: List<Pair<File, String>>, pkg: String) {
+        for ((apk, sha256) in apks) check(Sync.sha256(apk) == sha256) { "The checksum of the APK is wrong" }
 
         val installer = ctx.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
             setAppPackageName(pkg)
-            setSize(apk.length())
+            setSize(apks.sumOf { it.first.length() })
             setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
         }
         val id = Policy.withoutRestriction(ctx, UserManager.DISALLOW_INSTALL_APPS) { installer.createSession(params) }
         installer.openSession(id).use { session ->
-            session.openWrite("base.apk", 0, apk.length()).use { out ->
+            for ((i, apk) in apks.map { it.first }.withIndex()) session.openWrite(if (i == 0) "base.apk" else "split$i.apk", 0, apk.length()).use { out ->
                 apk.inputStream().use { it.copyTo(out) }
                 session.fsync(out)
             }

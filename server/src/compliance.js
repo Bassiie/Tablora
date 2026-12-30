@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
-import { AGENT_PACKAGE, usesAppPolicy } from './appPolicy.js';
+import { AGENT_PACKAGE, isNested, usesAppPolicy } from './appPolicy.js';
 import { SCHEMA } from './schema.js';
 
 const DAY = 86400_000;
@@ -39,13 +39,15 @@ export function compliance(d, c, store, online, profileIds = d.profileIds, now =
     if (info.packages) {
       for (const p of c.requiredApps) {
         const want = store.latest(p, true);
-        if (!(p in info.packages)) fail(want ? 'App is missing: {package}' : 'App is missing and no APK was uploaded: {package}', { package: p });
+        if (want?.parts && !(info.packages[p] >= want.versionCode) && !info.features?.includes('splitApks')) fail('The MDM app is too old for {package}, which consists of several APKs', { package: p });
+        else if (!(p in info.packages)) fail(want ? 'App is missing: {package}' : 'App is missing and no APK was uploaded: {package}', { package: p });
         else if (want && want.versionCode > info.packages[p]) fail('App is outdated: {package}', { package: p });
       }
       for (const p of c.removedApps) if (p in info.packages) fail('Unwanted app is installed: {package}', { package: p });
     }
     if (!info.features?.includes('scripts') && store.data.profiles.some((p) => p.scripts?.length && profileIds.includes(p.id))) fail('The MDM app is too old for scripts');
     if (usesAppPolicy(c) && !info.features?.includes('appPolicy')) fail('The MDM app is too old for app permissions and app settings');
+    else if (c.appSettings.some(isNested) && !info.features?.includes('nestedSettings')) fail('The MDM app is too old for settings of apps that consist of several parts');
     for (const x of d.sync?.problems || []) fail(x.msg, x.params);
     for (const x of readProblems(state.policyProblems)) fail(x.msg, x.params);
     if (info.features?.includes('network')) for (const x of readProblems(state.networkProblems)) fail(x.msg, x.params);
