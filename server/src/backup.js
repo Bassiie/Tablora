@@ -11,6 +11,7 @@ import { keepWipes } from './queue.js';
 import { keepScheduled } from './rollouts.js';
 import { keepWorkflows } from './workflows.js';
 import { keepAreas } from './areas.js';
+import { keepTokens } from './tokens.js';
 import { HttpError } from './errors.js';
 
 const scrypt = promisify(crypto.scrypt);
@@ -249,11 +250,13 @@ export class Backups {
         const unscheduled = keepScheduled(db, this.store.data);
         const off = keepWorkflows(db, this.store.data);
         keepAreas(db, this.store.data);
+        const revoked = keepTokens(db, this.store.data);
         this.store.replace(db);
         // Backups from before 0.9 have no measurements; then the current ones stay.
         this.database.restore(measured ? path.join(this.tmp, measured) : null, Object.keys(this.store.data.devices));
         for (const name of unscheduled) this.store.audit('Tablora', 'Scheduled rollout was not restored from the backup', name);
         for (const name of off) this.store.audit('Tablora', 'Workflow was switched off after restoring the backup', name);
+        for (const name of revoked) this.store.audit('Tablora', 'API token was not restored from the backup', name);
         for (const name of dropped) this.store.audit('Tablora', 'Waiting factory reset was not restored from the backup', name);
         const keep = new Set(db.releases.map((r) => `${r.id}.apk`));
         for (const f of fs.readdirSync(this.store.apkDir)) if (!keep.has(f)) fs.rmSync(path.join(this.store.apkDir, f));

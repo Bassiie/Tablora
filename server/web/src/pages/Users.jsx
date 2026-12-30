@@ -9,8 +9,8 @@ import { byName, go, groupNames, useDb, useRoute } from '../store.js';
 
 const SHORT = { control: msg('Control'), remote: msg('Screen'), files: msg('Files'), apps: msg('Apps'), config: msg('Settings'), location: msg('Location') };
 
-const rights = (list) => (list.length ? list.map((p) => t(SHORT[p])).join(', ') : t('View only'));
-const Permissions = ({ all, chosen }) => <FormGroup>{Object.entries(all).map(([k, l]) => <Check key={k} name="perm" value={k} label={t(l)} defaultChecked={chosen.includes(k)} />)}</FormGroup>;
+export const rights = (list) => (list.length ? list.map((p) => t(SHORT[p])).join(', ') : t('View only'));
+export const Permissions = ({ all, chosen }) => <FormGroup>{Object.entries(all).map(([k, l]) => <Check key={k} name="perm" value={k} label={t(l)} defaultChecked={chosen.includes(k)} />)}</FormGroup>;
 
 function RoleForm({ r }) {
   const db = useDb();

@@ -411,7 +411,7 @@ export class Devices extends EventEmitter {
   remove(id) {
     this.get(id);
     delete this.store.data.devices[id];
-    for (const u of this.store.data.users) if (u.devices !== 'all') u.devices = u.devices.filter((x) => x !== id);
+    for (const u of [...this.store.data.users, ...this.store.data.tokens]) if (u.devices !== 'all') u.devices = u.devices.filter((x) => x !== id);
     for (const p of this.store.data.profiles) if (p.except) p.except = p.except.filter((x) => x !== id);
     this.store.flush();
     this.conns.get(id)?.ws.close(4001, 'removed');
