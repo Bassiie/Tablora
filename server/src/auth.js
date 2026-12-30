@@ -161,15 +161,20 @@ export class Auth {
     this.byAddress.clear(ip);
   }
 
-  /** The first administrator, created on the setup page. */
-  async first({ username, password }) {
+  /** Creating the first administrator or restoring a backup: only one can win. */
+  async once(fn) {
     if (!this.needsSetup || this.creating) throw new HttpError(409, 'This server has already been set up');
     this.creating = true;
     try {
-      return await this.create({ username, password, admin: true, devices: 'all' });
+      return await fn();
     } finally {
       this.creating = false;
     }
+  }
+
+  /** The first administrator, created on the setup page. */
+  first({ username, password }) {
+    return this.once(() => this.create({ username, password, admin: true, devices: 'all' }));
   }
 
   view({ password, totp, passkeys = [], ...u }) {

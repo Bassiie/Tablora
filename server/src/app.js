@@ -237,19 +237,22 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
   });
   // A new server has no users yet: whoever is on the home network and can read the log of the server creates the first administrator.
   app.get('/api/setup', (req, res) => res.json({ needed: auth.needsSetup, allowed: fromLocalNetwork(req) }));
-  app.post('/api/setup', json, async (req, res) => {
+  const maySetup = (req, code) => {
     if (!auth.needsSetup) throw new HttpError(409, 'This server has already been set up');
     if (!fromLocalNetwork(req)) throw new HttpError(403, 'The first setup is only possible from your own network');
-    auth.checkSetupCode(req.ip, req.body?.code);
+    auth.checkSetupCode(req.ip, code);
+  };
+  /** Set up through an https proxy: from now on that proxy is trusted, and its address is the address of this server. */
+  const setupProxy = (req) => {
+    if (req.socket.encrypted || !forwardedHttps(req)) return {};
+    const from = URL.canParse(req.headers.origin) && new URL(req.headers.origin);
+    // Proxies often leave the port out of Host; the browser does mention it.
+    return { trustProxy: true, httpsUrl: from && from.protocol === 'https:' && from.hostname === req.hostname ? from.origin : `https://${req.headers.host}` };
+  };
+  app.post('/api/setup', json, async (req, res) => {
+    maySetup(req, req.body?.code);
     const { language } = req.body || {};
-    // Set up through an https proxy: from now on that proxy is trusted, and its address is the address of this server.
-    let proxy = {};
-    if (!req.socket.encrypted && forwardedHttps(req)) {
-      const from = URL.canParse(req.headers.origin) && new URL(req.headers.origin);
-      // Proxies often leave the port out of Host; the browser does mention it.
-      proxy = { trustProxy: true, httpsUrl: from && from.protocol === 'https:' && from.hostname === req.hostname ? from.origin : `https://${req.headers.host}` };
-    }
-    const patch = { ...proxy, ...(language !== undefined && { language }) };
+    const patch = { ...setupProxy(req), ...(language !== undefined && { language }) };
     settings.merged(patch);
     const user = await auth.first(req.body || {});
     if (language !== undefined) user.language = language;
@@ -259,6 +262,24 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     store.audit(user.username, 'Set up this server', req.ip);
     store.flush();
     startSession(req, res, auth.session(user));
+    res.json({ ok: true });
+  });
+  // Before a large file is sent: a refusal halfway through an upload does not reach the browser.
+  app.post('/api/setup/check', json, (req, res) => {
+    maySetup(req, req.body?.code);
+    res.json({ ok: true });
+  });
+  /** Instead of creating an administrator: take over everything from a backup, users included. */
+  app.put('/api/setup/restore', async (req, res) => {
+    maySetup(req, headerText(req, 'x-setup-code'));
+    const proxy = setupProxy(req);
+    // Not in the backup folder: on a new server that may not be writable yet.
+    await receiveBackup(req, store.dir, (file, passphrase) => auth.once(async () => {
+      await backups.restore(file, passphrase, { empty: true });
+      // The backup may come from a server without this proxy, or with another one. Then nobody could open the admin page.
+      if (proxy.trustProxy && !isProxy(req.socket.remoteAddress)) settings.save(settings.all.trustProxy ? { proxies: [] } : { ...proxy, proxies: [] });
+      await afterRestore('Tablora', req.ip);
+    }));
     res.json({ ok: true });
   });
   app.use('/api', (req, res, next) => {
@@ -513,10 +534,8 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     log(req, 'Deleted backup', req.params.name);
     res.json(settingsView(req));
   });
-  /** Replaces everything, users included: everyone has to log in again. */
-  const restore = async (req, res, file, passphrase, source) => {
-    const { username } = req.user;
-    const safety = await backups.restore(file, passphrase);
+  /** Everything was replaced, users included: everyone has to log in again. */
+  async function afterRestore(username, source) {
     workflows.load();
     areas.load();
     metrics.load();
@@ -528,25 +547,35 @@ export async function createApp({ dataDir, adminPassword, backupDir, tls: useTls
     devices.emit('reset');
     store.audit(username, 'Restored backup', source);
     store.flush();
+  }
+  /** A header with text that was encoded, because a header cannot hold every character. */
+  function headerText(req, name) {
+    try {
+      return decodeURIComponent(req.headers[name] || '');
+    } catch {
+      throw new HttpError(400, name === 'x-passphrase' ? 'Invalid passphrase' : 'Invalid request');
+    }
+  }
+  /** Keeps an uploaded backup in `dir` for as long as `use` needs it. */
+  async function receiveBackup(req, dir, use) {
+    const file = backups.uploadPath(dir);
+    try {
+      await pipeline(req, fs.createWriteStream(file, { mode: 0o600 }));
+      await use(file, headerText(req, 'x-passphrase'));
+    } finally {
+      fs.rmSync(file, { force: true });
+    }
+  }
+  const restore = async (req, res, file, passphrase, source) => {
+    const { username } = req.user;
+    const safety = await backups.restore(file, passphrase);
+    await afterRestore(username, source);
     res.clearCookie('mdm_sid').json({ ok: true, safety });
   };
   app.post('/api/backups/:name/restore', adminOnly, recent, json, (req, res) =>
     restore(req, res, backups.path(req.params.name), String(req.body?.passphrase || ''), req.params.name));
-  app.put('/api/restore', adminOnly, recent, async (req, res) => {
-    const file = backups.uploadPath();
-    try {
-      await pipeline(req, fs.createWriteStream(file, { mode: 0o600 }));
-      let pw;
-      try {
-        pw = decodeURIComponent(req.headers['x-passphrase'] || '');
-      } catch {
-        throw new HttpError(400, 'Invalid passphrase');
-      }
-      await restore(req, res, file, pw, 'upload');
-    } finally {
-      fs.rmSync(file, { force: true });
-    }
-  });
+  app.put('/api/restore', adminOnly, recent, (req, res) =>
+    receiveBackup(req, backups.dir, (file, passphrase) => restore(req, res, file, passphrase, 'upload')));
 
   app.post('/api/users', adminOnly, recent, json, async (req, res) => {
     const u = await auth.create(req.body || {});

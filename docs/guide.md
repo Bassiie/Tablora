@@ -19,6 +19,9 @@ Back to the [README](../README.md).
   new tablet is still downloaded over http; Android checks its signature.
 - **Setup code:** a new server asks for a code that is only in its log: `docker compose logs tablora`. So only somebody who can reach the server itself becomes the
   administrator. Every start gives a new code, until the administrator exists.
+- **From a backup:** in the first step of the setup you can also choose **Restore from a backup**, for example on a new computer or after losing the data. Upload the
+  `.backup` file and enter its passphrase. Users come from the backup too, so afterwards you log in with an account from it. Workflows are off and scheduled rollouts are
+  left out, as after [any other restore](#motion-alerts-and-backup).
 - **Health:** `docker ps` shows whether the server still answers, and so does `http://<ip>:8080/health`. Docker does not restart a container that is
   `unhealthy`; it only tells you.
 - **Lost the password** or the phone with the authenticator app? This prints a new password, turns off two-factor authentication and removes the passkeys:
