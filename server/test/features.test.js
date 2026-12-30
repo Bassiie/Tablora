@@ -686,7 +686,7 @@ test('queue: a factory reset waits without an end date and goes first', async ()
   // A refusal is shown once and does not hold up the rest.
   t.on.wipe = () => { throw new Error('The app is not Device Owner'); };
   await t.connect();
-  await until(() => t.got('volume').length === 1 && queue().length === 1, 'the rest continues');
+  await until(() => t.got('volume').length === 1 && queue().length === 1 && !s.queue.busy.size, 'the rest continues');
   assert.equal(queue()[0].error, 'The app is not Device Owner');
   s.queue.tick();
   await until(() => wipes() === 3 && !s.queue.busy.size, 'tried again');

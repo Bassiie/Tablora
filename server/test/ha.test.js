@@ -31,13 +31,17 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const until = async (f, what, ms = 20_000) => { for (const end = Date.now() + ms; Date.now() < end; await sleep(50)) if (await f()) return; assert.fail(`takes too long: ${what || f}`); };
 const PASSWORD = 'secret123';
 const used = new Set();
+/** Not one that the system hands out (from 32768 on Linux): between this check and its use, any connection could then take it. */
 const freePort = async () => {
   for (;;) {
-    const s = net.createServer().listen(0, '127.0.0.1');
-    await once(s, 'listening');
-    const { port } = s.address();
+    const port = crypto.randomInt(20_000, 32_000);
+    if (used.has(port)) continue;
+    used.add(port);
+    const s = net.createServer().listen(port, '127.0.0.1');
+    if (!(await once(s, 'listening').catch(() => null))) continue;
     s.close();
-    if (!used.has(port)) return used.add(port) && port;
+    await once(s, 'close');
+    return port;
   }
 };
 
