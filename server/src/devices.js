@@ -13,13 +13,14 @@ import { activeIds, checkIds, checkTogether, fallbackIds, merge } from './profil
 import { checkGroups } from './groups.js';
 import { cleanInfo, cleanState } from './tabletData.js';
 import { TabletKeys } from './tabletKeys.js';
+import { Screens } from './screens.js';
 
 export { AGENT_PACKAGE };
 const INSTALL_TIMEOUT = 15 * 60_000; // includes the download by the tablet
 const INSTALLED_SHOWN = 10 * 60_000;
 
 /**
- * Keeps track of tablet connections and sends commands. Events: change, described (name or info is new), removed, frame, hello, applied, installFailed, installed, problem,
+ * Keeps track of tablet connections and sends commands. Events: change, described (name or info is new), removed, hello, applied, installFailed, installed, problem,
  * points (as sent by the tablet), location (one stored point: { at, lat, lon, accuracy }) and located (the stored points changed).
  */
 export class Devices extends EventEmitter {
@@ -32,7 +33,7 @@ export class Devices extends EventEmitter {
     this.resources = new Resources(store, this);
     this.messages = new Messages(store, this);
     this.conns = new Map(); // deviceId -> { ws, pending }
-    this.viewers = new Map(); // deviceId -> Set<ws>
+    this.screens = new Screens(this);
     this.installs = new Map(); // deviceId -> { at, msg, params, ok }
   }
 
@@ -181,7 +182,7 @@ export class Devices extends EventEmitter {
     ws.on('error', () => ws.terminate());
     ws.on('message', (data, isBinary) => {
       ws.isAlive = true;
-      if (isBinary) return this.emit('frame', id, data);
+      if (isBinary) return this.screens.frame(id, data);
       try {
         this.onMessage(id, conn, JSON.parse(data.toString()));
       } catch (e) {
@@ -198,7 +199,7 @@ export class Devices extends EventEmitter {
       }
     });
     this.pushConfig(id);
-    if (this.viewers.get(id)?.size) this.send(id, 'screen.start').catch(() => {});
+    this.screens.connected(id);
   }
 
   touch(id) {
@@ -461,21 +462,6 @@ export class Devices extends EventEmitter {
       }
       throw e;
     }
-  }
-
-  watch(id, viewer) {
-    this.get(id);
-    const set = this.viewers.get(id) || new Set();
-    this.viewers.set(id, set);
-    set.add(viewer);
-    return this.send(id, 'screen.start');
-  }
-
-  unwatch(id, viewer) {
-    const set = this.viewers.get(id);
-    if (!set?.delete(viewer) || set.size) return;
-    this.viewers.delete(id);
-    this.cast(id, 'screen.stop', {});
   }
 
   /** After restoring a backup: let everyone connect again. */

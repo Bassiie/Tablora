@@ -101,9 +101,11 @@ export const SCHEMA = [
     { key: 'remoteEnabled', type: 'bool', def: true, label: 'Allow remote screen' },
     { key: 'remoteNotice', type: 'bool', def: false, label: 'Show a notice on the tablet when someone is watching' },
     { key: 'remoteClipboard', type: 'bool', def: false, feature: 'clipboard', label: 'Allow the clipboard', help: 'Whoever may use the remote screen can then read and replace the text on the clipboard while watching' },
-    { key: 'remoteQuality', type: 'int', def: 65, min: 20, max: 95, label: 'Image quality (%)' },
+    { key: 'remoteQuality', type: 'int', def: 65, min: 20, max: 95, label: 'Image quality (%)', help: 'Only for separate images, not for video' },
     { key: 'remoteMaxSide', type: 'int', def: 1280, min: 480, max: 2560, label: 'Maximum image width (pixels)' },
-    { key: 'remoteIntervalMs', type: 'int', def: 340, min: 340, max: 10000, label: 'Time between images (milliseconds)' },
+    { key: 'remoteIntervalMs', type: 'int', def: 340, min: 340, max: 10000, label: 'Time between images (milliseconds)', help: 'Only for separate images, not for video' },
+    { key: 'remoteVideo', type: 'bool', def: true, feature: 'screenVideo', label: 'Smooth video if possible', help: 'Otherwise about 3 separate images per second. Video needs a permission of Android, once; the Screen tab tells how.' },
+    { key: 'remoteKbps', type: 'int', def: 4000, min: 300, max: 20000, feature: 'screenVideo', label: 'Maximum for video (kilobits per second)', help: 'A slow connection gets less by itself, and a screen without changes uses almost nothing' },
     { key: 'filesEnabled', type: 'bool', def: true, label: 'Allow file management' },
   ]),
   ...G('Location', [

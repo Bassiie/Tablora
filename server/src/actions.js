@@ -35,6 +35,7 @@ export const ACTIONS = {
   home: ['control', none],
   screen: ['control', (a) => ({ on: a.on === true })],
   'screen.black': ['remote', (a) => ({ on: a.on === true })], // only while someone is watching
+  'screen.video': ['remote', none], // Android asks whoever is at the tablet
   'clipboard.get': ['remote', none],
   'clipboard.set': ['remote', (a) => ({ text: clip(a.text) })],
   brightness: ['control', (a) => ({ value: pct(a.value) })],
