@@ -145,8 +145,8 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
   const webhook = new Webhook(store, settings, mailDelay, outbound);
   const alerts = new Alerts(store, devices, [mailer, webhook], settings);
   started.push(alerts);
-  const queue = new Queue(store, devices, (msg, params, name) => alerts.event(msg, params, name, { event: 'wipe' }));
-  const rollouts = new Rollouts(store, devices, (msg, params) => alerts.event(msg, params, undefined, { event: 'rollout' }));
+  const queue = new Queue(store, devices, (msg, params, name, id) => alerts.event(msg, params, name, { event: 'wipe', id }));
+  const rollouts = new Rollouts(store, devices, (msg, params, info) => alerts.event(msg, params, undefined, { event: 'rollout', info }));
   const software = new Software(store, devices, rollouts);
   const { resources } = devices;
   const groups = new Groups(store, devices);
@@ -671,7 +671,8 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
     const { smtp } = settings.merged({ smtp: { ...req.body, enabled: true } });
     try {
       const text = (s) => translate(settings.all.language, s);
-      await mailer.deliver(smtp, `Tablora: ${text('test message')}`, `${text('The e-mail settings of Tablora work.')}\n`);
+      const message = text('The e-mail settings of Tablora work.');
+      await mailer.deliver(smtp, `Tablora: ${text('test message')}`, `${message}\n`, [{ at: Date.now(), event: 'test', info: true, message, text: message }]);
     } catch (e) {
       throw new HttpError(502, 'Sending failed: {reason}', { params: { reason: e.message } });
     }

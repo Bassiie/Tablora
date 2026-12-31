@@ -66,7 +66,8 @@ export const STEPS = {
     args: (a) => actionArgs('speak', a),
     run({ alerts, devices }, id, { text }) {
       if (!alerts.channels.some((c) => c.config.enabled)) throw new HttpError(409, 'E-mail and the webhook are both off');
-      alerts.event(OWN_TEXT, { text }, devices.get(id).name, { event: 'workflow' });
+      if (!alerts.channels.some((c) => c.sends('workflow'))) throw new HttpError(409, 'Alerts of workflows are turned off under Settings > Alerts');
+      alerts.event(OWN_TEXT, { text }, devices.get(id).name, { event: 'workflow', id });
     },
   },
   reboot: command('Restart tablet', 'reboot'),

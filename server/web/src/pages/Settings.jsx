@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { Button } from '@mui/material';
+import { Button, Checkbox } from '@mui/material';
 import Delete from '@mui/icons-material/Delete';
 import Download from '@mui/icons-material/Download';
 import Restore from '@mui/icons-material/SettingsBackupRestore';
+import { NOTICES, watches } from '../alerts.js';
 import { api, confirmFirst, reload, useRun } from '../api.js';
 import { Check, DataTable, Dim, Field, Fields, FileButton, Form, IconAction, Note, Page, PageTitle, Row, RunButton, Section, Submit } from '../components/ui.jsx';
 import { LANGUAGES, size, t, when } from '../i18n.js';
@@ -10,6 +11,7 @@ import { CompanyLogo } from '../components/Logo.jsx';
 import { toLogo } from '../logo.js';
 import { toLogin } from '../session.js';
 import { ask, askText, toast, useDb, useRoute } from '../store.js';
+import { PROBLEMS } from '../workflows.js';
 import { HomeAssistantPanel, ServerPanel, names } from './Connect.jsx';
 import { ProviderPanel } from './Provider.jsx';
 
@@ -46,6 +48,35 @@ function Company({ s, save }) {
   );
 }
 
+/** Every kind of alert, for how many tablets it is on, and which way it is sent. The server stores what is not sent. */
+function Kinds({ s, save }) {
+  const { devices, organization } = useDb();
+  const channels = [['smtp', t('E-mail')], ['webhook', t('Webhook')]];
+  const kinds = [
+    ...Object.entries(PROBLEMS).map(([kind, [label]]) => ({ kind, label, on: t('On for {count} of {total} tablets', { count: devices.filter((d) => watches(kind, d.config)).length, total: devices.length }) })),
+    ...Object.entries(NOTICES).filter(([, n]) => !n.main || !organization).map(([kind, { label }]) => ({ kind, label })),
+  ];
+  return (
+    <Section title={t('Which alerts are sent')}>
+      <Form ok={t('Saved')} onSend={(f) => save(Object.fromEntries(channels.map(([c]) => [c, { skip: kinds.map((k) => k.kind).filter((k) => !f.has(`${c} ${k}`)) }])))}>
+        {(busy) => (
+          <Page>
+            <Dim small>{t('Choose for every alert whether it is sent by e-mail and to the webhook. When a problem begins, and for which tablets it is on, is set per profile or tablet, under Alerts. An alert that is not sent is still in the log.')}</Dim>
+            {!s.smtp.enabled && !s.webhook.enabled && <Note severity="warning">{t('E-mail and the webhook are both off')}</Note>}
+            <DataTable head={[t('Alert'), ...channels.map(([c, name]) => (s[c].enabled ? name : t('{name} (off)', { name })))]} rows={kinds.map(({ kind, label, on }) => ({
+              key: kind,
+              cells: [<>{t(label)}{on && <Dim small>{on}</Dim>}</>, ...channels.map(([c, name]) => (
+                <Checkbox size="small" name={`${c} ${kind}`} defaultChecked={!s[c].skip.includes(kind)} slotProps={{ input: { 'aria-label': `${t(label)}: ${name}` } }} />
+              ))],
+            }))} />
+            <div><Submit busy={busy}>{t('Save')}</Submit></div>
+          </Page>
+        )}
+      </Form>
+    </Section>
+  );
+}
+
 function Mail({ s, save }) {
   const m = s.smtp;
   const form = useRef(null);
@@ -76,7 +107,7 @@ function Mail({ s, save }) {
               <Submit busy={busy}>{t('Save')}</Submit>
               <RunButton ok={t('Test message sent')} onRun={() => api('POST', 'settings/testmail', read(new FormData(form.current)))}>{t('Send test message')}</RunButton>
             </Row>
-            <Dim small>{t('What you get alerts about is set per profile or tablet, under Alerts.')}{s.mail.lastSent ? ` ${t('Last sent: {time}.', { time: when(s.mail.lastSent) })}` : ''}</Dim>
+            {s.mail.lastSent && <Dim small>{t('Last sent: {time}.', { time: when(s.mail.lastSent) })}</Dim>}
             {s.mail.lastError && <Note severity="error">{t('Sending failed: {reason}', { reason: s.mail.lastError })}. {t('{count} message(s) wait for another attempt.', { count: s.mail.waiting })}</Note>}
           </Page>
         )}
@@ -112,7 +143,7 @@ function Webhook({ s, save }) {
               <Submit busy={busy}>{t('Save')}</Submit>
               <RunButton ok={t('Test message sent')} onRun={() => api('POST', 'settings/testwebhook', read(new FormData(form.current)))}>{t('Send test message')}</RunButton>
             </Row>
-            <Dim small>{t('What you get alerts about is set per profile or tablet, under Alerts.')}{st.lastSent ? ` ${t('Last sent: {time}.', { time: when(st.lastSent) })}` : ''}</Dim>
+            {st.lastSent && <Dim small>{t('Last sent: {time}.', { time: when(st.lastSent) })}</Dim>}
             {st.lastError && <Note severity="error">{t('Sending failed: {reason}', { reason: st.lastError })}. {t('{count} message(s) wait for another attempt.', { count: st.waiting })}</Note>}
           </Page>
         )}
@@ -275,6 +306,7 @@ export function Settings() {
     'home-assistant': <HomeAssistantPanel key={key('ha')} s={s} done={done('ha')} />,
     alerts: (
       <>
+        <Kinds key={key('kinds')} s={s} save={save('kinds')} />
         <Mail key={key('mail')} s={s} save={save('mail')} />
         <Webhook key={key('webhook')} s={s} save={save('webhook')} />
       </>

@@ -2,6 +2,7 @@ import http from 'node:http';
 import https from 'node:https';
 import nodemailer from 'nodemailer';
 import { translate } from './i18n.js';
+import { alertMail } from './mail.js';
 import { AGENT_PACKAGE } from './devices.js';
 import { dataUsed } from './usage.js';
 import { PRIVATE } from './outbound.js';
@@ -21,6 +22,9 @@ export const PROBLEMS = {
   compliance: 'alertCompliance', unlocked: 'alertUnlocked', pin: 'alertPinFails', update: 'alertUpdateFailed',
   clientCertificate: 'alertCertDays', dataWarning: 'dataWarnPercent', dataLimit: 'dataLimitMb',
 };
+
+/** Every kind of alert that can be turned off per channel: the problems of a tablet, and what happens on the server. */
+export const EVENTS = [...Object.keys(PROBLEMS), 'workflow', 'wipe', 'rollout', 'login', 'backup', 'certificate', 'standby'];
 
 /** One way to send alerts, with a queue of its own. Messages are kept until they are sent, for a day at most. */
 class Channel {
@@ -42,8 +46,13 @@ class Channel {
     return { lastError: this.lastError, lastSent: this.lastSent, waiting: this.queue.length };
   }
 
+  /** Whether this kind of alert is sent here. */
+  sends(event) {
+    return this.config.enabled && !this.config.skip.includes(event);
+  }
+
   add(item) {
-    if (!this.config.enabled || (item.recovery && !this.config.recovery)) return;
+    if (!this.sends(item.event) || (item.recovery && !this.config.recovery)) return;
     this.queue.push(item);
     if (this.queue.length > 200) this.queue.shift();
     this.store.save();
@@ -100,10 +109,13 @@ export class Mailer extends Channel {
     });
   }
 
-  async deliver(s, subject, text) {
+  /** `items` are the alerts that the message shows; `text` is for programs without HTML. */
+  async deliver(s, subject, text, items) {
+    const { language, logo, httpsUrl, httpUrl } = this.settings.all;
+    const look = alertMail(items, { language, logo, url: httpsUrl || httpUrl, time: (at) => this.time(at) });
     const t = this.transport(s, await this.outbound?.socket(s.host, s.port));
     try {
-      await t.sendMail({ from: { name: 'Tablora', address: s.from }, to: s.to, subject, text });
+      await t.sendMail({ from: { name: 'Tablora', address: s.from }, to: s.to, subject, text, ...look });
     } finally {
       t.close();
     }
@@ -111,7 +123,7 @@ export class Mailer extends Channel {
 
   async send(s, batch, done) {
     const subject = `Tablora: ${batch.length === 1 ? batch[0].text : translate(this.settings.all.language, '{count} alerts', { count: batch.length })}`;
-    await this.deliver(s, subject, `${batch.map((m) => `${this.time(m.at)}  ${m.text}`).join('\n')}\n`);
+    await this.deliver(s, subject, `${batch.map((m) => `${this.time(m.at)}  ${m.text}`).join('\n')}\n`, batch);
     done(batch);
   }
 }
@@ -192,12 +204,12 @@ export class Alerts {
 
   /**
    * Alerts are stored as template with parameters; messages use the language of the server. `event` is the fixed name of the kind of
-   * alert for programs that receive the webhook.
+   * alert for programs that receive the webhook. `id` is the tablet that an e-mail links to, and `info` means that nothing is wrong.
    */
-  event(msg, params, name, { event = 'other', recovery = false } = {}) {
+  event(msg, params, name, { event = 'other', recovery = false, id, info } = {}) {
     this.store.audit('Tablora', msg, name, params);
     const message = translate(this.settings.all.language, msg, params);
-    for (const c of this.channels) c.add({ at: Date.now(), event, recovery, tablet: name ?? null, message, text: (name ? `${name}: ` : '') + message });
+    for (const c of this.channels) c.add({ at: Date.now(), event, recovery, id, info, tablet: name ?? null, message, text: (name ? `${name}: ` : '') + message });
   }
 
   clear(id, key) {
@@ -213,10 +225,10 @@ export class Alerts {
     const { name } = this.store.data.devices[id];
     if (on) {
       a[key] = { at: Date.now(), msg, params };
-      this.event(msg, params, name, { event: key });
+      this.event(msg, params, name, { event: key, id });
     } else {
       delete a[key];
-      if (msg) this.event(msg, params, name, { event: key, recovery: true });
+      if (msg) this.event(msg, params, name, { event: key, recovery: true, id });
     }
     this.store.save();
     this.devices.emit('alerts', id);
