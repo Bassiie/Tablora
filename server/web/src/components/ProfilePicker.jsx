@@ -4,14 +4,14 @@ import ArrowDownward from '@mui/icons-material/ArrowDownward';
 import ArrowUpward from '@mui/icons-material/ArrowUpward';
 import Close from '@mui/icons-material/Close';
 import { t } from '../i18n.js';
-import { groupNames, useDb } from '../store.js';
-import { Dim, Field, IconAction } from './ui.jsx';
+import { byName, groupNames, useDb } from '../store.js';
+import { Dim, Field, IconAction, LABEL } from './ui.jsx';
 
 /** Ordered list of profiles, highest priority first. `d` is the tablet, if there is one: it can get more profiles through its groups. */
 export function ProfilePicker({ ids, onChange, d }) {
   const db = useDb();
   const box = useRef(null);
-  const rest = db.profiles.filter((p) => !ids.includes(p.id));
+  const rest = byName(db.profiles.filter((p) => !ids.includes(p.id)));
   const through = (d?.activeProfileIds || []).filter((id) => !d.profileIds.includes(id)).flatMap((id) => db.profiles.find((p) => p.id === id) || []);
   const via = (p) => (p.groups ? t('Through the group {names}', { names: groupNames(db, p.groups.filter((g) => d.groups.includes(g))) }) : t('Through a group'));
   const move = (id, step) => {
@@ -25,7 +25,7 @@ export function ProfilePicker({ ids, onChange, d }) {
   };
   return (
     <Box ref={box}>
-      <Typography variant="body2" color="textSecondary">{t('Profiles')}</Typography>
+      <Typography variant="body2" sx={LABEL}>{t('Profiles')}</Typography>
       {!ids.length && !through.length && <Dim small>{t('No profile: the standard settings apply.')}</Dim>}
       <List dense disablePadding sx={{ mb: 1 }}>
         {ids.map((id, i) => {

@@ -1,6 +1,11 @@
 import { Box, Button, Stack, Tab, Tabs, Typography } from '@mui/material';
+import Check from '@mui/icons-material/Check';
+import HomeIcon from '@mui/icons-material/HomeOutlined';
+import Power from '@mui/icons-material/PowerSettingsNew';
+import Refresh from '@mui/icons-material/Refresh';
+import Warning from '@mui/icons-material/WarningAmber';
 import { act, api } from '../../api.js';
-import { Dim, Dot, Note, Page, RunButton, Row } from '../../components/ui.jsx';
+import { Note, OnlinePill, Page, PageTitle, Pill, Row, RunButton } from '../../components/ui.jsx';
 import { msg, t, when } from '../../i18n.js';
 import { may, useDb, useRoute } from '../../store.js';
 import { Apps } from './Apps.jsx';
@@ -9,7 +14,7 @@ import { Diagnostics } from './Diagnostics.jsx';
 import { Files } from './Files.jsx';
 import { Location } from './Location.jsx';
 import { LostNotes } from './Lost.jsx';
-import { Overview } from './Overview.jsx';
+import { Overview, restartQuestion } from './Overview.jsx';
 import { Screen } from './Screen.jsx';
 import { Shell } from './Shell.jsx';
 import { Usage, UsageAccess } from './Usage.jsx';
@@ -22,16 +27,28 @@ const COMMANDS = {
 
 const NoteButton = (props) => <RunButton size="small" color="inherit" variant="text" {...props} />;
 
-function Head({ d }) {
+/** What is used most. The tab with the screen has its own buttons for this. */
+const Actions = ({ d }) => (
+  <Row>
+    <RunButton startIcon={<Refresh />} onRun={() => act(d.id, 'reload')}>{t('Reload page')}</RunButton>
+    <RunButton startIcon={<HomeIcon />} onRun={() => act(d.id, 'home')}>{t('To start screen')}</RunButton>
+    <RunButton danger startIcon={<Power />} confirm={restartQuestion(d)} ok={t('Tablet is restarting')} onRun={() => act(d.id, 'reboot')}>{t('Restart tablet')}</RunButton>
+  </Row>
+);
+
+function Head({ d, actions }) {
   const db = useDb();
   const up = d.online;
   const config = may(db, 'config');
   return (
-    <Stack spacing={1}>
-      <Row between>
-        <Typography variant="h5" component="h1" sx={{ display: 'flex', alignItems: 'center', overflowWrap: 'anywhere' }}><Dot on={up} />{d.name}</Typography>
-        <Dim>{up ? t('Online') : t('Offline, last seen {time}', { time: when(d.lastSeen) })}</Dim>
-      </Row>
+    <Stack spacing={1.5}>
+      <PageTitle action={actions && may(db, 'control') && <Actions d={d} />} note={(
+        <Row sx={{ mt: 0.5 }}>
+          <OnlinePill on={up} />
+          {d.compliance && (d.compliance.length ? <Pill tone="warn" icon={Warning}>{t('Not compliant')}</Pill> : <Pill tone="ok" icon={Check}>{t('Compliant')}</Pill>)}
+          <span>{[`${d.info.manufacturer || ''} ${d.info.model || ''}`.trim(), d.info.android && `Android ${d.info.android}`, !up && t('Last seen: {time}', { time: when(d.lastSeen) })].filter(Boolean).join(', ')}</span>
+        </Row>
+      )}>{d.name}</PageTitle>
       <LostNotes d={d} />
       {d.install && <Note>{t(d.install.msg, d.install.params)}</Note>}
       {d.alerts.map((a, i) => <Note key={i} severity="error">{t(a.msg ?? a.text, a.params)} ({t('since {time}', { time: when(a.at) })})</Note>)}
@@ -80,7 +97,7 @@ export function Device() {
   const [tab, , , Shown] = tabs.find(([k]) => k === wanted) || tabs[0];
   return (
     <Page>
-      <Head d={d} />
+      <Head d={d} actions={tab !== 'screen'} />
       <Box component="nav" sx={{ borderBottom: 1, borderColor: 'divider' }}>
         <Tabs value={tab} variant="scrollable" allowScrollButtonsMobile>{tabs.map(([k, label]) => <Tab key={k} value={k} label={label} component="a" href={`#/device/${d.id}/${k}`} />)}</Tabs>
       </Box>

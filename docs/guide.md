@@ -296,8 +296,9 @@ name `groups`; with **Full group path** on, the value is `/helpdesk`.
 
 ## The table of tablets
 
-The **Tablets** page is a table. Click a tablet to open it, or the head of a column to sort. The buttons at the top right choose the columns, filter, search and
-export what you see to CSV. The columns and the order are remembered per user.
+The **Tablets** page is a table. Click a tablet to open it, or the head of a column to sort. The numbers above it show how many tablets there are,
+are online, are offline or need attention; click one to see only those. The buttons at the top right of the table choose the columns, filter and export what you see to
+CSV. The columns and the order are remembered per user. Select tablets to do something with all of them at once.
 
 There are columns for among others the last time a tablet was seen, the battery, the wifi signal, the IP address, the free storage, the version of the app and
 everything that you save under [Measurements](#measurements). **Attention** shows problems first; point at it to see everything.
@@ -822,7 +823,7 @@ Under **Reports** you choose a report and, where it applies, a period of up to 9
   is stored or sent. By default it only works on the charger. The web app and the detection cannot use the camera at the same time.
 - **Screen on by proximity:** uses the proximity sensor and reacts to a hand right in front of the screen. It uses less power than the
   camera and works in the dark, but many tablets lack the sensor; the page of the tablet shows whether it is there.
-- **E-mail alerts:** set up the mail server (SMTP) under Settings, and the limits per profile or tablet under Alerts.
+- **E-mail alerts:** set up the mail server (SMTP) under **Settings > Alerts**, with **Set up** next to E-mail, and the limits per profile or tablet under Alerts.
   The message shows for every alert the tablet, what is wrong or solved, and a link to the tablet, with your company logo if you have one. The link works if the address of the server is filled in.
 - **Which alerts are sent:** **Settings > Alerts** lists every kind of alert, for how many tablets it is on, and whether it goes out by e-mail and to the webhook. All of them do until
   you change that. What is not sent is still in the log.

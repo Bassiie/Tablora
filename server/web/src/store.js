@@ -35,4 +35,8 @@ export const go = (to) => { window.location.hash = to; };
 export const may = (db, p) => db.me.admin || db.me.permissions.includes(p);
 export const profileNames = (db, ids) => ids.map((id) => db.profiles.find((p) => p.id === id)?.name).filter(Boolean).join(', ');
 export const groupNames = (db, ids = []) => byName(db.groups.filter((g) => ids.includes(g.id))).map((g) => g.name).join(', ');
-export const byName = (list) => [...list].sort((a, b) => a.name.localeCompare(b.name));
+/** Alphabetical in the language of the user, with 2 before 10. `read` gives the text to sort by. */
+export const sortBy = (list, read) => [...list].sort((a, b) => read(a).localeCompare(read(b), state.language, { numeric: true }));
+export const byName = (list) => sortBy(list, (x) => x.name);
+/** For the options of a field: [value, text]. */
+export const byLabel = (options) => sortBy(options, ([, text]) => text);

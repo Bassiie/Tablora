@@ -1,14 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
+import { Box, Typography } from '@mui/material';
 import Key from '@mui/icons-material/Key';
 import LoginIcon from '@mui/icons-material/Login';
 import { api, organization } from '../api.js';
-import { Field, Form, Page, PageTitle, RunButton, Section, Submit } from '../components/ui.jsx';
-import { PlainLayout } from '../components/Layout.jsx';
+import { Field, Form, Page, PageTitle, RunButton, Submit } from '../components/ui.jsx';
+import { LanguageMenu } from '../components/Layout.jsx';
 import { CompanyLogo, Logo } from '../components/Logo.jsx';
 import { t } from '../i18n.js';
 import { canPasskey, usePasskey } from '../passkey.js';
 import { entered, toProvider } from '../session.js';
 import { useStore } from '../store.js';
+import picture from '../login.svg';
 
 export function Login() {
   const [needCode, setNeedCode] = useState(false);
@@ -39,12 +41,14 @@ export function Login() {
     await entered();
   };
   return (
-    <PlainLayout width={400}>
-      <Section sx={{ mt: { sm: 8 } }}>
-        <Form onSend={login}>
+    <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: 'repeat(2, minmax(0, 1fr))' }, minHeight: '100vh', bgcolor: 'background.paper' }}>
+      <Box component="main" sx={{ display: 'flex', flexDirection: 'column', p: { xs: 2, sm: 3 } }}>
+        <Box sx={{ alignSelf: 'flex-end', color: 'text.secondary' }}><LanguageMenu /></Box>
+        <Box component={Form} onSend={login} sx={{ width: '100%', maxWidth: 360, m: 'auto', py: 4 }}>
           {(busy) => (
             <Page>
-              {logo ? <CompanyLogo src={logo} height={80} width="100%" sx={{ alignSelf: 'center', maxWidth: '100%' }} /> : <Logo size={72} label="Tablora" sx={{ alignSelf: 'center' }} />}
+              {logo ? <CompanyLogo src={logo} height={80} width="100%" sx={{ alignSelf: 'flex-start', maxWidth: '100%' }} />
+                : <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}><Logo size={40} /><Typography component="strong" sx={{ fontSize: '1.375rem', fontWeight: 700 }}>Tablora</Typography></Box>}
               <PageTitle>{t('Log in')}</PageTitle>
               {organizations && <Field label={t('Organization')} name="organization" value={org} onChange={(e) => { setOrg(e.target.value); setNeedCode(false); }} onBlur={() => org.trim().toLowerCase() !== organization.get() && askProvider()} autoComplete="organization" help={t('The short name of your organization. Leave it empty for the main one.')} htmlInput={{ autoCapitalize: 'none', maxLength: 40 }} />}
               <Field label={t('User name')} name="user" autoComplete="username" autoFocus required htmlInput={{ autoCapitalize: 'none' }} />
@@ -55,8 +59,11 @@ export function Login() {
               {provider && <RunButton startIcon={<LoginIcon />} onRun={() => { choose(); return toProvider('login/oidc'); }}>{t('Log in with {name}', { name: provider })}</RunButton>}
             </Page>
           )}
-        </Form>
-      </Section>
-    </PlainLayout>
+        </Box>
+      </Box>
+      <Box sx={{ display: { xs: 'none', md: 'block' }, position: 'relative', bgcolor: '#10241f' }}>
+        <Box component="img" src={picture} alt="" sx={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }} />
+      </Box>
+    </Box>
   );
 }

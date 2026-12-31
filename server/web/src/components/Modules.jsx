@@ -32,7 +32,7 @@ import Terminal from '@mui/icons-material/Terminal';
 import Tune from '@mui/icons-material/Tune';
 import WifiIcon from '@mui/icons-material/Wifi';
 import { t } from '../i18n.js';
-import { ask } from '../store.js';
+import { ask, sortBy } from '../store.js';
 import { Collapsible } from './Collapsible.jsx';
 import { Dim, IconAction, Page, Section } from './ui.jsx';
 
@@ -93,7 +93,8 @@ function Picker({ modules, onPick, onClose }) {
  * The parts that a profile consists of. Every module has { id, title, about: texts to find it by, count: how much is filled in, clear, content, lazy }.
  * Modules with something in them are there from the start.
  */
-export function Modules({ modules }) {
+export function Modules({ modules: all }) {
+  const modules = sortBy(all, (m) => m.title);
   const [chosen, setChosen] = useState(() => modules.filter((m) => m.count > 0).map((m) => m.id));
   const [first] = useState(chosen);
   const [picking, setPicking] = useState(false);
@@ -117,8 +118,8 @@ export function Modules({ modules }) {
   return (
     <>
       {shown.length > 0 ? (
-        <>
-          <Box ref={box}>
+          <Section title={t('Modules')} action={button} padded={false}>
+            <Box ref={box} sx={{ '& > * + *': { borderTop: 1, borderColor: 'divider' }, '& .MuiAccordion-root': { border: 0 } }}>
             {shown.map((m) => (
               <Box key={m.id} data-module={m.id}>
                 <Collapsible title={m.title} icon={iconOf(m.id)} lazy={m.lazy} open={!first.includes(m.id) || first.length < 3} note={m.count ? t('{count} set', { count: m.count }) : t('Nothing filled in yet')}
@@ -127,9 +128,8 @@ export function Modules({ modules }) {
                 </Collapsible>
               </Box>
             ))}
-          </Box>
-          <Box>{button}</Box>
-        </>
+            </Box>
+          </Section>
       ) : (
         <Section>
           <Box sx={{ textAlign: 'center', py: 3 }}>
