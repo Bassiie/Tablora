@@ -823,6 +823,9 @@ Under **Reports** you choose a report and, where it applies, a period of up to 9
 - **Screen on by proximity:** uses the proximity sensor and reacts to a hand right in front of the screen. It uses less power than the
   camera and works in the dark, but many tablets lack the sensor; the page of the tablet shows whether it is there.
 - **E-mail alerts:** set up the mail server (SMTP) under Settings, and the limits per profile or tablet under Alerts.
+  The message shows for every alert the tablet, what is wrong or solved, and a link to the tablet, with your company logo if you have one. The link works if the address of the server is filled in.
+- **Which alerts are sent:** **Settings > Alerts** lists every kind of alert, for how many tablets it is on, and whether it goes out by e-mail and to the webhook. All of them do until
+  you change that. What is not sent is still in the log.
 - **Alerts to a webhook:** see [below](#alerts-to-a-webhook). E-mail and the webhook work independently of each other.
 - **Backup:** every day in `BACKUP_PATH` (see `.env.example`). Put that folder on another disk. No backups are made until you choose a passphrase to encrypt
   them, or choose to make them without encryption. Keep the passphrase somewhere else. An installation that already made backups without one keeps doing so. They contain all data, measurements, locations, the usage of apps, APKs, files and the certificate; after restoring on a new server with the same address the tablets

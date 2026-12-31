@@ -13,6 +13,10 @@ import WebSocket from 'ws';
 import { createApp } from '../src/app.js';
 import { Store } from '../src/store.js';
 import { checkTotp, stepNow, totp } from '../src/totp.js';
+import { EVENTS } from '../src/alerts.js';
+import { alertMail } from '../src/mail.js';
+import { NOTICES } from '../web/src/alerts.js';
+import * as web from '../web/src/workflows.js';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tablora-'));
 test.after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -272,13 +276,16 @@ test('e-mail alerts', async () => {
   assert.equal((await s.api('POST', 'settings/testmail', { host: 'evil.test' })).status, 400, 'a stored password does not go to another server');
   assert.equal((await s.api('POST', 'settings/testmail', {})).status, 200);
   assert.match(mail.mails[0], /To: me@test.nl, you@test.nl/);
+  assert.match(mail.mails[0], /multipart\/alternative[\s\S]*text\/plain[\s\S]*text\/html[\s\S]*Content-ID: <tablora>/);
   mail.mails.length = 0;
+  assert.equal((await s.api('PATCH', 'settings', { httpsUrl: 'https://mdm.test' })).status, 200);
 
   const ok = { battery: 80, charging: true, batteryTemp: 30, storageFree: 50, storageTotal: 100 };
   const t = await s.tablet(ok);
   t.ws.state({ ...ok, battery: 10, charging: false, batteryTemp: 50 });
   await until(() => mail.mails.length === 1);
   assert.match(decoded(mail.mails[0]), /Subject: Tablora: 2 alerts[\s\S]*battery almost empty \(10%\)[\s\S]*too warm \(50/);
+  assert.ok(decoded(mail.mails[0]).includes(`href="https://mdm.test/#/device/${t.id}"`));
   t.ws.state({ ...ok, battery: 11, charging: false, batteryTemp: 44 });
   await sleep(100);
   assert.equal(mail.mails.length, 1, 'the same problem does not mail again');
@@ -309,6 +316,33 @@ test('e-mail alerts', async () => {
   back.terminate();
   await s.stop();
   mail.close();
+});
+
+test('the look of an e-mail: escaped, with the company logo and a link only when possible', () => {
+  const item = { at: 0, event: 'update', recovery: false, id: 'abc', tablet: '<b>Hall</b>', message: 'installation of x failed: "<img src=x>"', text: 'x' };
+  const look = { language: 'nl', logo: '', url: '', time: () => 'now' };
+  const plain = alertMail([item], look);
+  assert.ok(!/<b>|<img src=x/.test(plain.html) && plain.html.includes('&#60;b&#62;Hall'));
+  assert.ok(!plain.html.includes('<a '), 'without an address there is nothing to open');
+  assert.match(plain.html, /Er is iets dat je aandacht nodig heeft[\s\S]*Probleem[\s\S]*Installation of x/);
+  const own = alertMail([item, { ...item, recovery: true }], { ...look, logo: 'data:image/png;base64,AAAA', url: 'https://mdm.test' });
+  assert.deepEqual([own.attachments.length, own.attachments[0].cid, own.attachments[0].content.length], [1, 'company', 3]);
+  assert.match(own.html, /cid:company[\s\S]*2 meldingen[\s\S]*Problemen: 1 &middot; Opgelost: 1/);
+});
+
+test('which alerts are sent is a choice per channel', async () => {
+  assert.deepEqual([...Object.keys(web.PROBLEMS), ...Object.keys(NOTICES)].sort(), [...EVENTS].sort(), 'the page lists every kind');
+  const s = await start({ dataDir: tmp('skip') });
+  await s.login();
+  const set = (patch) => s.api('PATCH', 'settings', patch);
+  for (const skip of ['battery', ['nope'], [1]]) assert.equal((await set({ smtp: { skip } })).status, 400);
+  const smtpOn = { enabled: true, host: '127.0.0.1', port: 9, security: 'none', from: 'a@b.nl', to: ['a@b.nl'], skip: ['battery'] };
+  assert.equal((await set({ smtp: smtpOn, webhook: { enabled: true, url: 'http://127.0.0.1:9/', skip: ['login'] } })).status, 200);
+  for (const event of ['battery', 'login', 'temp']) s.alerts.event('online again', {}, 'X', { event });
+  assert.deepEqual([s.mailer, s.webhook].map((c) => c.queue.map((m) => m.event)), [['login', 'temp'], ['battery', 'temp']]);
+  assert.equal((await set({ smtp: { recovery: false } })).status, 200);
+  assert.deepEqual(s.settings.all.smtp.skip, ['battery'], 'the other form leaves it alone');
+  await s.stop();
 });
 
 test('webhook: JSON and ntfy, tries again, and keeps the token secret', async () => {

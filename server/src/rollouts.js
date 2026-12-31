@@ -66,6 +66,7 @@ export function keepScheduled(db, current) {
  * Until a scheduled rollout starts, its version is held back; other versions of the app are installed as usual.
  */
 export class Rollouts {
+  /** `notify` gets the text, its parameters, and whether it is only news. */
   constructor(store, devices, notify = () => {}) {
     Object.assign(this, { store, devices, notify });
     devices.on('hello', () => this.tick());
@@ -191,7 +192,7 @@ export class Rollouts {
     const name = { package: r.package, version: r.versionName };
     if (plan.order.length) {
       Object.assign(r, plan, { status: 'running', startedAt: now });
-      return this.notify('Scheduled rollout of {package} {version} started', name);
+      return this.notify('Scheduled rollout of {package} {version} started', name, true);
     }
     // Finishing would release the version for all tablets, although nobody has tried it.
     r.status = 'stopped';
@@ -230,7 +231,7 @@ export class Rollouts {
     if (last && !count('waiting') && !count('sent')) {
       r.status = 'done';
       delete release.held;
-      this.notify('Rollout of {package} {version} finished', { package: r.package, version: r.versionName });
+      this.notify('Rollout of {package} {version} finished', { package: r.package, version: r.versionName }, true);
       return;
     }
     // Offline tablets do not hold up the next stage, but at least one must have proved the new version.

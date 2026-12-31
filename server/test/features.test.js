@@ -14,6 +14,7 @@ import { COMMANDS, handleCommand } from '../src/mqtt.js';
 import { SCHEMA } from '../src/schema.js';
 import { PERMISSIONS } from '../src/auth.js';
 import { Store } from '../src/store.js';
+import { TONES } from '../src/mail.js';
 import { keepWipes } from '../src/queue.js';
 import { keepScheduled, windowOpen } from '../src/rollouts.js';
 import { filePath, knownApps, NAME_MAX, newestApps, newNames, settle } from '../web/src/bulk.js';
@@ -635,6 +636,8 @@ test('languages: choice per user, and every text exists in every language', asyn
   };
   collect('web/src', /\b(?:t|msg)\('((?:[^'\\\n]|\\.)*)'/g);
   collect('src', /(?:HttpError\(\d+, |\bbad\(|\bfail\(|\brefuse\(|_ONLY = |\bREFUSED = |_PASSPHRASE = |this\.notify\(|log\(req, |msg: |store\.audit\([\w.]+, |alerts\.event\()'((?:[^'\\\n]|\\.)*)'/g);
+  collect('src', /\bt\('((?:[^'\\\n]|\\.)*)'/g);
+  for (const [, , ...texts] of Object.values(TONES)) for (const x of texts) keys.add(x);
   assert.ok(keys.size > 500);
   const slots = (x) => (x.match(/\{\$?\w+\}/g) || []).sort().join();
   assert.deepEqual([...LANGUAGES].sort(), ['de', 'en', 'es', 'fr', 'nl']);
