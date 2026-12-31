@@ -5,12 +5,12 @@ import { api, reload } from '../api.js';
 import { ByRulesWarning, groupLabel } from '../components/GroupRules.jsx';
 import { Check, DataTable, Dim, Field, Form, IconAction, Note, Page, PageTitle, Row, Section, Submit } from '../components/ui.jsx';
 import { msg, t } from '../i18n.js';
-import { byName, go, groupNames, useDb, useRoute } from '../store.js';
+import { byLabel, byName, go, groupNames, sortBy, useDb, useRoute } from '../store.js';
 
 const SHORT = { control: msg('Control'), remote: msg('Screen'), files: msg('Files'), apps: msg('Apps'), config: msg('Settings'), location: msg('Location'), usage: msg('Usage') };
 
-export const rights = (list) => (list.length ? list.map((p) => t(SHORT[p])).join(', ') : t('View only'));
-export const Permissions = ({ all, chosen }) => <FormGroup>{Object.entries(all).map(([k, l]) => <Check key={k} name="perm" value={k} label={t(l)} defaultChecked={chosen.includes(k)} />)}</FormGroup>;
+export const rights = (list) => (list.length ? sortBy(list.map((p) => t(SHORT[p])), (x) => x).join(', ') : t('View only'));
+export const Permissions = ({ all, chosen }) => <FormGroup>{byLabel(Object.entries(all).map(([k, l]) => [k, t(l)])).map(([k, l]) => <Check key={k} name="perm" value={k} label={l} defaultChecked={chosen.includes(k)} />)}</FormGroup>;
 
 function RoleForm({ r }) {
   const db = useDb();
@@ -105,7 +105,7 @@ export function Users() {
     <Page>
       <PageTitle action={<Button variant="contained" href="#/users/new">{t('New user')}</Button>}>{t('Users')}</PageTitle>
       <Section>
-        <DataTable head={[t('Name'), t('Permissions'), t('Tablets'), '']} rows={db.users.map((x) => ({
+        <DataTable head={[t('Name'), t('Permissions'), t('Tablets'), '']} rows={sortBy(db.users, (x) => x.username).map((x) => ({
           key: x.id,
           cells: [<Link href={`#/users/${x.id}`}>{x.username}</Link>, may(x), tablets(x),
             x.id !== db.me.id && <IconAction icon={Delete} danger label={t('Delete')} confirm={t('Delete this user?')} onRun={async () => { await api('DELETE', `users/${x.id}`); await reload(); }} />],

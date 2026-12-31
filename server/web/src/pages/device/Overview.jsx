@@ -1,8 +1,12 @@
 import { useState } from 'react';
 import { Box, Slider, Typography } from '@mui/material';
+import BatteryIcon from '@mui/icons-material/BatteryStd';
+import LockIcon from '@mui/icons-material/LockOutlined';
+import StorageIcon from '@mui/icons-material/StorageOutlined';
+import WifiIcon from '@mui/icons-material/Wifi';
 import { act, api, run } from '../../api.js';
 import { ScreenLock } from '../../components/ScreenLock.jsx';
-import { Facts, Field, Row, RunButton, Section } from '../../components/ui.jsx';
+import { Columns, Dim, Facts, Field, LABEL, Page, Row, RunButton, Section, Strip } from '../../components/ui.jsx';
 import { msg, size, t, when } from '../../i18n.js';
 import { may, useDb } from '../../store.js';
 import { Authenticity } from './Authenticity.jsx';
@@ -30,28 +34,57 @@ function Status({ d }) {
   const s = d.state, i = d.info;
   const yes = (v) => (v ? t('Yes') : t('No'));
   const free = (a, b) => b && t('{free} of {total}', { free: size(a), total: size(b) });
-  const rows = [
-    [t('Battery'), s.battery != null && `${s.battery}%${s.charging ? `, ${t('charging')}` : ''}`],
-    [t('Screen'), s.screen != null && (s.screen ? t('On') : t('Off'))],
-    [t('Kiosk'), s.locked != null && (s.locked ? t('Locked') : t('Not locked'))],
-    [t('Lock code'), s.lockSecure != null && (!s.lockSecure ? t('None') : s.lockSufficient === false ? t('Too simple') : t('Set'))],
-    [t('Motion'), d.config?.motionEnabled && !s.motionError && yes(s.motion)],
-    [t('Proximity'), d.config?.proximityWake && !s.proximityError && yes(s.near)],
-    [t('Proximity sensor'), i.proximity != null && (i.proximity ? t('Present') : t('Not present'))],
-    [t('Connection'), d.secure != null && (d.secure ? t('Encrypted (https)') : t('Unencrypted (http)'))],
-    [t('Login of the tablet'), i.versionCode && (d.ownKey ? loginKey(d) : t('Token in the storage of the app'))],
-    [t('Wrong PIN attempts'), s.pinFails && `${s.pinFails}${s.pinBlockedUntil > Date.now() ? `, ${t('blocked until {time}', { time: when(s.pinBlockedUntil) })}` : ''}`],
-    [t('Page'), s.currentUrl], [t('IP address'), s.ip], [t('Wifi'), s.wifiRssi > -127 && s.wifiRssi && `${s.wifiRssi} dBm`],
-    [t('Network settings'), s.networkTrial && t('Being tried out')],
-    [t('APNs'), Object.hasOwn(APN, s.apn) && t(APN[s.apn])],
-    [t('Free storage'), free(s.storageFree, s.storageTotal)], [t('Free memory'), free(s.ramFree, s.ramTotal)],
-    [t('Device'), `${i.manufacturer || ''} ${i.model || ''}`.trim()], [t('Android'), i.android], [t('Security patch'), i.patch],
-    [t('Android update'), s.pendingUpdate && t('Waiting since {time}', { time: when(s.pendingUpdate) })],
-    [t('WebView'), i.webview], [t('MDM app'), i.versionName],
-    [t('Compliance'), d.compliance && (d.compliance.length ? t('Not compliant') : t('Compliant'))],
-    [t('Profile items checked'), d.sync && when(d.sync.at)],
-  ];
-  return <Facts rows={rows.filter((r) => r[1])} />;
+  const groups = [
+    [t('Device'), [
+      [t('Model'), `${i.manufacturer || ''} ${i.model || ''}`.trim()], [t('Android'), i.android], [t('Security patch'), i.patch],
+      [t('Android update'), s.pendingUpdate && t('Waiting since {time}', { time: when(s.pendingUpdate) })],
+      [t('WebView'), i.webview], [t('MDM app'), i.versionName], [t('Free memory'), free(s.ramFree, s.ramTotal)],
+      [t('Proximity sensor'), i.proximity != null && (i.proximity ? t('Present') : t('Not present'))],
+      [t('Motion'), d.config?.motionEnabled && !s.motionError && yes(s.motion)],
+      [t('Proximity'), d.config?.proximityWake && !s.proximityError && yes(s.near)],
+    ]],
+    [t('Connection and security'), [
+      [t('Page'), s.currentUrl],
+      [t('Connection'), d.secure != null && (d.secure ? t('Encrypted (https)') : t('Unencrypted (http)'))],
+      [t('Login of the tablet'), i.versionCode && (d.ownKey ? loginKey(d) : t('Token in the storage of the app'))],
+      [t('Lock code'), s.lockSecure != null && (!s.lockSecure ? t('None') : s.lockSufficient === false ? t('Too simple') : t('Set'))],
+      [t('Wrong PIN attempts'), s.pinFails && `${s.pinFails}${s.pinBlockedUntil > Date.now() ? `, ${t('blocked until {time}', { time: when(s.pinBlockedUntil) })}` : ''}`],
+      [t('Network settings'), s.networkTrial && t('Being tried out')],
+      [t('APNs'), Object.hasOwn(APN, s.apn) && t(APN[s.apn])],
+      [t('Profile items checked'), d.sync && when(d.sync.at)],
+    ]],
+  ].map(([title, rows]) => [title, rows.filter((r) => r[1])]).filter(([, rows]) => rows.length);
+  return (
+    <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(280px, 100%), 1fr))', gap: 3 }}>
+      {groups.map(([title, rows]) => <Box key={title} sx={{ minWidth: 0 }}><Typography component="h3" variant="body2" color="textSecondary" sx={{ fontWeight: 600, mb: 1 }}>{title}</Typography><Facts rows={rows} /></Box>)}
+    </Box>
+  );
+}
+
+/** The values that matter most. What the tablet has not reported is left out. */
+function Figures({ d }) {
+  const s = d.state;
+  const list = [
+    s.battery != null && [BatteryIcon, t('Battery'), `${s.battery}%`, s.charging ? t('Charging') : t('Not charging')],
+    (s.ip || s.wifiRssi > -127) && [WifiIcon, t('Wifi'), s.wifiRssi > -127 && s.wifiRssi ? `${s.wifiRssi} dBm` : t('Connected'), s.ip],
+    s.storageTotal && [StorageIcon, t('Free storage'), size(s.storageFree), t('of {total}', { total: size(s.storageTotal) })],
+    s.locked != null && [LockIcon, t('Kiosk'), s.locked ? t('Locked') : t('Not locked'), s.screen != null && (s.screen ? t('Screen on') : t('Screen off'))],
+  ].filter(Boolean);
+  if (!list.length) return null;
+  return (
+    <Strip>
+      {list.map(([Icon, name, value, more]) => (
+        <Box key={name} sx={{ display: 'flex', gap: 1.5, px: 2.25, py: 2 }}>
+          <Icon color="primary" sx={{ fontSize: 22, mt: 0.25 }} />
+          <Box sx={{ minWidth: 0 }}>
+            <Typography variant="caption" component="div" color="textSecondary">{name}</Typography>
+            <Typography component="div" sx={{ fontSize: '1.125rem', lineHeight: 1.45, fontWeight: 600 }}>{value}</Typography>
+            {more && <Typography variant="caption" component="div" color="textSecondary">{more}</Typography>}
+          </Box>
+        </Box>
+      ))}
+    </Strip>
+  );
 }
 
 /** Follows the tablet, except while it is being dragged. */
@@ -63,7 +96,7 @@ function Level({ d, name, label }) {
   };
   return (
     <Box>
-      <Typography variant="body2" color="textSecondary">{label}</Typography>
+      <Box sx={{ display: 'flex', justifyContent: 'space-between' }}><Typography variant="body2" sx={LABEL}>{label}</Typography><Dim small>{dragged ?? d.state[name] ?? 50}%</Dim></Box>
       <Box sx={{ px: 1 }}><Slider aria-label={label} min={0} max={100} valueLabelDisplay="auto" value={dragged ?? d.state[name] ?? 50} onChange={(_, v) => setDragged(v)} onChangeCommitted={send} /></Box>
     </Box>
   );
@@ -91,24 +124,29 @@ export function Overview({ d }) {
   const db = useDb();
   const button = (label, action, args) => <RunButton onRun={() => act(d.id, action, args)}>{label}</RunButton>;
   return (
-    <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(320px, 100%), 1fr))', gap: 2, alignItems: 'start' }}>
-      <Section title={t('Status')}>
-        <Status d={d} />
-        {d.update && may(db, 'apps') && <Box><RunButton variant="contained" ok={t('Update sent')} onRun={() => api('POST', `devices/${d.id}/install/${d.update.id}`)}>{t('Update to {version}', { version: d.update.versionName })}</RunButton></Box>}
-      </Section>
-      {may(db, 'control') && (
-        <Section title={t('Control')}>
-          <Row>{button(t('Screen on'), 'screen', { on: true })}{button(t('Screen off'), 'screen', { on: false })}{button(t('To start screen'), 'home')}{button(t('Reload page'), 'reload')}</Row>
-          <Level d={d} name="brightness" label={t('Brightness')} />
-          <Level d={d} name="volume" label={t('Volume')} />
-          <Box><RunButton danger confirm={restartQuestion(d)} ok={t('Tablet is restarting')} onRun={() => act(d.id, 'reboot')}>{t('Restart tablet')}</RunButton></Box>
+    <Page>
+      <Figures d={d} />
+      <Columns side={(
+        <>
+          {may(db, 'control') && (
+            <Section title={t('Control')}>
+              <Row sx={{ '& > *': { flex: 1 } }}>{button(t('Screen on'), 'screen', { on: true })}{button(t('Screen off'), 'screen', { on: false })}</Row>
+              <Level d={d} name="brightness" label={t('Brightness')} />
+              <Level d={d} name="volume" label={t('Volume')} />
+            </Section>
+          )}
+          {may(db, 'config') && d.config?.kiosk && <Unlock d={d} />}
+          {may(db, 'control') && d.info.features?.includes('screenLock') && <ScreenLock d={d} admin={db.me.admin} />}
+          {db.me.admin && <Lost key={d.lost?.at} d={d} />}
+        </>
+      )}>
+        <Section title={t('Status')}>
+          <Status d={d} />
+          {d.update && may(db, 'apps') && <Box><RunButton variant="contained" ok={t('Update sent')} onRun={() => api('POST', `devices/${d.id}/install/${d.update.id}`)}>{t('Update to {version}', { version: d.update.versionName })}</RunButton></Box>}
         </Section>
-      )}
-      {may(db, 'config') && d.config?.kiosk && <Unlock d={d} />}
-      {may(db, 'control') && d.info.features?.includes('screenLock') && <ScreenLock d={d} admin={db.me.admin} />}
-      {may(db, 'control') && <Messages d={d} />}
-      <Authenticity d={d} />
-      {db.me.admin && <Lost key={d.lost?.at} d={d} />}
-    </Box>
+        {may(db, 'control') && <Messages d={d} />}
+        <Authenticity d={d} />
+      </Columns>
+    </Page>
   );
 }

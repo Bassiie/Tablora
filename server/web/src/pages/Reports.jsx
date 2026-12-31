@@ -4,7 +4,7 @@ import Download from '@mui/icons-material/Download';
 import { api, run } from '../api.js';
 import { Check, DataTable, Dim, Field, Fields, Page, PageTitle, Row, Section } from '../components/ui.jsx';
 import { t, when } from '../i18n.js';
-import { byName, may, useDb, useStore } from '../store.js';
+import { byLabel, byName, may, useDb, useStore } from '../store.js';
 
 const FIRST = 200; // more rows make the page slow
 const PERIODS = [1, 7, 30, 90];
@@ -68,7 +68,7 @@ export function Reports() {
       <PageTitle action={<Button variant="contained" startIcon={<Download />} disabled={empty} href={`/api/reports/${report}/csv?${query}&language=${language}`} download>{t('Download CSV')}</Button>}>{t('Reports')}</PageTitle>
       <Section>
         <Fields>
-          <Field label={t('Report')} value={report} onChange={(e) => setWanted(e.target.value)} options={reports} />
+          <Field label={t('Report')} value={report} onChange={(e) => setWanted(e.target.value)} options={byLabel(reports)} />
           {period && <Field label={t('Period')} value={days} onChange={(e) => setDays(e.target.value)} options={PERIODS.map((n) => [n, n === 1 ? t('Past 24 hours') : t('Past {count} days', { count: n })])} />}
           {grouped && <Field label={t('Group')} value={group} onChange={(e) => setGroup(e.target.value)} options={[['', t('All groups')], ...byName(db.groups).map((g) => [g.id, g.name]), ['none', t('Without a group')]]} />}
         </Fields>

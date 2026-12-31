@@ -72,7 +72,7 @@ const make = async (s, extra) => {
 
 test('workflows: only harmless actions, when saving, when loading and when running', async () => {
   const forbidden = ['wipe', 'releaseOwner', 'apps.uninstall', 'unlock', 'relock', 'fs.delete', 'loadUrl', 'clearWebData', 'install', 'remove', 'groupAdd', 'constructor', '__proto__', 'toString', ['message'], null, undefined];
-  assert.deepEqual(Object.keys(STEPS).sort(), ['alert', 'brightness', 'lost', 'message', 'profileAdd', 'profileRemove', 'reboot', 'reload', 'screenOff', 'screenOn', 'speak', 'volume']);
+  assert.deepEqual(Object.keys(STEPS).sort(), ['alert', 'appOpen', 'brightness', 'lost', 'message', 'profileAdd', 'profileRemove', 'reboot', 'reload', 'screenOff', 'screenOn', 'speak', 'volume']);
   assert.deepEqual(Object.keys(ACTIONS).filter((a) => ACTIONS[a][0] === 'admin' && a in STEPS), []);
   const dir = folder();
   let s = await start(dir);
@@ -85,9 +85,11 @@ test('workflows: only harmless actions, when saving, when loading and when runni
   assert.deepEqual(s.workflows.get(id).actions, [{ type: 'screenOn', on: true }], 'nothing else is stored');
   assert.equal((await s.api('PATCH', `workflows/${id}`, { actions: [{ type: 'wipe' }] })).status, 400);
   const bad = [{ name: ' ' }, { name: 'x'.repeat(61) }, { groups: [] }, { groups: undefined }, { groups: null }, { groups: ['nope'] }, { minutes: -1 }, { minutes: null }, { cooldown: 0 }, { cooldown: 1.5 }, { actions: [] }, { actions: 'x' },
-    { actions: Array(11).fill({ type: 'reload' }) }, { actions: [{ type: 'speak', text: ' ' }] }, { actions: [{ type: 'volume', value: 101 }] }, { actions: [{ type: 'volume', value: null }] }, { actions: [{ type: 'profileAdd', profile: 'nope' }] },
+    { actions: Array(11).fill({ type: 'reload' }) }, { actions: [{ type: 'speak', text: ' ' }] }, { actions: [{ type: 'appOpen' }] }, { actions: [{ type: 'appOpen', package: 'nl.x; rm' }] }, { actions: [{ type: 'volume', value: 101 }] }, { actions: [{ type: 'volume', value: null }] }, { actions: [{ type: 'profileAdd', profile: 'nope' }] },
     { actions: [{ type: 'reboot' }, { type: 'reload' }] }, { actions: [{ type: 'lost', phone: 'x'.repeat(41) }] }, { trigger: null }, { trigger: { type: 'constructor' } }, { trigger: { type: 'problem', kind: 'toString', phase: 'start' } }, { trigger: { type: 'problem', kind: 'battery', phase: 'x' } },
-    ...[{ at: '7:00' }, { days: [] }, { days: [8] }, { zone: 'Mars/Base' }, { zone: undefined }].map((x) => ({ trigger: { type: 'time', at: '07:00', days: [1], zone: 'UTC', ...x } }))];
+    ...[{ at: '7:00' }, { days: [] }, { days: [8] }, { zone: 'Mars/Base' }, { zone: undefined }].map((x) => ({ trigger: { type: 'time', at: '07:00', days: [1], zone: 'UTC', ...x } })),
+    ...[4, 10081, 7.5, '10', null, undefined].map((every) => ({ trigger: { type: 'interval', every } })),
+    { trigger: { type: 'interval', every: 59 }, actions: [{ type: 'reboot' }] }, { trigger: { type: 'restart' }, actions: [{ type: 'reboot' }] }];
   for (const x of bad) assert.equal((await s.api('POST', 'workflows', rule({ name: 'Other', ...x }))).status, 400, JSON.stringify(x));
   assert.equal((await s.api('POST', 'workflows', rule({ name: 'rule' }))).status, 409, 'the name shows up in the log');
 
@@ -238,6 +240,122 @@ test('workflows: a fixed time runs once, on the right days, and is not caught up
   s.devices.remove(t.id);
   assert.equal(runs('2030-12-09T22:59:00Z'), true);
   assert.equal(s.last(id).state, 'none');
+  await s.stop();
+});
+
+test('workflows: again and again with an interval, only for tablets that are online', async () => {
+  const dir = folder();
+  let s = await start(dir);
+  const t = await s.tablet('Kitchen');
+  await s.tablet('Attic', false);
+  const id = await make(s, { trigger: { type: 'interval', every: 10, at: 'x' }, minutes: 5 });
+  let w = s.workflows.get(id);
+  assert.deepEqual([w.trigger, w.minutes], [{ type: 'interval', every: 10 }, 0]);
+  const runs = (minutes) => { w.state.last = undefined; s.workflows.tick(w.state.since + minutes * MIN); return !!w.state.last; };
+  assert.deepEqual([9.9, 10, 10.5, 19.9, 20.2, 30].map(runs), [false, true, false, false, true, true]);
+  assert.deepEqual((await s.ended(id)).names, ['Kitchen'], 'the other one is offline');
+  assert.equal(s.last(id).state, 'ok');
+  assert.deepEqual([65, 66, 70].map(runs), [true, false, true], 'what was missed is done once');
+  await until(() => t.got('speak').length === 5, 'spoken');
+  await s.ended(id);
+
+  // Changing it starts the count again, and so does switching it on.
+  w.state.since -= 60 * MIN;
+  await s.api('PATCH', `workflows/${id}`, { trigger: { type: 'interval', every: 60 } });
+  w = s.workflows.get(id);
+  assert.deepEqual([w.state.turn, runs(59), runs(60)], [0, false, true]);
+  await s.ended(id);
+
+  // After a start of the server, the tablets first get the time to connect.
+  w.state.since = Date.now() - 200 * MIN;
+  s.store.flush();
+  await s.stop();
+  s = await start(dir);
+  w = s.workflows.get(id);
+  w.state.last = undefined;
+  s.workflows.tick(Date.now() + MIN);
+  assert.equal(w.state.last, undefined);
+  s.workflows.tick(Date.now() + 3 * MIN);
+  assert.equal(s.last(id).state, 'none', 'nobody is online');
+  await make(s, { name: 'Restart', trigger: { type: 'interval', every: 60 }, actions: [{ type: 'reboot' }] });
+  await s.stop();
+});
+
+test('workflows: start an app', async () => {
+  const s = await start();
+  const t = await s.tablet('Kitchen');
+  const id = await make(s, { actions: [{ type: 'appOpen', package: 'nl.example.app', cmd: 'wipe', value: 5 }] });
+  assert.deepEqual(s.workflows.get(id).actions, [{ type: 'appOpen', package: 'nl.example.app' }]);
+  s.problem(t, true);
+  assert.equal((await s.ended(id)).state, 'ok');
+  assert.deepEqual(t.got('apps.open').map((m) => m.args), [{ package: 'nl.example.app' }]);
+  assert.deepEqual(s.log('Workflow: {$action}').map((x) => [x.target, x.params.$action]), [['Kitchen (nl.example.app)', 'Start app']]);
+
+  // Not later: by then somebody is using the tablet for something else.
+  s.problem(t, false);
+  await t.close();
+  const at = s.last(id).at;
+  s.problem(t, true);
+  s.workflows.tick(Date.now() + 61 * MIN);
+  assert.deepEqual([(await s.ended(id, at)).problem.reason, s.devices.get(t.id).queue || []], ['Tablet is offline', []]);
+  await s.stop();
+});
+
+test('workflows: after the tablet restarted', async () => {
+  const s = await start();
+  const t = await s.tablet('Kitchen');
+  const seen = [];
+  s.devices.on('restarted', (id) => seen.push(id));
+  const report = async (uptime) => {
+    const before = s.devices.get(t.id).boot?.seen;
+    await sleep(2);
+    t.say('state', { state: { battery: 80, charging: true, uptime } });
+    await until(() => s.devices.get(t.id).boot?.seen > (before || 0), 'the report');
+  };
+  const id = await make(s, { trigger: { type: 'restart' }, cooldown: 5 });
+  await report(500);
+  await report(501);
+  assert.equal(seen.length, 0, 'the first report says nothing, and neither does going on');
+  await t.close();
+  await t.connect();
+  await report(501);
+  assert.equal(seen.length, 0, 'only the connection was lost');
+  await report(0);
+  assert.deepEqual([seen.length, (await s.ended(id)).names], [1, ['Kitchen']]);
+  assert.equal(t.got('speak').length, 1);
+  assert.equal(s.devices.view(t.id).boot, undefined);
+
+  // Another one during the rest period does not count, not even later.
+  await report(1);
+  await report(0);
+  assert.equal(seen.length, 2);
+  s.workflows.tick(Date.now() + 60 * MIN);
+  await sleep(50);
+  assert.equal(t.got('speak').length, 1);
+
+  // With a waiting time.
+  const later = await make(s, { name: 'Later', trigger: { type: 'restart' }, minutes: 3, cooldown: 5, actions: [{ type: 'reload' }] });
+  await report(2);
+  await report(0);
+  s.workflows.tick(Date.now() + 2 * MIN);
+  await sleep(30);
+  assert.equal(t.got('reload').length, 0);
+  s.workflows.tick(Date.now() + 4 * MIN);
+  await s.ended(later);
+  assert.equal(t.got('reload').length, 1);
+
+  // Offline for a day: it now runs for longer than before, but started after the last report.
+  const d = { state: { uptime: 10 } };
+  const at = Date.parse('2030-01-01T00:00Z');
+  const next = (uptime, minutes) => { d.state = { uptime }; return s.devices.restarted(d, at + minutes * MIN); };
+  assert.deepEqual([next(10, 0), next(300, 1440), next(1740, 2880), next(1800, 2941), next(undefined, 2950), next(1810, 2952)], [false, true, false, false, false, false]);
+  assert.equal(next(0, 2953), true);
+  assert.equal(next(2, 2955), false, 'rounding just after a start');
+
+  // A backup from before the restart does not start it once more.
+  const db = { devices: { x: { boot: { at: 1, uptime: 1, seen: 1 } }, y: {} }, workflows: [] };
+  keepWorkflows(db, { devices: { x: { boot: { at: 9, uptime: 9, seen: 9 } } }, workflows: [] });
+  assert.deepEqual(db.devices, { x: { boot: { at: 9, uptime: 9, seen: 9 } }, y: {} });
   await s.stop();
 });
 

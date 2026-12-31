@@ -31,7 +31,7 @@
     "@emotion/cache": "^11.14.0",
     "@emotion/react": "^11.14.0",
     "@emotion/styled": "^11.14.1",
-    "@fontsource/roboto": "^6.0.1",
+    "@fontsource/inter": "^6.0.2",
     "@mui/icons-material": "^9.6.0",
     "@mui/material": "^9.6.0",
     "@mui/x-data-grid": "^9.20.0",

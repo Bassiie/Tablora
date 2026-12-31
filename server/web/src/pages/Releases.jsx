@@ -77,7 +77,7 @@ function NewRollout({ releases, onDone }) {
           <Page>
             <Fields>
               <Field label={t('App')} name="release" defaultValue={releases[0].id} options={releases.map((r) => [r.id, `${r.package} ${r.versionName}`])} />
-              <Field label={t('For tablets with profile')} name="profile" defaultValue="" options={[['', t('All profiles')], ...db.profiles.map((p) => [p.id, p.name])]} />
+              <Field label={t('For tablets with profile')} name="profile" defaultValue="" options={[['', t('All profiles')], ...byName(db.profiles).map((p) => [p.id, p.name])]} />
               <Field label={t('Stages (% of the tablets)')} name="percents" defaultValue="10, 50, 100" required help={t('Separated by commas')} />
               <Field label={t('Wait between stages (hours)')} name="wait" type="number" defaultValue="24" required htmlInput={{ min: 0, max: 720 }} />
               <Field label={t('Pause after more than this many failures')} name="fail" type="number" defaultValue="0" required htmlInput={{ min: 0, max: 500 }} />

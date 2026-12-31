@@ -1,16 +1,18 @@
 import { useEffect, useRef, useState } from 'react';
-import { Button, Checkbox } from '@mui/material';
+import { Box, Button, Card, Checkbox, Typography } from '@mui/material';
 import Delete from '@mui/icons-material/Delete';
 import Download from '@mui/icons-material/Download';
+import MailIcon from '@mui/icons-material/MailOutlined';
+import WebhookIcon from '@mui/icons-material/WebhookOutlined';
 import Restore from '@mui/icons-material/SettingsBackupRestore';
 import { NOTICES, watches } from '../alerts.js';
 import { api, confirmFirst, reload, useRun } from '../api.js';
-import { Check, DataTable, Dim, Field, Fields, FileButton, Form, IconAction, Note, Page, PageTitle, Row, RunButton, Section, Submit } from '../components/ui.jsx';
-import { LANGUAGES, size, t, when } from '../i18n.js';
+import { Check, DataTable, Dim, Field, Fields, FileButton, Form, IconAction, Note, Page, PageTitle, Pill, Row, RunButton, Section, Submit } from '../components/ui.jsx';
+import { LANGUAGES, msg, size, t, when } from '../i18n.js';
 import { CompanyLogo } from '../components/Logo.jsx';
 import { toLogo } from '../logo.js';
 import { toLogin } from '../session.js';
-import { ask, askText, toast, useDb, useRoute } from '../store.js';
+import { ask, askText, sortBy, toast, useDb, useRoute } from '../store.js';
 import { PROBLEMS } from '../workflows.js';
 import { HomeAssistantPanel, ServerPanel, names } from './Connect.jsx';
 import { ProviderPanel } from './Provider.jsx';
@@ -52,28 +54,64 @@ function Company({ s, save }) {
 function Kinds({ s, save }) {
   const { devices, organization } = useDb();
   const channels = [['smtp', t('E-mail')], ['webhook', t('Webhook')]];
-  const kinds = [
-    ...Object.entries(PROBLEMS).map(([kind, [label]]) => ({ kind, label, on: t('On for {count} of {total} tablets', { count: devices.filter((d) => watches(kind, d.config)).length, total: devices.length }) })),
-    ...Object.entries(NOTICES).filter(([, n]) => !n.main || !organization).map(([kind, { label }]) => ({ kind, label })),
-  ];
+  const kinds = {
+    [t('Tablets')]: Object.entries(PROBLEMS).map(([kind, [label]]) => ({ kind, label, on: t('On for {count} of {total} tablets', { count: devices.filter((d) => watches(kind, d.config)).length, total: devices.length }) })),
+    [t('Server')]: Object.entries(NOTICES).filter(([, n]) => !n.main || !organization).map(([kind, { label }]) => ({ kind, label })),
+  };
+  const all = Object.values(kinds).flat().map((k) => k.kind);
   return (
-    <Section title={t('Which alerts are sent')}>
-      <Form ok={t('Saved')} onSend={(f) => save(Object.fromEntries(channels.map(([c]) => [c, { skip: kinds.map((k) => k.kind).filter((k) => !f.has(`${c} ${k}`)) }])))}>
-        {(busy) => (
-          <Page>
-            <Dim small>{t('Choose for every alert whether it is sent by e-mail and to the webhook. When a problem begins, and for which tablets it is on, is set per profile or tablet, under Alerts. An alert that is not sent is still in the log.')}</Dim>
-            {!s.smtp.enabled && !s.webhook.enabled && <Note severity="warning">{t('E-mail and the webhook are both off')}</Note>}
-            <DataTable head={[t('Alert'), ...channels.map(([c, name]) => (s[c].enabled ? name : t('{name} (off)', { name })))]} rows={kinds.map(({ kind, label, on }) => ({
-              key: kind,
-              cells: [<>{t(label)}{on && <Dim small>{on}</Dim>}</>, ...channels.map(([c, name]) => (
-                <Checkbox size="small" name={`${c} ${kind}`} defaultChecked={!s[c].skip.includes(kind)} slotProps={{ input: { 'aria-label': `${t(label)}: ${name}` } }} />
-              ))],
-            }))} />
-            <div><Submit busy={busy}>{t('Save')}</Submit></div>
-          </Page>
-        )}
-      </Form>
-    </Section>
+    <Form ok={t('Saved')} onSend={(f) => save(Object.fromEntries(channels.map(([c]) => [c, { skip: all.filter((k) => !f.has(`${c} ${k}`)) }])))}>
+      {(busy) => (
+        <Section title={t('Which alerts are sent')} note={t('Choose for every alert whether it is sent by e-mail and to the webhook. When a problem begins, and for which tablets it is on, is set per profile or tablet, under Alerts. An alert that is not sent is still in the log.')} action={<Submit busy={busy}>{t('Save')}</Submit>}>
+          {!s.smtp.enabled && !s.webhook.enabled && <Note severity="warning">{t('E-mail and the webhook are both off')}</Note>}
+          <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(420px, 100%), 1fr))', gap: 3, alignItems: 'start' }}>
+            {Object.entries(kinds).map(([title, list]) => (
+              <DataTable key={title} sx={{ '& th': { whiteSpace: 'nowrap' } }} head={[title, ...channels.map(([c, name]) => (s[c].enabled ? name : t('{name} (off)', { name })))]} rows={sortBy(list, (k) => t(k.label)).map(({ kind, label, on }) => ({
+                key: kind,
+                cells: [<>{t(label)}{on && <Dim small>{on}</Dim>}</>, ...channels.map(([c, name]) => (
+                  <Checkbox size="small" name={`${c} ${kind}`} defaultChecked={!s[c].skip.includes(kind)} slotProps={{ input: { 'aria-label': `${t(label)}: ${name}` } }} sx={{ p: 0.5, ml: -0.5 }} />
+                ))],
+              }))} />
+            ))}
+          </Box>
+        </Section>
+      )}
+    </Form>
+  );
+}
+
+/** A way to send alerts, with whether it works. Its form opens below; closing that keeps what was typed. */
+function Channel({ icon: Icon, name, to, on, status, open, onOpen }) {
+  return (
+    <Card sx={{ p: 2.5 }}>
+      <Row sx={{ gap: 1.75, flexWrap: 'nowrap' }}>
+        <Icon color="primary" />
+        <Box sx={{ flex: 1, minWidth: 0 }}>
+          <Typography component="h2" variant="h6">{name}</Typography>
+          <Dim small sx={{ overflowWrap: 'anywhere' }}>{[to || t('Not set up yet'), status.lastSent && t('Last sent: {time}.', { time: when(status.lastSent) })].filter(Boolean).join('. ')}</Dim>
+        </Box>
+        {on && status.lastError ? <Pill tone="bad">{t('Failed')}</Pill> : <Pill tone={on ? 'ok' : 'off'}>{on ? t('On') : t('Off')}</Pill>}
+        <Button aria-expanded={open} aria-label={`${name}: ${open ? t('Close') : t('Set up')}`} onClick={onOpen}>{open ? t('Close') : t('Set up')}</Button>
+      </Row>
+      {status.lastError && <Note severity="error" sx={{ mt: 2 }}>{t('Sending failed: {reason}', { reason: status.lastError })}. {t('{count} message(s) wait for another attempt.', { count: status.waiting })}</Note>}
+    </Card>
+  );
+}
+
+function Alerts({ s, save, keyOf }) {
+  const [open, setOpen] = useState('');
+  const toggle = (k) => setOpen(open === k ? '' : k);
+  const site = s.webhook.url && new URL(s.webhook.url).host;
+  return (
+    <>
+      <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(380px, 100%), 1fr))', gap: 2.5, alignItems: 'start' }}>
+        <Channel icon={MailIcon} name={t('E-mail')} to={s.smtp.to.join(', ')} on={s.smtp.enabled} status={s.mail} open={open === 'mail'} onOpen={() => toggle('mail')} />
+        <Channel icon={WebhookIcon} name={t('Webhook')} to={site} on={s.webhook.enabled} status={s.webhookStatus} open={open === 'webhook'} onOpen={() => toggle('webhook')} />
+      </Box>
+      <Box hidden={open !== 'mail'}><Mail key={keyOf('mail')} s={s} save={save('mail')} /></Box>
+      <Box hidden={open !== 'webhook'}><Webhook key={keyOf('webhook')} s={s} save={save('webhook')} /></Box>
+      <Kinds key={keyOf('kinds')} s={s} save={save('kinds')} />
+    </>
   );
 }
 
@@ -107,8 +145,6 @@ function Mail({ s, save }) {
               <Submit busy={busy}>{t('Save')}</Submit>
               <RunButton ok={t('Test message sent')} onRun={() => api('POST', 'settings/testmail', read(new FormData(form.current)))}>{t('Send test message')}</RunButton>
             </Row>
-            {s.mail.lastSent && <Dim small>{t('Last sent: {time}.', { time: when(s.mail.lastSent) })}</Dim>}
-            {s.mail.lastError && <Note severity="error">{t('Sending failed: {reason}', { reason: s.mail.lastError })}. {t('{count} message(s) wait for another attempt.', { count: s.mail.waiting })}</Note>}
           </Page>
         )}
       </Form>
@@ -117,7 +153,7 @@ function Mail({ s, save }) {
 }
 
 function Webhook({ s, save }) {
-  const w = s.webhook, st = s.webhookStatus;
+  const w = s.webhook;
   const form = useRef(null);
   const read = (f) => ({
     url: f.get('url').trim(), format: f.get('format'), insecure: f.has('insecure'), recovery: f.has('recovery'),
@@ -143,8 +179,6 @@ function Webhook({ s, save }) {
               <Submit busy={busy}>{t('Save')}</Submit>
               <RunButton ok={t('Test message sent')} onRun={() => api('POST', 'settings/testwebhook', read(new FormData(form.current)))}>{t('Send test message')}</RunButton>
             </Row>
-            {st.lastSent && <Dim small>{t('Last sent: {time}.', { time: when(st.lastSent) })}</Dim>}
-            {st.lastError && <Note severity="error">{t('Sending failed: {reason}', { reason: st.lastError })}. {t('{count} message(s) wait for another attempt.', { count: st.waiting })}</Note>}
           </Page>
         )}
       </Form>
@@ -284,6 +318,8 @@ function BackupList({ s, refresh }) {
   );
 }
 
+const TITLES = { server: msg('Address and certificate'), 'home-assistant': msg('Home Assistant'), alerts: msg('Alerts'), login: msg('Log in through a provider'), backup: msg('Backup') };
+
 /** Every part has its own item in the menu: #/settings/<tab>. */
 export function Settings() {
   const [, tab] = useRoute();
@@ -304,13 +340,7 @@ export function Settings() {
   const tabs = {
     server: <ServerPanel key={key('server')} s={s} done={done('server')} />,
     'home-assistant': <HomeAssistantPanel key={key('ha')} s={s} done={done('ha')} />,
-    alerts: (
-      <>
-        <Kinds key={key('kinds')} s={s} save={save('kinds')} />
-        <Mail key={key('mail')} s={s} save={save('mail')} />
-        <Webhook key={key('webhook')} s={s} save={save('webhook')} />
-      </>
-    ),
+    alerts: <Alerts s={s} save={save} keyOf={key} />,
     login: <ProviderPanel key={key('login')} s={s} save={save('login')} />,
     backup: (
       <Section title={t('Backup')}>
@@ -321,7 +351,7 @@ export function Settings() {
   };
   return (
     <Page>
-      <PageTitle>{t('Settings')}</PageTitle>
+      <PageTitle>{t(TITLES[tab] ?? 'Settings')}</PageTitle>
       {Object.hasOwn(tabs, tab ?? '') ? tabs[tab] : (
         <>
           <General key={key('general')} s={s} save={save('general')} />

@@ -296,8 +296,9 @@ name `groups`; with **Full group path** on, the value is `/helpdesk`.
 
 ## The table of tablets
 
-The **Tablets** page is a table. Click a tablet to open it, or the head of a column to sort. The buttons at the top right choose the columns, filter, search and
-export what you see to CSV. The columns and the order are remembered per user.
+The **Tablets** page is a table. Click a tablet to open it, or the head of a column to sort. The numbers above it show how many tablets there are,
+are online, are offline or need attention; click one to see only those. The buttons at the top right of the table choose the columns, filter and export what you see to
+CSV. The columns and the order are remembered per user. Select tablets to do something with all of them at once.
 
 There are columns for among others the last time a tablet was seen, the battery, the wifi signal, the IP address, the free storage, the version of the app and
 everything that you save under [Measurements](#measurements). **Attention** shows problems first; point at it to see everything.
@@ -727,8 +728,8 @@ Assistant always appear on top.
 
 ## Workflows
 
-A workflow does something by itself: when a problem begins or is over on a tablet, when it enters or leaves an [area](#areas), or at a fixed
-time on the days that you choose. Administrators make them under **Workflows**, for all tablets or for groups.
+A workflow does something by itself: when a problem begins or is over on a tablet, when it enters or leaves an [area](#areas), after the tablet
+restarted, at a fixed time on the days that you choose, or again and again, such as every 10 minutes or every hour. Administrators make them under **Workflows**, for all tablets or for groups.
 
 - **Problems** are the same as those under Alerts in the profile, with the same limits. What is turned off there does not start a workflow either;
   the form tells you for which tablets. E-mail and the webhook do not have to be on.
@@ -737,8 +738,15 @@ time on the days that you choose. Administrators make them under **Workflows**, 
   and runs afterwards if the problem is still there.
 - **Fixed time:** in the time zone of the browser that you set it with. If the server is off at that time, it is caught up for 10 minutes at most.
   A time that is skipped when daylight saving time begins is skipped by the workflow too.
+- **Interval:** from 5 minutes to 7 days, counted from when you save or switch on the workflow. A tablet that is offline is skipped until the next time. If the
+  server was off, the workflow runs once when it is back, not for every time that was missed. A workflow that restarts the tablet can run every hour at most.
+- **Restarted:** whoever or whatever restarted the tablet, also if it was offline for a while afterwards. The workflow starts once the tablet is connected again;
+  let it wait a few minutes if the page or an app has to be ready. Another restart during the rest period does not count. Such a workflow cannot restart the
+  tablet itself. Only restarts of Android count, not those of the app of Tablora.
 - **Offline tablets:** a message, the volume and the brightness wait in the queue, for 7 days at most. Profiles and lost mode apply once the tablet
-  connects. Speaking, the screen, reloading and restarting do not wait, and are shown as failed.
+  connects. Speaking, the screen, reloading, starting an app and restarting do not wait, and are shown as failed.
+- **Start app:** choose an app that is on one of your tablets, or type its package name. In kiosk mode a tablet only starts apps that are under **Apps in the kiosk**
+  in its profile; the form tells you which tablets would refuse it. If the screen can be off, put **Screen on** before it.
 - **Not possible:** a factory reset, removing tablets or apps, changing groups, unlocking the kiosk and ending lost mode. Those stay the decision of
   a person.
 - **Undoing something:** a workflow does not turn anything back. Make a second one for that, for example one that removes the profile when the tablet
@@ -822,7 +830,7 @@ Under **Reports** you choose a report and, where it applies, a period of up to 9
   is stored or sent. By default it only works on the charger. The web app and the detection cannot use the camera at the same time.
 - **Screen on by proximity:** uses the proximity sensor and reacts to a hand right in front of the screen. It uses less power than the
   camera and works in the dark, but many tablets lack the sensor; the page of the tablet shows whether it is there.
-- **E-mail alerts:** set up the mail server (SMTP) under Settings, and the limits per profile or tablet under Alerts.
+- **E-mail alerts:** set up the mail server (SMTP) under **Settings > Alerts**, with **Set up** next to E-mail, and the limits per profile or tablet under Alerts.
   The message shows for every alert the tablet, what is wrong or solved, and a link to the tablet, with your company logo if you have one. The link works if the address of the server is filled in.
 - **Which alerts are sent:** **Settings > Alerts** lists every kind of alert, for how many tablets it is on, and whether it goes out by e-mail and to the webhook. All of them do until
   you change that. What is not sent is still in the log.

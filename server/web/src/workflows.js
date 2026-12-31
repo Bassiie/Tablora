@@ -20,6 +20,12 @@ export const PROBLEMS = {
 /** Crossing the edge of an area can start a workflow as well. */
 export const CROSSINGS = { enter: msg('The tablet enters an area'), leave: msg('The tablet leaves an area') };
 
+/** Also a start, without a setting that turns it on. */
+export const RESTART = msg('The tablet has restarted');
+
+/** Units for a workflow that repeats: [minutes, name]. */
+export const UNITS = [[1, msg('minutes')], [60, msg('hours')], [1440, msg('days')]];
+
 /** Actions in the order of the list. `online`: a tablet that is offline cannot do this, and it does not wait either. */
 export const STEPS = {
   message: { label: msg('Show message') },
@@ -27,6 +33,7 @@ export const STEPS = {
   screenOn: { label: msg('Screen on'), online: true },
   screenOff: { label: msg('Screen off'), online: true },
   reload: { label: msg('Reload page'), online: true },
+  appOpen: { label: msg('Start app'), online: true },
   volume: { label: msg('Change volume') },
   brightness: { label: msg('Change brightness') },
   profileAdd: { label: msg('Add profile') },
