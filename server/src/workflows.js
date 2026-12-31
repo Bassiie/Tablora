@@ -11,6 +11,8 @@ const LATE = 10;
 const SETTLE = 2 * MIN;
 const MAX_RULES = 100;
 const MAX_ACTIONS = 10;
+/** Minutes between two runs of a rule that repeats: at least this, at least that if it restarts the tablet, and at most a week. */
+const EVERY = { min: 5, reboot: 60, max: 7 * 1440 };
 /** For a tablet that is offline. Never a restart: it could make the tablet go offline again, over and over. */
 const WAITS = new Set(['message', 'volume', 'brightness']);
 /** The text of the administrator itself; there is nothing to translate. */
@@ -47,6 +49,7 @@ export const STEPS = {
   screenOn: command('Screen on', 'screen', { on: true }),
   screenOff: command('Screen off', 'screen', { on: false }),
   reload: command('Reload page', 'reload'),
+  appOpen: command('Start app', 'apps.open'), // in kiosk mode the tablet itself refuses apps that are not in the kiosk
   volume: command('Change volume', 'volume'),
   brightness: command('Change brightness', 'brightness'),
   profileAdd: profile('Add profile', (ids, p) => (ids.includes(p) ? ids : [p, ...ids])),
@@ -80,7 +83,8 @@ const weekday = (date) => new Date(date).getUTCDay() || 7;
 /**
  * What can start a rule. `args` checks the input. Triggers about one tablet also have `about` (does this event concern the rule?) and `holds`
  * (is the situation of the rule there right now?); report every change with `event(type, tablet, data)` and the rest follows by itself:
- * waiting, the cool-down, restarts of the server and running only once.
+ * waiting, the cool-down, restarts of the server and running only once. With `once` it is a moment instead of a situation: what happens during
+ * the rest period is then skipped instead of done later.
  */
 export const TRIGGERS = {
   problem: {
@@ -100,6 +104,19 @@ export const TRIGGERS = {
     },
     about: (t, area) => t.area === area,
     holds: (t, id, store) => store.data.areaState[id]?.inside[t.area] === (t.phase === 'enter'),
+  },
+  /** The event comes from Devices, as soon as the tablet reports again. */
+  restart: {
+    args: () => ({}),
+    about: () => true,
+    holds: () => true,
+    once: true,
+  },
+  interval: {
+    args({ every }) {
+      if (!Number.isInteger(every) || every < EVERY.min || every > EVERY.max) throw new HttpError(400, 'Choose an interval from 5 minutes to 7 days');
+      return { every };
+    },
   },
   time: {
     args({ at, days, zone }) {
@@ -132,18 +149,21 @@ export function keepWorkflows(db, current) {
   }
   // The problems of now, otherwise those that began after the backup would start the rules again.
   if (db.workflows.some((w) => w.enabled)) for (const id of Object.keys(db.devices)) if (Object.hasOwn(current.devices, id)) (db.alerts ||= {})[id] = current.alerts?.[id] || {};
+  // The same for a restart from after the backup.
+  for (const [id, d] of Object.entries(db.devices)) if (current.devices[id]?.boot) d.boot = current.devices[id].boot;
   return off;
 }
 
 /**
  * Rules of the administrators: when something happens on a tablet, do something. `state` of a rule is what it remembers: `since` (made, changed
- * or switched on), `slot` (last fixed time that was handled), `last` (last run) and per tablet `due` (runs then, if the situation is still
+ * or switched on), `slot` (last fixed time that was handled), `turn` (how many intervals since then were handled), `last` (last run) and per tablet `due` (runs then, if the situation is still
  * there) and `ranAt`.
  */
 export class Workflows {
   constructor(store, devices, queue, alerts) {
     Object.assign(this, { store, devices, queue, alerts });
     devices.on('problem', (id, kind) => this.event('problem', id, kind));
+    devices.on('restarted', (id) => this.event('restart', id));
     devices.on('removed', (id) => { for (const w of this.list) delete w.state.tablets?.[id]; });
     this.load();
   }
@@ -164,6 +184,7 @@ export class Workflows {
 
   /** For after reading the data. It can be edited by hand or come from a backup, so every rule is checked as if it were new. */
   load(now = Date.now()) {
+    this.settled = now + SETTLE;
     const all = this.store.data.workflows;
     this.store.data.workflows = (Array.isArray(all) ? all : []).flatMap((w) => {
       try {
@@ -196,8 +217,13 @@ export class Workflows {
     if (!Array.isArray(actions) || !actions.length || actions.length > MAX_ACTIONS) throw new HttpError(400, 'Choose 1 to {max} actions', { params: { max: MAX_ACTIONS } });
     const steps = actions.map((a) => ({ type: a?.type, ...this.args(a) }));
     if (steps.slice(0, -1).some((a) => a.type === 'reboot')) throw new HttpError(400, 'Restarting the tablet has to be the last action');
+    const when = { type: trigger.type, ...kind.args(trigger, this.store) };
+    if (steps.at(-1).type === 'reboot') {
+      if (when.type === 'restart') throw new HttpError(400, 'A workflow that runs after a restart cannot restart the tablet, because that would never end');
+      if (when.type === 'interval' && when.every < EVERY.reboot) throw new HttpError(400, 'A workflow that restarts the tablet can run every hour at most');
+    }
     return {
-      name: label, groups: groups === 'all' ? groups : [...new Set(groups)], trigger: { type: trigger.type, ...kind.args(trigger, this.store) },
+      name: label, groups: groups === 'all' ? groups : [...new Set(groups)], trigger: when,
       ...(kind.holds ? { minutes, cooldown } : { minutes: 0, cooldown: 60 }), actions: steps,
     };
   }
@@ -219,7 +245,7 @@ export class Workflows {
     if (old && old.enabled === enabled && isDeepStrictEqual(definition(old), next)) return old;
     // The rest period keeps counting, otherwise switching a rule off and on would start it again and again.
     const tablets = Object.fromEntries(Object.entries(old?.state.tablets || {}).filter(([, t]) => t.ranAt).map(([d, { ranAt }]) => [d, { ranAt }]));
-    const w = { id: old?.id || randomToken(6), by: old?.by || by, ...next, enabled, state: { ...old?.state, since: Date.now(), tablets } };
+    const w = { id: old?.id || randomToken(6), by: old?.by || by, ...next, enabled, state: { ...old?.state, since: Date.now(), turn: 0, tablets } };
     this.store.data.workflows = old ? this.list.map((x) => (x === old ? w : x)) : [...this.list, w];
     this.store.flush();
     this.changed();
@@ -252,10 +278,12 @@ export class Workflows {
   /** Something changed on a tablet. During the rest period a rule waits, and only runs if the situation is still there afterwards. */
   event(type, id, data, now = Date.now()) {
     for (const w of this.list) {
-      const { about, holds } = TRIGGERS[w.trigger.type];
+      const { about, holds, once } = TRIGGERS[w.trigger.type];
       if (!w.enabled || w.trigger.type !== type || !about(w.trigger, data) || !this.applies(w, id)) continue;
       const t = (w.state.tablets[id] ||= {});
-      if (holds(w.trigger, id, this.store)) t.due = Math.max(now + w.minutes * MIN, (t.ranAt || 0) + w.cooldown * MIN);
+      const rest = (t.ranAt || 0) + w.cooldown * MIN;
+      if (once && now < rest) continue;
+      if (holds(w.trigger, id, this.store)) t.due = Math.max(now + w.minutes * MIN, rest);
       else delete t.due;
     }
     this.store.save();
@@ -274,6 +302,14 @@ export class Workflows {
 
   /** The tablets for which the rule has to run now, or null. Whatever is returned counts as handled. */
   due(w, now) {
+    if (w.trigger.type === 'interval') {
+      const turn = Math.floor((now - w.state.since) / (w.trigger.every * MIN));
+      // Whatever was missed while the server was off is done once, after the tablets had the time to connect.
+      if (turn < 1 || turn === w.state.turn || now < this.settled) return null;
+      w.state.turn = turn;
+      // The next time comes by itself, so a tablet that is offline does not fail over and over.
+      return Object.keys(this.store.data.devices).filter((id) => this.applies(w, id) && this.devices.conns.has(id));
+    }
     if (w.trigger.type === 'time') {
       const { at, days, zone } = w.trigger;
       for (let m = 0; m <= LATE; m++) {
@@ -332,7 +368,8 @@ export class Workflows {
       }
       const results = await Promise.all(ids.map((id, i) => this.step(id, last.names[i], action, shown)));
       const params = { $action: own(STEPS, action.type)?.msg || String(action.type) };
-      const detail = action.profile ? ` (${this.store.data.profiles.find((p) => p.id === action.profile)?.name})` : '';
+      const about = action.profile ? this.store.data.profiles.find((p) => p.id === action.profile)?.name : action.package;
+      const detail = about ? ` (${about})` : '';
       const names = (state) => results.filter((r) => r.state === state).map((r) => r.name).join(', ');
       if (names('ok')) this.store.audit(by, 'Workflow: {$action}', names('ok') + detail, params);
       if (names('queued')) this.store.audit(by, 'Workflow, waits for the tablet: {$action}', names('queued'), params);
