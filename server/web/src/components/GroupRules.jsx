@@ -3,7 +3,7 @@ import { Box, Button } from '@mui/material';
 import Delete from '@mui/icons-material/Delete';
 import { api } from '../api.js';
 import { msg, t } from '../i18n.js';
-import { byName, useDb } from '../store.js';
+import { byLabel, byName, useDb } from '../store.js';
 import { Dim, Field, IconAction, Note, Page, Row } from './ui.jsx';
 
 const TEXT = [['is', msg('is')], ['contains', msg('contains')], ['starts', msg('starts with')]];
@@ -36,7 +36,7 @@ function Rule({ rule, onChange, onRemove }) {
   const known = [...new Set(devices.flatMap(values).filter(Boolean))].sort();
   return (
     <Row>
-      <Field label={t('Property')} hideLabel value={rule.field} onChange={(e) => onChange({ field: e.target.value, op: FIELDS[e.target.value][1][0][0], value: '' })} options={Object.entries(FIELDS).map(([k, [label]]) => [k, t(label)])} sx={{ flex: '2 1 200px', width: 'auto' }} />
+      <Field label={t('Property')} hideLabel value={rule.field} onChange={(e) => onChange({ field: e.target.value, op: FIELDS[e.target.value][1][0][0], value: '' })} options={byLabel(Object.entries(FIELDS).map(([k, [label]]) => [k, t(label)]))} sx={{ flex: '2 1 200px', width: 'auto' }} />
       <Field label={t('Comparison')} hideLabel value={rule.op} onChange={(e) => onChange({ ...rule, op: e.target.value })} options={ops.map(([k, label]) => [k, t(label)])} sx={{ flex: '1 1 140px', width: 'auto' }} />
       <Field label={t('Value')} hideLabel required value={rule.value} onChange={(e) => onChange({ ...rule, value: e.target.value })} type={rule.field === 'patch' ? 'number' : 'text'} htmlInput={rule.field === 'patch' ? { min: 1, max: 3650 } : { maxLength: rule.field === 'app' ? 255 : 100, list: id, autoCapitalize: 'none' }} sx={{ flex: '2 1 200px' }} />
       <datalist id={id}>{known.map((v) => <option key={v} value={v} />)}</datalist>

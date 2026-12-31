@@ -1,7 +1,7 @@
 import { getState, setState } from './store.js';
 
 /** Languages: the English text is the key, see public/i18n/*.json. */
-export const LANGUAGES = { en: 'English', nl: 'Nederlands', de: 'Deutsch', fr: 'Français', es: 'Español' };
+export const LANGUAGES = { de: 'Deutsch', en: 'English', es: 'Español', fr: 'Français', nl: 'Nederlands' };
 let words = {};
 
 export async function setLanguage(code) {

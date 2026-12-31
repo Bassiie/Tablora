@@ -1,3 +1,5 @@
+<img src="docs/images/logo.svg" alt="" width="96">
+
 # Tablora
 
 Self-hosted management for Android tablets, made for wall tablets that show a [Home Assistant](https://www.home-assistant.io) dashboard.
@@ -134,7 +136,7 @@ Android only accepts updates that are signed with the same key, so you create yo
 
 ```powershell
 .\scripts\create-key.ps1
-.\scripts\build.ps1 -VersionCode 1 -VersionName 0.9.6
+.\scripts\build.ps1 -VersionCode 1 -VersionName 0.9.7
 ```
 
 **Keep a copy of `android/release.jks` and `android/keystore.properties` somewhere safe, and never publish them.** Without this key you
@@ -148,7 +150,7 @@ Upload `dist/tablora.apk` in the web UI under **Updates & apps > Apps**. For eve
 cd android
 keytool -genkeypair -keystore release.jks -storetype PKCS12 -alias tablora -keyalg RSA -keysize 4096 -validity 10000
 printf 'storeFile=release.jks\nstorePassword=YOUR_PASSWORD\nkeyAlias=tablora\n' > keystore.properties
-ANDROID_HOME=~/Android/Sdk ./gradlew assembleRelease -PversionCode=1 -PversionName=0.9.6
+ANDROID_HOME=~/Android/Sdk ./gradlew assembleRelease -PversionCode=1 -PversionName=0.9.7
 ```
 
 The APK ends up in `app/build/outputs/apk/release/`. This route has not been tested yet.

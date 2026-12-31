@@ -11,7 +11,7 @@ import { EnterpriseWifi, enterpriseBody, readCertFile } from '../components/Ente
 import { Modules } from '../components/Modules.jsx';
 import { PickMany } from '../components/PickMany.jsx';
 import { OldApp } from '../components/OldApp.jsx';
-import { Check, DataTable, Dim, Field, Fields, FileButton, Form, IconAction, Note, Page, PageTitle, Row, Section, StickyBar, Submit } from '../components/ui.jsx';
+import { Check, Columns, DataTable, Dim, Field, Fields, FileButton, Form, IconAction, Note, Page, PageTitle, Row, Section, Submit } from '../components/ui.jsx';
 import { msg, size, t, when } from '../i18n.js';
 import { SECURE_KIOSK } from '../presets.js';
 import { byName, go, groupNames, newId, toast, useDb, useRoute } from '../store.js';
@@ -35,7 +35,7 @@ function useRows(start = []) {
 }
 
 function Files({ files }) {
-  const { files: library } = useDb();
+  const library = byName(useDb().files);
   const choose = (f, id) => files.change(f.key, { fileId: id, path: f.path.replace(/[^/]*$/, () => library.find((x) => x.id === id).name) });
   return (
     <>
@@ -171,16 +171,18 @@ function ProfileForm({ p, preset }) {
     <Form onSend={save} ok={t('Saved')}>
       {(busy) => (
         <Page>
-          <PageTitle>{p ? t('Edit profile') : t('New profile')}</PageTitle>
+          <PageTitle sticky note={p && t('Edit profile')} action={<Row><Button href="#/profiles">{t('Cancel')}</Button><Submit busy={busy}>{t('Save')}</Submit></Row>}>{p ? p.name : t('New profile')}</PageTitle>
           {p && <OldApp devices={devices.filter((d) => d.activeProfileIds.includes(p.id))} keys={Object.keys(p.config)} />}
-          <Section>
-            <Field label={t('Name')} name="profile-name" required defaultValue={p?.name ?? (preset ? t('Secure kiosk') : undefined)} htmlInput={{ maxLength: 60 }} />
-            <Dim small>{t('Add a module for every part that this profile takes care of. A field that you leave empty is not part of the profile: the other profiles of a tablet decide, or otherwise the default.')}</Dim>
-          </Section>
           {preset && <Note severity="info">{t('This profile locks the tablet as well as possible: kiosk mode on, no safe mode, factory reset, USB debugging, file transfer or installing apps by hand. Fill in the start page or choose the apps, and check that the tablet works before you hang it up: repairing over USB is then no longer possible.')}</Note>}
-          <Assign to={to} onChange={(patch) => setTo((x) => ({ ...x, ...patch }))} />
-          <Modules modules={modules} />
-          <StickyBar><Submit busy={busy}>{t('Save')}</Submit><Button href="#/profiles">{t('Cancel')}</Button></StickyBar>
+          <Columns first side={(
+            <>
+              <Section title={t('Profile')}><Field label={t('Name')} name="profile-name" required defaultValue={p?.name ?? (preset ? t('Secure kiosk') : undefined)} htmlInput={{ maxLength: 60 }} /></Section>
+              <Assign to={to} onChange={(patch) => setTo((x) => ({ ...x, ...patch }))} />
+            </>
+          )}>
+            <Modules modules={modules} />
+            <Dim small>{t('Add a module for every part that this profile takes care of. A field that you leave empty is not part of the profile: the other profiles of a tablet decide, or otherwise the default.')}</Dim>
+          </Columns>
         </Page>
       )}
     </Form>

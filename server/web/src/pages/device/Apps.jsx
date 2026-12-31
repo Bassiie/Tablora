@@ -3,7 +3,7 @@ import { Chip } from '@mui/material';
 import { act, run } from '../../api.js';
 import { DataTable, Dim, Row, RunButton, Section } from '../../components/ui.jsx';
 import { t } from '../../i18n.js';
-import { useDb } from '../../store.js';
+import { sortBy, useDb } from '../../store.js';
 
 export function Apps({ d }) {
   const db = useDb();
@@ -11,7 +11,7 @@ export function Apps({ d }) {
   const timer = useRef(null);
   const load = () => run(async () => {
     const { data } = await act(d.id, 'apps.list');
-    setApps(data.sort((a, b) => a.label.localeCompare(b.label)));
+    setApps(sortBy(data, (a) => a.label));
   });
   useEffect(() => {
     load();

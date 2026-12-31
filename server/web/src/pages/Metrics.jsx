@@ -4,7 +4,7 @@ import Delete from '@mui/icons-material/Delete';
 import { api, reload } from '../api.js';
 import { Check, DataTable, Dim, Field, Fields, Form, IconAction, Note, Page, PageTitle, Row, Section, Submit } from '../components/ui.jsx';
 import { t, when } from '../i18n.js';
-import { byName, go, groupNames, useDb, useRoute } from '../store.js';
+import { byLabel, byName, go, groupNames, useDb, useRoute } from '../store.js';
 
 const sourceName = ({ msg, unit }) => (unit ? `${t(msg)} (${unit})` : t(msg));
 
@@ -35,7 +35,7 @@ function MetricForm({ m }) {
             <Page>
               <Fields>
                 <Field label={t('Name')} name="metric-name" required defaultValue={m?.name} htmlInput={{ maxLength: 60 }} />
-                <Field label={t('Value')} value={source} disabled={!!m} onChange={(e) => setSource(e.target.value)} options={[...db.sources.map((s) => [s.key, sourceName(s)]), ['script', t('Output of a script')]]} help={m ? t('Create a new measurement to save another value') : undefined} />
+                <Field label={t('Value')} value={source} disabled={!!m} onChange={(e) => setSource(e.target.value)} options={byLabel([...db.sources.map((s) => [s.key, sourceName(s)]), ['script', t('Output of a script')]])} help={m ? t('Create a new measurement to save another value') : undefined} />
                 {custom && <Field label={t('Script')} value={script} disabled={!!m} onChange={(e) => setScript(e.target.value)} options={byName(db.scripts).map((s) => [s.id, s.name])} help={db.scripts.length ? t('The first line that it prints is saved: a number or a text. Everybody who may see the tablet can see it.') : t('There are no scripts yet. Make one first, under Scripts.')} />}
                 {custom && <Field label={t('Unit')} name="unit" defaultValue={m?.unit} htmlInput={{ maxLength: 12 }} />}
                 <Field label={t('Save every (minutes)')} type="number" required value={minutes} onChange={(e) => setMinutes(e.target.value)} htmlInput={{ min: 1, max: 1440 }} />

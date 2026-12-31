@@ -3,7 +3,7 @@ import { Autocomplete, Box, Button, Stack, TextField, Typography, createFilterOp
 import Delete from '@mui/icons-material/Delete';
 import { act } from '../api.js';
 import { msg, t } from '../i18n.js';
-import { useDb } from '../store.js';
+import { sortBy, useDb } from '../store.js';
 import { Dim, Field, IconAction, Note, Row, useVersion } from './ui.jsx';
 
 /** Permissions that Android asks the user for. The tablet names the ones that are not here. */
@@ -35,7 +35,7 @@ function describe(id, pkg) {
  * What is known about apps: `apps` to choose from, `about` per app of `packages` as a tablet describes it, and the tablets that are too old for this.
  * `tablets` are the ones that this form is about; if none of them can answer, another one may know the app as well.
  */
-function useApps(tablets, packages) {
+export function useApps(tablets, packages) {
   const db = useDb();
   const [names, setNames] = useState({});
   const [about, setAbout] = useState({});
@@ -69,7 +69,7 @@ function useApps(tablets, packages) {
   const without = (feature) => db.devices.filter((d) => mine(d) && d.info.versionCode && !d.info.features?.includes(feature)).map((d) => d.name);
   return {
     about, label, live: able.length > 0,
-    apps: [...known].map((p) => ({ value: p, label: label(p) })).sort((a, b) => a.label.localeCompare(b.label)),
+    apps: [...known].map((p) => ({ value: p, label: label(p) })),
     old: without('appPolicy'), without,
   };
 }
@@ -77,12 +77,12 @@ function useApps(tablets, packages) {
 const filter = createFilterOptions({ stringify: (o) => `${o.label} ${o.value}` });
 
 /** Text field with suggestions as { value, label }; anything else can be typed. `error` refuses to send the form. */
-export function Pick({ label, value, onChange, options, error = '' }) {
+export function Pick({ label, value, onChange, options, error = '', ...props }) {
   return (
     <Autocomplete freeSolo openOnFocus sx={{ flex: '1 1 260px' }} value={null} inputValue={value} onInputChange={(_, v, why) => why !== 'reset' && onChange(v)}
-      options={options} filterOptions={filter} getOptionLabel={(o) => o.value ?? o} getOptionKey={(o) => o.value ?? o}
+      options={sortBy(options, (o) => o.label)} filterOptions={filter} getOptionLabel={(o) => o.value ?? o} getOptionKey={(o) => o.value ?? o}
       renderOption={({ key, ...props }, o) => <li key={key} {...props}><Box sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>{o.label}{o.label !== o.value && <Dim small>{o.value}</Dim>}</Box></li>}
-      renderInput={(params) => <TextField {...params} label={label} inputRef={(el) => el?.setCustomValidity(error)} />} />
+      renderInput={(params) => <TextField {...params} label={label} {...props} inputRef={(el) => el?.setCustomValidity(error)} />} />
   );
 }
 

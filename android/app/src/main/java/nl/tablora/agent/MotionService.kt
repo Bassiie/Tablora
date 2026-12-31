@@ -85,7 +85,7 @@ class MotionService : Service() {
         super.onCreate()
         cameras = getSystemService(CameraManager::class.java)
         wake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "tablora:motion")
-        val note = Notification.Builder(this, "mdm").setSmallIcon(R.drawable.ic_launcher)
+        val note = Notification.Builder(this, "mdm").setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(getString(R.string.motion_active)).setOngoing(true).build()
         try {
             startForeground(2, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA)

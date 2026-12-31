@@ -88,7 +88,7 @@ export class Queue {
     if (Date.now() - q.confirmedAt < this.erasing) return true;
     delete q.confirmedAt;
     q.error = 'The tablet confirmed the factory reset, but was not erased';
-    if (!q.failed) this.notify('the factory reset did not succeed: the tablet confirmed it, but is still in use', {}, this.devices.get(id).name);
+    if (!q.failed) this.notify('the factory reset did not succeed: the tablet confirmed it, but is still in use', {}, this.devices.get(id).name, id);
     q.failed = true;
     this.store.flush();
     this.devices.emit('change', id);

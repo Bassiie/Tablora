@@ -16,7 +16,11 @@
     <string name="page_timeout">Pagina reageert niet.</string>
     <string name="page_unreachable">Pagina is niet bereikbaar (%1$s).</string>
     <string name="page_certificate">Het beveiligingscertificaat van deze pagina is ongeldig.</string>
-    <string name="page_retry">%1$s\nNieuwe poging over %2$d seconden.</string>
+    <string name="page_error_title">Deze pagina kan niet worden geopend</string>
+    <string name="page_missing">De pagina is niet gevonden (fout %1$d).</string>
+    <string name="page_server_error">De server van deze pagina heeft een probleem (fout %1$d).</string>
+    <string name="page_retry">Nieuwe poging over %1$d seconden.</string>
+    <string name="retry_now">Nu opnieuw proberen</string>
     <string name="page_loading">Pagina laden</string>
     <string name="page_forbidden">Deze website is niet toegestaan</string>
     <string name="not_set_up">Tablora is nog niet ingericht.\nVoer provision.ps1 uit op je pc.</string>

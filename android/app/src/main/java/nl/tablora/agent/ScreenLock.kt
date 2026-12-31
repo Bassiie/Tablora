@@ -96,7 +96,7 @@ object ScreenLock {
         if (!needed && shown) manager.cancel(NOTIFICATION, 1)
         if (!needed || shown) return
         val open = PendingIntent.getActivity(ctx, 0, Intent(DevicePolicyManager.ACTION_SET_NEW_PASSWORD).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE)
-        manager.notify(NOTIFICATION, 1, Notification.Builder(ctx, "mdm").setSmallIcon(R.drawable.ic_launcher).setContentTitle(ctx.getString(R.string.lock_needed))
+        manager.notify(NOTIFICATION, 1, Notification.Builder(ctx, "mdm").setSmallIcon(R.drawable.ic_notification).setContentTitle(ctx.getString(R.string.lock_needed))
             .setContentText(ctx.getString(R.string.lock_needed_tap)).setContentIntent(open).setOngoing(true).build())
     }
 

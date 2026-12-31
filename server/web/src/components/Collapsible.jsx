@@ -14,13 +14,15 @@ export function Collapsible({ title, icon: Icon, note, open: start = false, lazy
   const part = (
     <Accordion expanded={open} onChange={(_, v) => setOpen(v)} onInvalidCapture={invalid} slotProps={{ transition: { mountOnEnter: !!lazy } }}>
       <AccordionSummary expandIcon={<ExpandMore />}>
-        {Icon && <Icon sx={{ mr: 1.5, color: 'text.secondary' }} />}
-        <Typography component="span" sx={{ fontWeight: 500 }}>{title}</Typography>
-        {note && <Typography component="span" variant="body2" color="textSecondary" sx={{ ml: 1, alignSelf: 'center' }}>{note}</Typography>}
+        {Icon && <Icon sx={{ mr: 1.75, alignSelf: 'center', color: 'primary.main' }} />}
+        <Box component="span" sx={{ minWidth: 0, pr: action ? 5 : 0 }}>
+          <Typography component="span" sx={{ display: 'block', fontWeight: 600 }}>{title}</Typography>
+          {note && <Typography component="span" variant="body2" color="textSecondary" sx={{ display: 'block' }}>{note}</Typography>}
+        </Box>
       </AccordionSummary>
       <AccordionDetails><Stack spacing={2}>{children}</Stack></AccordionDetails>
     </Accordion>
   );
   // Next to the bar instead of in it, because that is a button itself.
-  return action ? <Box sx={{ position: 'relative' }}>{part}<Box sx={{ position: 'absolute', top: 8, right: 48, zIndex: 1 }}>{action}</Box></Box> : part;
+  return action ? <Box sx={{ position: 'relative' }}>{part}<Box sx={{ position: 'absolute', top: note ? 16 : 8, right: 48, zIndex: 1 }}>{action}</Box></Box> : part;
 }

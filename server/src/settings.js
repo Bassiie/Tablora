@@ -1,16 +1,18 @@
 import net from 'node:net';
+import { EVENTS } from './alerts.js';
 import { HttpError } from './errors.js';
 import { checkGroups } from './groups.js';
 import { LANGUAGES } from './i18n.js';
 import { COMMANDS } from './mqtt.js';
 import { isRange } from './network.js';
 import { isMultiTenant } from './oidc.js';
+import { sha256 } from './store.js';
 
 const DEFAULTS = {
-  language: 'en', httpsUrl: '', httpUrl: '', names: [], require2fa: false, trustProxy: false, proxies: [], httpsOnly: false,
+  language: 'en', logo: '', httpsUrl: '', httpUrl: '', names: [], require2fa: false, trustProxy: false, proxies: [], httpsOnly: false,
   mqtt: { enabled: false, host: '', port: 1883, tls: false, insecure: false, user: '', password: '', commands: Object.keys(COMMANDS) },
-  smtp: { enabled: false, host: '', port: 587, security: 'starttls', insecure: false, user: '', password: '', from: '', to: [], recovery: true },
-  webhook: { enabled: false, url: '', format: 'json', token: '', insecure: false, recovery: true },
+  smtp: { enabled: false, host: '', port: 587, security: 'starttls', insecure: false, user: '', password: '', from: '', to: [], recovery: true, skip: [] },
+  webhook: { enabled: false, url: '', format: 'json', token: '', insecure: false, recovery: true, skip: [] },
   oidc: { enabled: false, name: 'OpenID Connect', issuer: '', clientId: '', clientSecret: '', scopes: 'openid profile email', only: false, create: false, claim: 'groups', rules: [] },
   backup: { enabled: true, time: '03:30', keep: 14, passphrase: '', plain: false },
   location: { days: 30, map: false },
@@ -30,11 +32,16 @@ const mail = (v) => typeof v === 'string' && /^[^\s@<>,;"]+@[^\s@<>,;"]+$/.test(
 const origin = (scheme) => (v) => v === '' || (typeof v === 'string' && new RegExp(`^${scheme}://[^\\s'"/?#@]+$`).test(v) && URL.canParse(v));
 /** Without a name and password in it: those belong in the token, which is kept secret. */
 const webAddress = (v) => v === '' || (typeof v === 'string' && v.length <= 2000 && /^https?:\/\/[^\s]+$/i.test(v) && URL.canParse(v) && !new URL(v).username && !new URL(v).password);
+/** The kinds of alerts that are not sent. What is not in the list is, so a kind that a later version adds starts turned on. */
+const skip = [(v) => Array.isArray(v) && v.length <= EVENTS.length && v.every((x) => EVENTS.includes(x)), 'Which alerts are sent'];
+/** An image as a data URL. The browser makes it small first. No SVG, because that can contain scripts. */
+const image = (v) => v === '' || (typeof v === 'string' && v.length <= 200_000 && /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(v));
 /** For which value of the claim a new user gets which role and tablets. */
 const loginRule = (r) => r && typeof r === 'object' && Object.keys(r).length === 4 && text(200)(r.value) && r.value !== '' && typeof r.role === 'string' && bool(r.all)
   && Array.isArray(r.groups) && r.groups.length <= 200 && r.groups.every((g) => typeof g === 'string');
 const RULES = {
   language: [(v) => LANGUAGES.includes(v), 'Language'],
+  logo: [image, 'Company logo'],
   httpsUrl: [origin('https'), 'Address with https, for example https://192.168.1.10:8443'],
   httpUrl: [origin('http'), 'Address with http, for example http://192.168.1.10:8080'],
   names: [(v) => Array.isArray(v) && v.length <= 20 && v.every((x) => typeof x === 'string' && (net.isIP(x) || /^[a-z0-9]([a-z0-9.-]{0,250}[a-z0-9])?$/i.test(x))), 'Extra names'],
@@ -52,11 +59,11 @@ const RULES = {
     enabled: [bool, 'E-mail on'], host: [text(253), 'SMTP server'], port: [int(1, 65535), 'Port'],
     security: [(v) => ['tls', 'starttls', 'none'].includes(v), 'Security'], insecure: [bool, 'Certificate check'],
     user: [text(255), 'User name'], password: [text(500), 'Password'], from: [(v) => v === '' || mail(v), 'Sender'],
-    to: [(v) => Array.isArray(v) && v.length <= 20 && v.every(mail), 'Recipients'], recovery: [bool, 'Recovery messages'],
+    to: [(v) => Array.isArray(v) && v.length <= 20 && v.every(mail), 'Recipients'], recovery: [bool, 'Recovery messages'], skip,
   },
   webhook: {
     enabled: [bool, 'Webhook on'], url: [webAddress, 'Address of the webhook'], format: [(v) => ['json', 'ntfy'].includes(v), 'Format'],
-    token: [(v) => typeof v === 'string' && /^[\x21-\x7e]{0,500}$/.test(v), 'Token'], insecure: [bool, 'Certificate check'], recovery: [bool, 'Recovery messages'],
+    token: [(v) => typeof v === 'string' && /^[\x21-\x7e]{0,500}$/.test(v), 'Token'], insecure: [bool, 'Certificate check'], recovery: [bool, 'Recovery messages'], skip,
   },
   oidc: {
     enabled: [bool, 'Log in through a provider'], name: [(v) => text(40)(v) && v.trim() !== '', 'Name on the button'],
@@ -111,6 +118,12 @@ export class Settings {
   get all() {
     const s = this.store.data.system || {};
     return { ...DEFAULTS, ...s, ...Object.fromEntries(GROUPS.map((g) => [g, { ...DEFAULTS[g], ...s[g] }])), ...this.organization?.server };
+  }
+
+  /** Changes with the logo of the company, or null without one. */
+  get logoId() {
+    const { logo } = this.all;
+    return logo ? sha256(logo).slice(0, 16) : null;
   }
 
   /** Secrets never go back to the browser; only whether they are filled in. */

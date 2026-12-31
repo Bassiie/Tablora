@@ -211,7 +211,7 @@ class MdmService : Service() {
     fun foreground(projecting: Boolean = video.allowed) {
         val reporting = Locations.reporting
         val seen = listOfNotNull(if (reporting) R.string.location_active else null, if (Usage.reporting) R.string.usage_active else null)
-        val note = Notification.Builder(this, "mdm").setSmallIcon(R.drawable.ic_launcher).setContentTitle(getString(R.string.active))
+        val note = Notification.Builder(this, "mdm").setSmallIcon(R.drawable.ic_notification).setContentTitle(getString(R.string.active))
             .setContentText(seen.joinToString("\n", transform = ::getString).ifEmpty { null }).setOngoing(true).build()
         val base = ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or if (projecting) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION else 0
         // Android refuses this type without the permission, and that must never stop the service.

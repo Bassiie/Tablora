@@ -19,6 +19,9 @@ export { AGENT_PACKAGE };
 const INSTALL_TIMEOUT = 15 * 60_000; // includes the download by the tablet
 const INSTALLED_SHOWN = 10 * 60_000;
 
+/** The moment that a tablet started is calculated from whole minutes and the clock of the server, so it is never exactly the same. */
+const SAME_BOOT = 3 * 60_000;
+
 /**
  * Keeps track of tablet connections and sends commands. Events: change, described (name or info is new), removed, hello, applied, installFailed, installed, problem,
  * points (as sent by the tablet), location (one stored point: { at, lat, lon, accuracy }) and located (the stored points changed),
@@ -110,7 +113,7 @@ export class Devices extends EventEmitter {
   }
 
   view(id) {
-    const { tokenHash, key, autoPin, queue = [], clientCerts, dataUse, ...d } = this.get(id);
+    const { tokenHash, key, autoPin, queue = [], clientCerts, dataUse, boot, ...d } = this.get(id);
     const latest = this.store.latest(AGENT_PACKAGE);
     const install = this.installs.get(id);
     const { config: base, from } = this.merged(d);
@@ -214,6 +217,7 @@ export class Devices extends EventEmitter {
   onMessage(id, conn, m) {
     const d = this.store.data.devices[id];
     if (!d) return;
+    let restarted = false;
     if (m.type === 'result') {
       const p = conn.pending.get(m.id);
       if (!p) return;
@@ -232,6 +236,7 @@ export class Devices extends EventEmitter {
     } else if (m.type === 'state') {
       d.state = cleanState(m.state);
       this.syncLost(id);
+      restarted = this.restarted(d);
     } else if (m.type === 'install') {
       this.onInstall(id, m);
     } else if (m.type === 'message') {
@@ -246,6 +251,20 @@ export class Devices extends EventEmitter {
     this.touch(id);
     this.emit('change', id);
     if (m.type === 'hello') this.emit('hello', id);
+    if (restarted) this.emit('restarted', id);
+  }
+
+  /**
+   * Whether the tablet restarted since its previous report, from how many minutes it has been running. After a long time offline that can be more
+   * than before, so the moment of starting counts too: it was still running at the previous report, so a restart is always later than that.
+   */
+  restarted(d, now = Date.now()) {
+    const { uptime } = d.state;
+    if (typeof uptime !== 'number') return false;
+    const before = d.boot;
+    const at = now - uptime * 60_000;
+    d.boot = { at, uptime, seen: now };
+    return !!before && (uptime < before.uptime || (at >= before.seen && at > before.at + SAME_BOOT));
   }
 
   /**

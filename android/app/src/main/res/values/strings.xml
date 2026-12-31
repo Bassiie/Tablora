@@ -16,7 +16,11 @@
     <string name="page_timeout">The page does not respond.</string>
     <string name="page_unreachable">The page cannot be reached (%1$s).</string>
     <string name="page_certificate">The security certificate of this page is invalid.</string>
-    <string name="page_retry">%1$s\nTrying again in %2$d seconds.</string>
+    <string name="page_error_title">This page cannot be opened</string>
+    <string name="page_missing">The page was not found (error %1$d).</string>
+    <string name="page_server_error">The server of this page has a problem (error %1$d).</string>
+    <string name="page_retry">Trying again in %1$d seconds.</string>
+    <string name="retry_now">Try again now</string>
     <string name="page_loading">Loading page</string>
     <string name="page_forbidden">This website is not allowed</string>
     <string name="not_set_up">Tablora has not been set up yet.\nRun provision.ps1 on your PC.</string>

@@ -60,6 +60,7 @@ class KioskActivity : Activity() {
     private var bar: BrowserBar? = null
     private var barKind = "off"
     private var blockedScreen: View? = null
+    private var errorScreen: View? = null
     private var pageDialog: AlertDialog? = null
     /** Last page that was opened by us or from the server; its address is always allowed. Also read by a thread of the browser. */
     @Volatile private var opened = ""
@@ -67,6 +68,8 @@ class KioskActivity : Activity() {
     private var used = true
     private var shownHome: String? = null
     private var failed = false
+    /** The page that did not respond; the browser itself then still has the address of the one before. */
+    private var pending: String? = null
     private var taps = 0
     private var firstTap = 0L
     private var dialog: AlertDialog? = null
@@ -78,6 +81,7 @@ class KioskActivity : Activity() {
     /** A server that is off gives no error; without a limit the WebView waits for minutes. */
     private val timeout = Runnable {
         web?.stopLoading()
+        pending = opened
         fail(Prefs.offlineMessage.ifEmpty { getString(R.string.page_timeout) })
     }
     private val autoReload = object : Runnable {
@@ -258,7 +262,13 @@ class KioskActivity : Activity() {
         overlay.text = text
         overlay.visibility = if (text == null) View.GONE else View.VISIBLE
         overlay.bringToFront()
+        clearError()
         checklist?.bringToFront()
+    }
+
+    private fun clearError() {
+        errorScreen?.let(frame::removeView)
+        errorScreen = null
     }
 
     fun load(url: String) {
@@ -267,7 +277,9 @@ class KioskActivity : Activity() {
         main.removeCallbacks(timeout)
         main.postDelayed(timeout, Prefs.loadTimeoutSec * 1000)
         failed = false
-        if (web?.url == null) status(getString(R.string.page_loading))
+        pending = null
+        // The error stays until there really is a page, so it does not flicker with every attempt.
+        if (web?.url == null && errorScreen == null) status(getString(R.string.page_loading))
         closeMenu()
         clearBlocked()
         pageDialog?.dismiss()
@@ -286,6 +298,8 @@ class KioskActivity : Activity() {
         pageDialog?.dismiss()
         web?.let { frame.removeView(it); it.destroy() }
         web = null
+        pending = null
+        clearError()
         showBar()
     }
 
@@ -334,7 +348,7 @@ class KioskActivity : Activity() {
     }
 
     fun reload() {
-        val url = web?.url
+        val url = pending ?: web?.url
         if (url == null || url == "about:blank") goHome() else load(url)
     }
 
@@ -396,10 +410,14 @@ class KioskActivity : Activity() {
         if (web == null) goHome()
     }
 
+    private fun isHome(url: String) = url.substringBefore('#').trimEnd('/').equals(Prefs.url.substringBefore('#').trimEnd('/'), ignoreCase = true)
+
     private fun fail(text: String) {
         failed = true
         main.removeCallbacks(timeout)
-        status(getString(R.string.page_retry, text, Prefs.retrySec))
+        clearError()
+        errorScreen = ErrorScreen(this, text, Prefs.retrySec, ::reload).also { frame.addView(it, FrameLayout.LayoutParams(-1, -1)) }
+        checklist?.bringToFront()
         main.removeCallbacks(retry)
         main.postDelayed(retry, Prefs.retrySec * 1000)
     }
@@ -450,6 +468,14 @@ class KioskActivity : Activity() {
 
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
                 if (request.isForMainFrame) fail(Prefs.offlineMessage.ifEmpty { getString(R.string.page_unreachable, error.description) })
+            }
+
+            /** The server answers, but the start page is not there. Other pages show their own message, and so does one that asks to log in. */
+            override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
+                if (!request.isForMainFrame || request.method != "GET" || !isHome(request.url.toString())) return
+                val code = response.statusCode
+                if (code == 404 || code == 410) fail(Prefs.offlineMessage.ifEmpty { getString(R.string.page_missing, code) })
+                else if (code >= 500) fail(Prefs.offlineMessage.ifEmpty { getString(R.string.page_server_error, code) })
             }
 
             override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {

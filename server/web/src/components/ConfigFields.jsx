@@ -1,7 +1,7 @@
 import { memo, useCallback, useState } from 'react';
 import { Box, InputAdornment } from '@mui/material';
 import { t } from '../i18n.js';
-import { getState, profileNames, useStore } from '../store.js';
+import { byName, getState, profileNames, sortBy, useStore } from '../store.js';
 import { AndroidSettings } from './AndroidSettings.jsx';
 import { AppPermissions, AppSettings } from './AppRules.jsx';
 import { Collapsible } from './Collapsible.jsx';
@@ -64,7 +64,7 @@ const ConfigField = memo(function ConfigField({ f, text, optional, empty, origin
   const uploaded = f.key === 'requiredApps' ? [...new Set(db.releases.map((r) => r.package))].filter((p) => p !== db.agentPackage) : [];
   const def = optional ? standard(f) : '';
   const none = def ? t('Not set (default: {value})', { value: def }) : t('Not set');
-  const images = f.type === 'image' && [['', optional ? none : t('None')], ...db.images.map((x) => [x.id, x.name]), ...(text && !db.images.some((x) => x.id === text) ? [[text, text]] : [])];
+  const images = f.type === 'image' && [['', optional ? none : t('None')], ...byName(db.images).map((x) => [x.id, x.name]), ...(text && !db.images.some((x) => x.id === text) ? [[text, text]] : [])];
   const help = [f.help && t(f.help).replace(/\.$/, ''), images && !db.images.length && t('Upload an image under Updates & apps first'), uploaded.length && t('Uploaded: {names}', { names: uploaded.join(', ') }), origin && t('Set by: {names}', { names: origin }), differs && t('Differs from the profiles'), empty && t('This profile sets it to empty'), f.type === 'time' && def && t('Default: {value}', { value: def })].filter(Boolean).join('. ');
   const common = { label: t(f.label), help, name: f.key };
   const htmlInput = { int: { min: f.min, max: f.max }, monthday: { pattern: '[0-9]{2}-[0-9]{2}' }, pin: { inputMode: 'numeric', pattern: '[0-9]{4,12}' } }[f.type];
@@ -99,7 +99,7 @@ export function ModuleFields({ form, fields, tablets }) {
 export function ConfigFields({ form, base, from, tablets = NONE }) {
   const { db, language } = useStore();
   const { schema, texts, change } = form;
-  const groups = Object.entries(Object.groupBy(schema, (f) => f.group));
+  const groups = sortBy(Object.entries(Object.groupBy(schema, (f) => f.group)), ([g]) => t(g));
   const origin = (f) => {
     const sources = from?.[f.key] || [];
     return profileNames(db, Array.isArray(f.def) ? sources : sources.slice(0, 1));
