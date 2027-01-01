@@ -23,11 +23,12 @@ const kept = () => t('Set; leave empty to keep it');
 function General({ s, save }) {
   return (
     <Section title={t('General')}>
-      <Form ok={t('Saved')} onSend={(f) => save({ language: f.get('language'), require2fa: f.has('require2fa') })}>
+      <Form ok={t('Saved')} onSend={(f) => save({ language: f.get('language'), require2fa: f.has('require2fa'), requireEmail: f.has('requireEmail') })}>
         {(busy) => (
           <Page>
             <Fields><Field label={t('Language of alerts and names in Home Assistant')} name="language" defaultValue={s.language} options={Object.entries(LANGUAGES)} /></Fields>
             <Check label={t('Two-factor authentication mandatory for all users')} name="require2fa" defaultChecked={s.require2fa} />
+            <Check label={t('E-mail address required for users')} name="requireEmail" defaultChecked={s.requireEmail} help={t('For new users, and for others as soon as you change them. Everybody can still log in.')} />
             <Row><Submit busy={busy}>{t('Save')}</Submit><Button href="#/setup">{t('Open the setup again')}</Button></Row>
           </Page>
         )}

@@ -1,10 +1,11 @@
 import { useState } from 'react';
 import { Box, Button, FormControl, FormGroup, FormLabel, Link, Typography } from '@mui/material';
 import Delete from '@mui/icons-material/Delete';
+import LinkOff from '@mui/icons-material/LinkOff';
 import { api, reload } from '../api.js';
 import { ByRulesWarning, groupLabel } from '../components/GroupRules.jsx';
-import { Check, DataTable, Dim, Field, Form, IconAction, Note, Page, PageTitle, Row, Section, Submit } from '../components/ui.jsx';
-import { msg, t } from '../i18n.js';
+import { Check, Code, DataTable, Dim, Field, Form, IconAction, Note, Page, PageTitle, Row, RunButton, Section, Submit } from '../components/ui.jsx';
+import { msg, t, when } from '../i18n.js';
 import { byLabel, byName, go, groupNames, sortBy, useDb, useRoute } from '../store.js';
 
 const SHORT = { control: msg('Control'), remote: msg('Screen'), files: msg('Files'), apps: msg('Apps'), config: msg('Settings'), location: msg('Location'), usage: msg('Usage'), manage: msg('Tablet management') };
@@ -43,17 +44,50 @@ function RoleForm({ r }) {
   );
 }
 
-function UserForm({ u }) {
+/** What came of an invitation: the link, if it still has to be passed on. */
+function Invited({ made, onClose }) {
+  const { username, invitation: { link, mailed, until, error } } = made;
+  return (
+    <Note severity={error ? 'warning' : 'success'} onClose={onClose}>
+      {error && <div>{t('The invitation was not sent.')} {error}</div>}
+      {mailed ? t('The invitation for {name} was sent to {email}. The link in it works once, until {time}.', { name: username, email: mailed, time: when(until) })
+        : t('Send this link to {name}. It works once, until {time}, and is not shown again. Whoever has it can use it.', { name: username, time: when(until) })}
+      {link && <Code sx={{ mt: 1 }}>{link}</Code>}
+    </Note>
+  );
+}
+
+/** For a user who did not choose a password yet. */
+function Invitation({ u, onMade }) {
   const db = useDb();
+  const send = (how) => async () => { onMade(await api('POST', `users/${u.id}/invite`, { how })); await reload(); go('#/users'); };
+  return (
+    <Section title={t('Invitation')}>
+      <Typography>{!u.invited ? t('There is no open invitation.') : u.invited > Date.now() ? t('This user has not chosen a password yet. The link works until {time}.', { time: when(u.invited) }) : t('This user has not chosen a password yet, and the link has expired.')}</Typography>
+      <Row>
+        {db.inviting.mail && u.email && <RunButton onRun={send('mail')}>{t('Send a new invitation by e-mail')}</RunButton>}
+        <RunButton onRun={send('link')}>{t('Create a new link')}</RunButton>
+        {u.invited && <RunButton danger startIcon={<LinkOff />} ok={t('Withdrawn')} onRun={async () => { await api('DELETE', `users/${u.id}/invite`); await reload(); }}>{t('Withdraw')}</RunButton>}
+      </Row>
+    </Section>
+  );
+}
+
+function UserForm({ u, onMade }) {
+  const db = useDb();
+  const ways = [...(db.inviting.mail ? [['mail', t('The user chooses one, through an invitation by e-mail')]] : []), ['link', t('The user chooses one, through a link that you pass on')], ['password', t('I choose one now')]];
+  const [how, setHow] = useState(u ? 'password' : ways[0][0]);
   const v = u || { admin: false, permissions: ['control'], devices: 'all', groups: [] };
   const [admin, setAdmin] = useState(v.admin);
   const [all, setAll] = useState(v.devices === 'all');
   const [role, setRole] = useState(v.role || '');
   const save = async (f) => {
-    await api(u ? 'PATCH' : 'POST', u ? `users/${u.id}` : 'users', {
+    const made = await api(u ? 'PATCH' : 'POST', u ? `users/${u.id}` : 'users', {
+      email: f.get('email'), ...(how !== 'password' && { invite: how }),
       admin, ...(role ? { role } : { role: null, permissions: f.getAll('perm') }), devices: all ? 'all' : f.getAll('dev'), groups: all ? [] : f.getAll('group'),
       ...(f.get('password') && { password: f.get('password') }), ...(f.get('reset2fa') && { reset2fa: true }), ...(f.get('unlink') && { unlink: true }), ...(!u && { username: f.get('username') }),
     });
+    if (made.invitation) onMade(made);
     await reload();
     go('#/users');
   };
@@ -66,7 +100,9 @@ function UserForm({ u }) {
           <Page>
             <PageTitle>{u ? u.username : t('New user')}</PageTitle>
             {!u && <Field label={t('User name')} name="username" required autoComplete="off" htmlInput={{ autoCapitalize: 'none' }} />}
-            <Field label={u ? t('New password (empty keeps the current one)') : t('Password, at least 8 characters')} name="password" type="password" autoComplete="new-password" required={!u} htmlInput={{ minLength: 8 }} />
+            <Field label={db.inviting.required || how === 'mail' ? t('E-mail address') : t('E-mail address (optional)')} name="email" type="email" defaultValue={u?.email} required={db.inviting.required || how === 'mail'} autoComplete="off" htmlInput={{ maxLength: 254 }} />
+            {!u && <Field label={t('Password')} value={how} onChange={(e) => setHow(e.target.value)} options={ways} />}
+            {how === 'password' && <Field label={u ? t('New password (empty keeps the current one)') : t('Password, at least 8 characters')} name="password" type="password" autoComplete="new-password" required={!u} htmlInput={{ minLength: 8 }} />}
             {u?.provider && !u.hasPassword && <Note>{t('Logs in as {account} at the provider and has no password. The role and tablets follow the rules under Settings at every login. With a password, what you choose here applies.', { account: u.provider })}</Note>}
             {u?.provider && <Check name="unlink" label={t('Remove the link with {account} at the provider', { account: u.provider })} />}
             {(u?.twofa || u?.passkeys.length > 0) && <Check name="reset2fa" label={t('Turn off two-factor authentication and remove the passkeys (phone lost)')} />}
@@ -101,18 +137,20 @@ function UserForm({ u }) {
 export function Users() {
   const db = useDb();
   const [, sel] = useRoute();
+  const [made, setMade] = useState(null); // only here, until the page is left
   const u = db.users.find((x) => x.id === sel);
   const role = (id) => db.roles.find((r) => r.id === id);
-  if (sel && (u || sel === 'new')) return <UserForm key={sel} u={u} />;
+  if (sel && (u || sel === 'new')) return <Page><UserForm key={sel} u={u} onMade={setMade} />{u && u.invited !== undefined && <Invitation u={u} onMade={setMade} />}</Page>;
   const may = (x) => (x.admin ? t('Everything') : x.role ? `${role(x.role)?.name}: ${rights(x.permissions)}` : rights(x.permissions));
   const tablets = (x) => (x.admin || x.devices === 'all' ? t('All') : [x.groups?.length && t('Groups: {names}', { names: groupNames(db, x.groups) }), ...db.devices.filter((d) => x.devices.includes(d.id)).map((d) => d.name)].filter(Boolean).join(', ') || t('None'));
   return (
     <Page>
       <PageTitle action={<Button variant="contained" href="#/users/new">{t('New user')}</Button>}>{t('Users')}</PageTitle>
+      {made && <Invited made={made} onClose={() => setMade(null)} />}
       <Section>
         <DataTable head={[t('Name'), t('Permissions'), t('Tablets'), '']} rows={sortBy(db.users, (x) => x.username).map((x) => ({
           key: x.id,
-          cells: [<Link href={`#/users/${x.id}`}>{x.username}</Link>, may(x), tablets(x),
+          cells: [<><Link href={`#/users/${x.id}`}>{x.username}</Link>{x.email && <Dim small>{x.email}</Dim>}{x.invited !== undefined && <Dim small>{x.invited > Date.now() ? t('Invited') : t('Cannot log in yet: no open invitation')}</Dim>}</>, may(x), tablets(x),
             x.id !== db.me.id && <IconAction icon={Delete} danger label={t('Delete')} confirm={t('Delete this user?')} onRun={async () => { await api('DELETE', `users/${x.id}`); await reload(); }} />],
         }))} />
       </Section>

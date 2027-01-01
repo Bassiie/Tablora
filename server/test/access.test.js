@@ -234,6 +234,8 @@ test('passkeys: guessing is limited, and an administrator can remove them', asyn
 const keyFile = (text = crypto.randomBytes(32).toString('base64')) => { const f = path.join(fs.mkdtempSync(path.join(root, 'k')), 'key'); fs.writeFileSync(f, `${text}\n`); return f; };
 const SECRET = 'very-secret-smtp';
 const everything = (dir) => fs.readdirSync(dir, { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).map((f) => fs.readFileSync(path.join(f.parentPath, f.name), 'latin1')).join('');
+/** SQLite can split a text over two pages, so either half counts: a leak must not go unnoticed because of that. */
+const holds = (dir, text) => { const all = everything(dir); const half = text.length >> 1; return all.includes(text.slice(0, half)) || all.includes(text.slice(half)); };
 
 test('vault: encrypts for one place', () => {
   const v = Vault.read(keyFile());
@@ -256,7 +258,7 @@ test('vault: an existing server is encrypted, keeps working and needs the key', 
   first.auth.users[0].totp = { secret: 'TOTPSECRETTOTP', last: 0, recovery: [] };
   first.store.flush();
   await first.stop();
-  assert.ok(everything(first.dataDir).includes(SECRET) && everything(first.dataDir).includes('PRIVATE KEY'));
+  assert.ok(holds(first.dataDir, SECRET) && everything(first.dataDir).includes('PRIVATE KEY'));
   const key = keyFile();
   const backupDir = fs.mkdtempSync(path.join(root, 'b'));
   const options = { dataDir: first.dataDir, tls: true, keyFile: key, backupDir };
@@ -266,12 +268,12 @@ test('vault: an existing server is encrypted, keeps working and needs the key', 
   assert.equal(s.settings.all.smtp.password, SECRET);
   delete s.auth.users[0].totp;
   s.settings.save({ webhook: { url: 'https://x', token: 'token-of-webhook' } });
-  assert.ok(!everything(s.dataDir).includes('token-of-webhook'));
+  assert.ok(!holds(s.dataDir, 'token-of-webhook'));
 
   // A backup works on a server without the key.
   s.settings.save({ backup: { passphrase: 'long passphrase' } });
   const name = await s.backups.create();
-  assert.ok(!everything(s.dataDir).includes(SECRET), 'nothing is left behind');
+  assert.ok(!holds(s.dataDir, SECRET), 'nothing is left behind');
   const plain = await start(t, { tls: true });
   await assert.rejects(plain.backups.restore(path.join(backupDir, name), 'wrong passphrase'), /Incorrect passphrase/);
   await plain.backups.restore(path.join(backupDir, name), 'long passphrase');
@@ -282,7 +284,7 @@ test('vault: an existing server is encrypted, keeps working and needs the key', 
   // And the other way around, after which everything here is encrypted again.
   await s.backups.restore(path.join(backupDir, name), 'long passphrase');
   await s.applySettings();
-  assert.ok(!everything(s.dataDir).includes(SECRET) && !everything(s.dataDir).includes('PRIVATE KEY'));
+  assert.ok(!holds(s.dataDir, SECRET) && !everything(s.dataDir).includes('PRIVATE KEY'));
 
   // The state from before a restore stays encrypted if nobody chose a passphrase.
   s.settings.save({ backup: { passphrase: '', plain: false } });

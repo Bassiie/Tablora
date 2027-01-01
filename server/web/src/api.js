@@ -83,7 +83,11 @@ export const organization = {
   get: () => localStorage.getItem('organization') || '',
   set: (v) => (v ? localStorage.setItem('organization', v) : localStorage.removeItem('organization')),
 };
-const chosen = (url) => (/^(login|setup)\b/.test(url) ? getState().join?.id || (getState().organizations ? organization.get() : '') : '');
+const chosen = (url) => {
+  if (!/^(login|setup)\b/.test(url)) return '';
+  const { join, organizations } = getState();
+  return join ? join.id : organizations ? organization.get() : ''; // a link says for which organization it is
+};
 
 export async function api(method, url, body, headers) {
   const raw = body instanceof Blob;

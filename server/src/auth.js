@@ -5,6 +5,7 @@ import { promisify } from 'node:util';
 import { randomToken, safeEqual, sha256 } from './store.js';
 import { HttpError } from './errors.js';
 import { checkGroups } from './groups.js';
+import { isEmail } from './mail.js';
 import { Passkeys } from './passkeys.js';
 import { checkTotp, newSecret } from './totp.js';
 
@@ -165,6 +166,7 @@ export class Auth {
     const user = this.users.find((u) => u.username === username);
     if (user) {
       Object.assign(user, { password, admin: true });
+      delete user.invite;
       delete user.totp; // also the way back when the phone is lost
       delete user.passkeys;
       delete user.oidc;
@@ -211,8 +213,8 @@ export class Auth {
     return this.once(() => this.create({ username, password, admin: true, devices: 'all' }));
   }
 
-  view({ password, totp, passkeys = [], oidc, ...u }) {
-    return { ...u, hasPassword: !!password, ...(oidc && { provider: oidc.name }), permissions: permissionsOf(u, this.roles), twofa: !!totp, passkeys: [...new Set(passkeys.map((p) => p.site))] };
+  view({ password, totp, passkeys = [], oidc, invite, ...u }) {
+    return { ...u, hasPassword: !!password, ...(!password && !oidc && { invited: invite?.until || null }), ...(oidc && { provider: oidc.name }), permissions: permissionsOf(u, this.roles), twofa: !!totp, passkeys: [...new Set(passkeys.map((p) => p.site))] };
   }
 
   /**
@@ -463,10 +465,20 @@ export class Auth {
     if (!user.admin && user.devices !== 'all' && granted.includes('manage')) throw new HttpError(400, 'Managing tablets needs access to all tablets');
   }
 
-  async create(body) {
+  /** The address for an invitation; '' takes it away. `required` is a setting of the administrators. */
+  email(value, old, required) {
+    const email = String(value ?? old?.email ?? '').trim();
+    if (!email && required) throw new HttpError(400, 'Fill in the e-mail address');
+    if (email && !isEmail(email)) throw new HttpError(400, 'Invalid e-mail address');
+    if (email && this.users.some((u) => u !== old && u.email?.toLowerCase() === email.toLowerCase())) throw new HttpError(409, 'Another user already has this e-mail address');
+    return email || undefined;
+  }
+
+  /** With `invited` the user gets no password yet; see Invitations. */
+  async create(body, { invited = false, emailRequired = false } = {}) {
     const username = String(body.username || '').trim().toLowerCase();
     if (!/^[a-z0-9._-]{2,40}$/.test(username)) throw new HttpError(400, 'User name: 2 to 40 letters, digits, dots or dashes');
-    const user = { id: randomToken(9), username, admin: false, permissions: [], devices: [], groups: [], ...this.fields(body), password: await this.newPassword(body.password) };
+    const user = { id: randomToken(9), username, admin: false, permissions: [], devices: [], groups: [], ...this.fields(body), email: this.email(body.email, null, emailRequired), ...(!invited && { password: await this.newPassword(body.password) }) };
     this.checkManager(user);
     if (this.users.some((u) => u.username === username)) throw new HttpError(409, 'This user name already exists');
     this.users.push(user);
@@ -481,18 +493,21 @@ export class Auth {
   }
 
   guardLastAdmin(user) {
-    if (user.admin && this.users.filter((u) => u.admin).length === 1) throw new HttpError(409, 'At least one administrator must remain');
+    // Somebody who was invited but has no password yet cannot log in.
+    if (user.admin && !this.users.some((u) => u !== user && u.admin && u.password)) throw new HttpError(409, 'At least one administrator must remain');
   }
 
-  async update(id, body) {
+  async update(id, body, { emailRequired = false } = {}) {
     const user = this.get(id);
-    const patch = this.fields(body);
+    const patch = { ...this.fields(body), email: this.email(body.email, user, emailRequired) };
     const password = body.password ? await this.newPassword(body.password) : null;
     this.checkManager({ ...user, ...patch });
     if (patch.admin === false) this.guardLastAdmin(user);
     // Administrators must be able to log in when the provider does not work.
-    if (patch.admin && !user.password && !password) throw new HttpError(409, 'Give this user a password first. Administrators have to be able to log in without the provider');
+    if (patch.admin && !user.password && !password && !user.invite) throw new HttpError(409, 'Give this user a password first. Administrators have to be able to log in without the provider');
     if (body.unlink === true) this.unlink(user, null, password || user.password);
+    // The link went to the old address, or is not needed any more.
+    if (password || patch.email !== user.email) delete user.invite;
     Object.assign(user, patch, password && { password });
     if (body.reset2fa === true) {
       delete user.totp;

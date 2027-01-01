@@ -33,6 +33,7 @@ const Tokens = page(() => import('./pages/Tokens.jsx'), 'Tokens');
 const TwoFactor = page(() => import('./pages/TwoFactor.jsx'), 'TwoFactor');
 const Roles = page(() => import('./pages/Users.jsx'), 'Roles');
 const Users = page(() => import('./pages/Users.jsx'), 'Users');
+const Welcome = page(() => import('./pages/Welcome.jsx'), 'Welcome');
 const Workflows = page(() => import('./pages/Workflows.jsx'), 'Workflows');
 
 const PAGES = { about: About, device: Device, account: Account, compliance: Compliance, reports: Reports };
@@ -61,6 +62,7 @@ function Screen() {
   const [name] = useRoute();
   if (phase === 'loading') return <Loading height="100vh" />;
   if (phase === 'setup' || phase === 'join') return <SetupAccount />;
+  if (phase === 'welcome') return <Welcome />;
   if (phase === 'login' || !db) return <Login />;
   if (db.mustSetup2fa) return <Layout bare><TwoFactor must /></Layout>;
   if (db.setup || (db.me.admin && name === 'setup')) return <SetupSteps />;
