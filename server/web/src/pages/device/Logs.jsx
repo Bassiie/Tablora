@@ -62,7 +62,7 @@ function Security({ d }) {
     )}>
       <Shown data={data} more={more} off={t('The security log is off for this tablet. Turn it on in the settings of the tablet or a profile, under Logs of the tablet.')}>
         <DataTable top sx={{ maxHeight: 560 }} head={[t('Time'), t('Kind'), t('Event')]} rows={(data?.rows || []).map((r) => ({
-          key: r.key, cells: [when(r.at), t(KINDS[r.kind]), <Typography variant="body2" color={r.bad ? 'error' : undefined}>{t(r.msg, r.params)}</Typography>],
+          key: r.key, cells: [<Box key="t" component="span" sx={{ whiteSpace: 'nowrap' }}>{when(r.at)}</Box>, t(KINDS[r.kind]), <Typography variant="body2" color={r.bad ? 'error' : undefined}>{t(r.msg, r.params)}</Typography>],
         }))} />
       </Shown>
       <Dim small>{t('Android hands this over in parts, often only after one or two hours.')}</Dim>

@@ -135,7 +135,7 @@ object SystemUpdate {
         InstallSystemUpdateCallback.UPDATE_ERROR_UPDATE_FILE_INVALID -> "Android does not accept this update file"
         InstallSystemUpdateCallback.UPDATE_ERROR_FILE_NOT_FOUND -> "Android cannot read the update file"
         InstallSystemUpdateCallback.UPDATE_ERROR_BATTERY_LOW -> "The battery is too low. Charge the tablet and try again."
-        else -> message.ifBlank { "Android refused the update" }
+        else -> message.lineSequence().first().trim().ifBlank { "Android refused the update" } // can be a whole stack trace
     }
 
     @Synchronized
