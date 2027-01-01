@@ -9,7 +9,7 @@ import { OldApp } from '../../components/OldApp.jsx';
 import { ProfilePicker } from '../../components/ProfilePicker.jsx';
 import { Check, Dim, Field, Fields, Form, Note, Page, Row, RunButton, Section, StickyBar, Submit, useVersion } from '../../components/ui.jsx';
 import { t } from '../../i18n.js';
-import { askText, byName, go, profileNames, toast, useDb } from '../../store.js';
+import { askText, byName, go, may, profileNames, toast, useDb } from '../../store.js';
 
 function ConfigForm({ d, onSaved }) {
   const db = useDb();
@@ -82,7 +82,7 @@ function ConfigForm({ d, onSaved }) {
   );
 }
 
-/** Saved right away, like the profiles. Only for administrators, because a group can give users access. */
+/** Saved right away, like the profiles. Only for who manages groups, because a group can give users access. */
 function Groups({ d }) {
   const db = useDb();
   const [busy, start] = useRun();
@@ -95,7 +95,7 @@ function Groups({ d }) {
   );
 }
 
-const Management = ({ d, admin }) => {
+const Management = ({ d, admin, manager }) => {
   const line = (button, help) => <Row>{button}{help && <Dim small>{help}</Dim>}</Row>;
   const wipe = async () => {
     const typed = await askText(t('Everything on this tablet will be erased permanently. Type "{name}" to confirm.', { name: d.name }), { action: t('Factory reset'), danger: true });
@@ -109,13 +109,9 @@ const Management = ({ d, admin }) => {
   return (
     <Section title={t('Management')}>
       {line(<RunButton confirm={t('Clear cookies and website data on the tablet?')} ok={t('Cleared')} onRun={() => act(d.id, 'clearWebData')}>{t('Clear website data')}</RunButton>, t('You then have to log in to Home Assistant again.'))}
-      {admin && (
-        <>
-          {line(<RunButton danger confirm={t('Give up Device Owner? Kiosk mode and silent updates will stop.')} ok={t('Device Owner was given up')} onRun={() => act(d.id, 'releaseOwner')}>{t('Give up Device Owner')}</RunButton>, t('After this you can simply uninstall the app. Undoing it requires setting up again.'))}
-          {line(<RunButton danger confirm={d.queue.some((q) => q.action === 'wipe' && !q.confirmedAt) ? t('The factory reset of {name} is still waiting. If you remove the tablet now, it will not be erased anymore, unless that already happened. Remove it anyway?', { name: d.name }) : t('Remove {name} from Tablora? The app stays on the tablet.', { name: d.name })} onRun={async () => { await api('DELETE', `devices/${d.id}`); go('#/'); }}>{t('Remove tablet from Tablora')}</RunButton>)}
-          {line(<RunButton danger onRun={wipe}>{t('Factory reset')}</RunButton>, t('Erases everything on the tablet, or as soon as it connects if it is offline. Afterwards you can set it up again with a QR code.'))}
-        </>
-      )}
+      {admin && line(<RunButton danger confirm={t('Give up Device Owner? Kiosk mode and silent updates will stop.')} ok={t('Device Owner was given up')} onRun={() => act(d.id, 'releaseOwner')}>{t('Give up Device Owner')}</RunButton>, t('After this you can simply uninstall the app. Undoing it requires setting up again.'))}
+      {manager && line(<RunButton danger confirm={d.queue.some((q) => q.action === 'wipe' && !q.confirmedAt) ? t('The factory reset of {name} is still waiting. If you remove the tablet now, it will not be erased anymore, unless that already happened. Remove it anyway?', { name: d.name }) : t('Remove {name} from Tablora? The app stays on the tablet.', { name: d.name })} onRun={async () => { await api('DELETE', `devices/${d.id}`); go('#/'); }}>{t('Remove tablet from Tablora')}</RunButton>)}
+      {admin && line(<RunButton danger onRun={wipe}>{t('Factory reset')}</RunButton>, t('Erases everything on the tablet, or as soon as it connects if it is offline. Afterwards you can set it up again with a QR code.'))}
     </Section>
   );
 };
@@ -123,5 +119,5 @@ const Management = ({ d, admin }) => {
 export function Config({ d }) {
   const db = useDb();
   const [version, renew] = useVersion();
-  return <><ConfigForm key={version} d={d} onSaved={renew} /><TabletCerts d={d} />{db.me.admin && <Groups d={d} />}<Management d={d} admin={db.me.admin} /></>;
+  return <><ConfigForm key={version} d={d} onSaved={renew} /><TabletCerts d={d} />{may(db, 'manage') && <Groups d={d} />}<Management d={d} admin={db.me.admin} manager={may(db, 'manage')} /></>;
 }

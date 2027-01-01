@@ -6,7 +6,7 @@ import { isSealed, unseal } from './vault.js';
 export const DB_FILE = 'tablora.db';
 
 /** Everything with an id of its own: one table per kind, with a tablet, profile, user and so on per row, as JSON. */
-export const COLLECTIONS = ['devices', 'profiles', 'groups', 'releases', 'files', 'rollouts', 'workflows', 'areas', 'scripts', 'metrics', 'users', 'roles', 'accounts', 'tokens', 'enrollments'];
+export const COLLECTIONS = ['devices', 'profiles', 'groups', 'releases', 'files', 'updates', 'appSources', 'rollouts', 'workflows', 'areas', 'scripts', 'metrics', 'users', 'roles', 'accounts', 'tokens', 'enrollments'];
 /** The other parts, such as the settings of the server, are rows in the table "state". */
 const CONFIG = [
   ...COLLECTIONS.map((name) => `CREATE TABLE IF NOT EXISTS ${name} (id TEXT PRIMARY KEY, position INTEGER NOT NULL, data TEXT NOT NULL CHECK (json_valid(data))) WITHOUT ROWID`),
@@ -36,6 +36,20 @@ const TABLES = {
   usage_screen: {
     columns: ['device', 'day', 'app', 'seconds'],
     sql: 'device TEXT NOT NULL, day TEXT NOT NULL, app TEXT NOT NULL, seconds INTEGER NOT NULL, PRIMARY KEY (device, day, app)',
+  },
+  security_events: {
+    columns: ['device', 'at', 'id', 'tag', 'level', 'data'],
+    sql: 'device TEXT NOT NULL, at INTEGER NOT NULL, id TEXT NOT NULL, tag INTEGER NOT NULL, level INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY (device, at, id)',
+  },
+  // Added up per hour. Port 0 is a name that was looked up.
+  network_events: {
+    columns: ['device', 'hour', 'app', 'host', 'port', 'count'],
+    sql: 'device TEXT NOT NULL, hour INTEGER NOT NULL, app TEXT NOT NULL, host TEXT NOT NULL, port INTEGER NOT NULL, count INTEGER NOT NULL, PRIMARY KEY (device, hour, app, host, port)',
+  },
+  // What was already received from the logs of a tablet.
+  log_batches: {
+    columns: ['device', 'id', 'at'],
+    sql: 'device TEXT NOT NULL, id TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (device, id)',
   },
   // The value is a number or a text, so its column has no type.
   samples: {
@@ -265,9 +279,17 @@ export class Database {
     this.written = next;
   }
 
-  /** Lines of the log, the newest first. `before` is the id of a line. */
-  log({ since = 0, before = Number.MAX_SAFE_INTEGER, limit = -1 } = {}) {
-    return this.prepare('SELECT id, at, user, action, target, params FROM audit WHERE at >= ? AND id < ? ORDER BY id DESC LIMIT ?').all(since, before, limit).map(logLine);
+  /** Lines of the log, the newest first. `before` is the id of a line. `text` is somewhere in what the line is about; `user` and `action` are exact. */
+  log({ since = 0, until = Number.MAX_SAFE_INTEGER, before = Number.MAX_SAFE_INTEGER, limit = -1, user = null, action = null, text = null } = {}) {
+    return this.prepare(`SELECT id, at, user, action, target, params FROM audit WHERE at >= ? AND at <= ? AND id < ? AND (?4 IS NULL OR user = ?4) AND (?5 IS NULL OR action = ?5)
+      AND (?6 IS NULL OR instr(lower(target), lower(?6)) OR instr(lower(user), lower(?6)) OR instr(lower(coalesce(params, '')), lower(?6))) ORDER BY id DESC LIMIT ?7`)
+      .all(since, until, before, user, action, text, limit).map(logLine);
+  }
+
+  /** Who and what is in the log, to choose from. */
+  logChoices() {
+    const list = (column) => this.prepare(`SELECT DISTINCT ${column} AS x FROM audit`).all().map((r) => r.x);
+    return { users: list('user'), actions: list('action') };
   }
 
   remove(device) {

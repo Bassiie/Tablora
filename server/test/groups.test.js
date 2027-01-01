@@ -51,10 +51,10 @@ test('groups: access follows the tablets in a group right away', async () => {
   const group = async (name, devices) => (await admin.api('POST', 'groups', { name, devices })).body.id;
   const down = await group('Downstairs', [id]);
   const secret = await group('Secret', [id]);
-  const user = { password: 'password1', permissions: Object.keys(PERMISSIONS), devices: [], groups: [down] };
+  const user = { password: 'tablet-pass-1', permissions: Object.keys(PERMISSIONS).filter((p) => p !== 'manage'), devices: [], groups: [down] };
   assert.equal((await admin.api('POST', 'users', { username: 'child', ...user })).status, 200);
   assert.equal((await admin.api('POST', 'users', { username: 'other', ...user, groups: ['nope'] })).status, 400);
-  const child = await s.login('child', 'password1');
+  const child = await s.login('child', 'tablet-pass-1');
   const seen = async () => (await child.api('GET', 'overview')).body;
 
   let o = await seen();
@@ -149,8 +149,8 @@ test('groups and roles: the group decides which tablets, the role decides what i
   const { body: g } = await admin.api('POST', 'groups', { name: 'Downstairs', devices: [id] });
   assert.equal((await admin.api('POST', 'roles', { name: 'Helper', permissions: ['control'] })).status, 200);
   const role = s.store.data.roles[0].id;
-  assert.equal((await admin.api('POST', 'users', { username: 'child', password: 'password1', role, devices: [], groups: [g.id] })).status, 200);
-  const child = await s.login('child', 'password1');
+  assert.equal((await admin.api('POST', 'users', { username: 'child', password: 'tablet-pass-1', role, devices: [], groups: [g.id] })).status, 200);
+  const child = await s.login('child', 'tablet-pass-1');
   const reload = async (d) => (await child.api('POST', `devices/${d}/actions/reload`)).status;
   assert.deepEqual([await reload(id), await reload(hall)], [409, 404], 'offline, but allowed; the other tablet does not exist for this user');
   assert.equal((await child.api('PATCH', `devices/${id}`, { config: { zoom: 90 } })).status, 403);
@@ -171,9 +171,9 @@ test('groups and roles: the group decides which tablets, the role decides what i
 test('about: everybody sees the version, only administrators see more', async () => {
   const s = await start();
   const admin = await s.login('admin', 'secret123');
-  await admin.api('POST', 'users', { username: 'child', password: 'password1', permissions: [], devices: [] });
+  await admin.api('POST', 'users', { username: 'child', password: 'tablet-pass-1', permissions: [], devices: [] });
   const { version } = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url)));
-  assert.deepEqual((await (await s.login('child', 'password1')).api('GET', 'about')).body, { version });
+  assert.deepEqual((await (await s.login('child', 'tablet-pass-1')).api('GET', 'about')).body, { version });
   const { body } = await admin.api('GET', 'about');
   assert.deepEqual([body.version, body.node, typeof body.startedAt], [version, process.versions.node, 'number']);
   assert.equal((await fetch(`${s.base}/api/about`)).status, 401);
@@ -228,8 +228,8 @@ test('profiles: through a group, except some tablets', async () => {
   assert.deepEqual((await api('DELETE', `profiles/${p}`)).body.params, { names: 'Down, Hall' });
   await api('DELETE', `devices/${b}`);
   assert.deepEqual(s.devices.profile(p).except, []);
-  await api('POST', 'users', { username: 'child', password: 'password1', devices: 'all', permissions: ['config'] });
-  const seen = (await (await s.login('child', 'password1')).api('GET', 'overview')).body.profiles.find((x) => x.id === p);
+  await api('POST', 'users', { username: 'child', password: 'tablet-pass-1', devices: 'all', permissions: ['config'] });
+  const seen = (await (await s.login('child', 'tablet-pass-1')).api('GET', 'overview')).body.profiles.find((x) => x.id === p);
   assert.deepEqual([seen.groups, seen.except, seen.name], [undefined, undefined, 'Down']);
   assert.equal((await api('PATCH', 'me', { grid: { columns: ['name', 'metric:a-b'], sort: ['name', 'desc'] } })).body.grid.sort[1], 'desc');
   for (const grid of [{}, { columns: 'x', sort: null }, { columns: ['<'], sort: null }, { columns: [], sort: ['a', 'b'] }]) assert.equal((await api('PATCH', 'me', { grid })).status, 400);

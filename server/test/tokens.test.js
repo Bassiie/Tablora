@@ -11,7 +11,7 @@ import { keepTokens } from '../src/tokens.js';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tablora-tokens-'));
 test.after(() => fs.rmSync(root, { recursive: true, force: true }));
-const ALL = Object.keys(PERMISSIONS);
+const ALL = Object.keys(PERMISSIONS).filter((p) => !['manage', 'users'].includes(p)); // those are never for a token
 
 async function start(t) {
   const a = await createApp({ dataDir: fs.mkdtempSync(path.join(root, 'x')), adminPassword: 'secret123' });
@@ -40,6 +40,45 @@ async function start(t) {
   };
   return { ...a, host, sid, cookie, call, api, bearer, make, enroll };
 }
+
+test('API tokens: an alert before one ends, once per moment', async (t) => {
+  const s = await start(t);
+  const DAY = 86400_000, now = Date.now();
+  await s.make({ name: 'Long', days: 90 });
+  await s.make({ name: 'Short', days: 7 });
+  await s.make({ name: 'Forever', days: null });
+  const account = (await s.api('POST', 'accounts', { name: 'Home' })).body;
+  await s.api('POST', `accounts/${account.id}/tokens`, { name: 'Key', days: 90 });
+  const at = (days) => s.tokens.ending(now + days * DAY);
+  assert.deepEqual(at(0), [], 'a short one is not reported right after it was made');
+  assert.deepEqual(at(5.5), [{ name: 'Short', days: 2 }]);
+  assert.deepEqual(at(5.6), []);
+  assert.deepEqual(at(77), [{ name: 'Long', days: 14 }, { name: 'Home: Key', days: 14 }]);
+  assert.deepEqual(at(80), []);
+  await s.api('PATCH', `accounts/${account.id}`, { enabled: false });
+  assert.deepEqual(at(88.5), [{ name: 'Long', days: 2 }], 'not for an account that is switched off');
+  assert.deepEqual(at(91), [], 'too late');
+});
+
+test('API tokens: only from some addresses, also for a service account', async (t) => {
+  const s = await start(t);
+  const here = ['127.0.0.0/8'], elsewhere = ['10.1.2.0/24', '2001:db8::/32'];
+  for (const networks of ['x', ['x'], ['10.0.0.0/99'], Array(21).fill('10.0.0.1')]) assert.equal((await s.api('POST', 'tokens', { name: 'x', days: 1, networks })).status, 400);
+  const good = await s.make({ name: 'Good', networks: here }), bad = await s.make({ name: 'Bad', networks: elsewhere });
+  assert.deepEqual([(await good.api('GET', 'devices')).status, (await bad.api('GET', 'devices')).status], [200, 403]);
+  assert.equal(s.tokens.list.find((x) => x.name === 'Bad').usedAt, null);
+  assert.ok(s.store.log({ text: '127.0.0.1' }).some((x) => x.user === 'Bad' && /may not be used/.test(x.action)));
+  const account = (await s.api('POST', 'accounts', { name: 'Home', devices: 'all' })).body;
+  const { body: { token } } = await s.api('POST', `accounts/${account.id}/tokens`, { name: 'Key', days: 90 });
+  const ws = new WebSocket(`ws://${s.host}/api/events`, { headers: { authorization: `Bearer ${token}` } });
+  await once(ws, 'open');
+  const closed = once(ws, 'close');
+  await s.api('PATCH', `accounts/${account.id}`, { networks: elsewhere });
+  await closed;
+  assert.equal((await s.bearer(token)('GET', 'devices')).status, 403);
+  await s.api('PATCH', `accounts/${account.id}`, { networks: [] });
+  assert.equal((await s.bearer(token)('GET', 'devices')).status, 200);
+});
 
 test('API tokens: made with a recent password, shown once and stored as a hash', async (t) => {
   const s = await start(t);

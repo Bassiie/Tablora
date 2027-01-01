@@ -153,8 +153,8 @@ test('server', async (t) => {
 
   await t.test('users: permissions per part and per tablet', async () => {
     const adminCookie = cookie;
-    const mk = async (username, extra) => (await api('POST', 'users', { username, password: 'password1', ...extra })).json();
-    const as = async (username) => { cookie = ''; const r = await api('POST', 'login', { username, password: 'password1' }); assert.equal(r.status, 200); cookie = r.headers.get('set-cookie').split(';')[0]; };
+    const mk = async (username, extra) => (await api('POST', 'users', { username, password: 'tablet-pass-1', ...extra })).json();
+    const as = async (username) => { cookie = ''; const r = await api('POST', 'login', { username, password: 'tablet-pass-1' }); assert.equal(r.status, 200); cookie = r.headers.get('set-cookie').split(';')[0]; };
     const kid = await mk('child', { permissions: ['control'], devices: [id] });
     await mk('guest', { permissions: ['control', 'config', 'files', 'apps', 'remote'], devices: [] });
     assert.equal((await api('POST', 'users', { username: 'x1', password: 'short' })).status, 400);

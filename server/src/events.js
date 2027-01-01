@@ -27,7 +27,7 @@ export class Events {
 
   /** What decides the access of a user; if this changes the client has to start again. */
   access(user) {
-    return JSON.stringify([user.username, ['control', 'config', 'apps'].map((p) => this.tokens.auth.has(user, p))]);
+    return JSON.stringify([user.username, user.networks, ['control', 'config', 'apps'].map((p) => this.tokens.auth.has(user, p))]);
   }
 
   /** Only what another system needs. Never the configuration itself, because the PIN is in there. */

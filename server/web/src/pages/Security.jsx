@@ -16,10 +16,13 @@ export function browserName(agent = '') {
   return [browser, system].filter(Boolean).join(', ') || t('Unknown browser');
 }
 
-function Sessions({ list, change }) {
+/** How long a login lasts, in hours. */
+export const lasts = (hours) => (hours % 24 || hours === 24 ? t('{count} hours', { count: hours }) : t('{count} days', { count: hours / 24 }));
+
+function Sessions({ list, hours, idle, change }) {
   return (
     <Section title={t('Logged-in browsers')} action={list.length > 1 && <RunButton size="small" ok={t('All other browsers are logged out')} onRun={() => change('DELETE', 'me/sessions')}>{t('Log out all others')}</RunButton>}>
-      <Dim small>{t('A login ends after 7 days, and when the server restarts. Do you not recognize a browser? Log it out and change your password.')}</Dim>
+      <Dim small>{t('A login ends after {time}, and when the server restarts.', { time: lasts(hours) })} {idle > 0 && t('Without activity it ends after {count} minutes.', { count: idle })} {t('Do you not recognize a browser? Log it out and change your password.')}</Dim>
       <DataTable head={[t('Browser'), t('IP address'), t('Last used'), '']} rows={list.map((s) => ({
         key: s.id,
         cells: [browserName(s.agent), s.ip, s.current ? t('This browser') : when(s.seenAt), s.current ? '' : <IconAction icon={Logout} label={t('Log out')} onRun={() => change('DELETE', `me/sessions/${s.id}`)} />],
@@ -28,11 +31,12 @@ function Sessions({ list, change }) {
   );
 }
 
-function PasskeyList({ list, change, set }) {
+/** `must`: in the page where two-factor authentication has to be set up; `onAdded` then goes on. */
+export function PasskeyList({ list, change, set, must, onAdded }) {
   const [version, renew] = useVersion();
-  const add = async (f) => { set(await createPasskey(f.get('name'))); await reload(); renew(); };
+  const add = async (f) => { const made = await createPasskey(f.get('name')); set?.(made); await (onAdded || reload)(); renew(); };
   return (
-    <Section title={t('Passkeys')}>
+    <Section title={must ? t('Or use a passkey') : t('Passkeys')} sx={must && { maxWidth: 480 }}>
       <Dim small>{t('Log in with your fingerprint, face or PIN instead of your password and code. A passkey only works on the real address of this server, so a fake website cannot use it.')}</Dim>
       {list.length > 0 && (
         <DataTable head={[t('Name'), t('Address'), t('Last used'), '']} rows={list.map((p) => ({
@@ -65,7 +69,7 @@ export function Security() {
   return (
     <>
       {me.hasPassword && <PasskeyList list={s.passkeys} change={change} set={setS} />}
-      <Sessions list={s.sessions} change={change} />
+      <Sessions list={s.sessions} hours={s.hours} idle={s.idle} change={change} />
     </>
   );
 }

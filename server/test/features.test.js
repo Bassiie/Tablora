@@ -247,8 +247,8 @@ test('lost mode: reaches the tablet whenever it connects, and only administrator
   old.ws.send(JSON.stringify({ type: 'state', state: { battery: 50 } }));
   await until(() => old.got('lost').length, 'after the update');
 
-  await s.api('POST', 'users', { username: 'child', password: 'password1', devices: 'all', permissions: Object.keys(PERMISSIONS) });
-  const login = await fetch(`${s.base}/api/login`, { method: 'POST', headers: { 'X-MDM': '1', 'content-type': 'application/json' }, body: JSON.stringify({ username: 'child', password: 'password1' }) });
+  await s.api('POST', 'users', { username: 'child', password: 'tablet-pass-1', devices: 'all', permissions: Object.keys(PERMISSIONS) });
+  const login = await fetch(`${s.base}/api/login`, { method: 'POST', headers: { 'X-MDM': '1', 'content-type': 'application/json' }, body: JSON.stringify({ username: 'child', password: 'tablet-pass-1' }) });
   const headers = { 'X-MDM': '1', cookie: login.headers.get('set-cookie').split(';')[0], 'content-type': 'application/json' };
   for (const method of ['PUT', 'DELETE']) assert.equal((await fetch(`${s.base}/api/devices/${old.id}/lost`, { method, headers, body: '{}' })).status, 403);
   await s.stop();
@@ -533,7 +533,7 @@ test('several profiles on one tablet', async () => {
   const g = (await s.api('PUT', 'files?name=b.jpg', Buffer.from('b'))).body;
   const make = async (name, body) => (await s.api('POST', 'profiles', { name, config: {}, ...body })).body;
   const net = (ssid, password) => ({ ssid, security: 'wpa2', password });
-  const wifi = await make('Wifi', { wifi: [net('home', 'password-1'), net('guest', 'password-2')], files: [{ fileId: f.id, path: 'Pictures/a.jpg' }] });
+  const wifi = await make('Wifi', { wifi: [net('home', 'tablet-pass-1'), net('guest', 'tablet-pass-2')], files: [{ fileId: f.id, path: 'Pictures/a.jpg' }] });
   const kiosk = await make('Kiosk', { config: { kiosk: true, zoom: 150, keepScreenOn: false, allowedApps: ['nl.a'], pin: '4321' } });
   const extra = await make('Extra', { config: { requiredApps: ['nl.radio'], allowedApps: ['nl.b', 'nl.a'], keepScreenOn: true, zoom: 200 }, wifi: [net('home', 'password-3')], files: [{ fileId: g.id, path: 'pictures/A.jpg' }] });
   const t = await s.tablet('Hall');
@@ -547,7 +547,7 @@ test('several profiles on one tablet', async () => {
   assert.deepEqual(s.devices.view(t.id).from.zoom, [kiosk.id, extra.id]);
   await until(() => t.got('sync').at(-1)?.args.wifi.length === 2, 'sync');
   const { args } = t.got('sync').at(-1);
-  assert.deepEqual(args.wifi.map((w) => [w.ssid, w.password]).sort(), [['guest', 'password-2'], ['home', 'password-1']]);
+  assert.deepEqual(args.wifi.map((w) => [w.ssid, w.password]).sort(), [['guest', 'tablet-pass-2'], ['home', 'tablet-pass-1']]);
   assert.deepEqual(args.files.map((x) => x.id), [f.id], 'the highest profile decides who gets the path');
 
   await put([extra.id, wifi.id, kiosk.id]);
@@ -635,7 +635,7 @@ test('languages: choice per user, and every text exists in every language', asyn
     }
   };
   collect('web/src', /\b(?:t|msg)\('((?:[^'\\\n]|\\.)*)'/g);
-  collect('src', /(?:HttpError\(\d+, |\bbad\(|\bfail\(|\brefuse\(|_ONLY = |\bREFUSED = |_PASSPHRASE = |this\.notify\(|log\(req, |msg: |store\.audit\([\w.]+, |alerts\.event\()'((?:[^'\\\n]|\\.)*)'/g);
+  collect('src', /(?:HttpError\(\d+, |\bbad\(|\bfail\(|\brefuse\(|_ONLY = |\bREFUSED = |_PASSPHRASE = |this\.notify\(|log\(req, |msg: |store\.audit\([\w.]+, |alerts\.event\(|notices\.tell\([\w.]+, |this\.tell\(\w+, )'((?:[^'\\\n]|\\.)*)'/g);
   collect('src', /\bt\('((?:[^'\\\n]|\\.)*)'/g);
   for (const [, , ...texts] of Object.values(TONES)) for (const x of texts) keys.add(x);
   assert.ok(keys.size > 500);

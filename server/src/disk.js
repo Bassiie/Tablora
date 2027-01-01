@@ -21,6 +21,12 @@ function size(dir) {
   return total;
 }
 
+/**
+ * A stream to a new file, which is there as soon as this is done. `fs.createWriteStream` makes the file a bit later, so when an upload is refused right
+ * away, it could appear after it was cleaned up.
+ */
+export const writer = async (file, mode) => (await fs.promises.open(file, 'w', mode)).createWriteStream();
+
 /** The room that an organization may use, so that it cannot fill the disk of the others. `limit` gives the number of GB, or null without a limit. */
 export class Disk {
   constructor(dirs, limit = () => null) {

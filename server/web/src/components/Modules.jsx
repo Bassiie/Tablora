@@ -10,6 +10,7 @@ import Certificate from '@mui/icons-material/VerifiedUserOutlined';
 import Close from '@mui/icons-material/Close';
 import Extension from '@mui/icons-material/Extension';
 import Fact from '@mui/icons-material/FactCheck';
+import LogIcon from '@mui/icons-material/PolicyOutlined';
 import DataUsage from '@mui/icons-material/DataUsage';
 import FileIcon from '@mui/icons-material/InsertDriveFileOutlined';
 import Key from '@mui/icons-material/KeyOutlined';
@@ -39,7 +40,7 @@ import { Dim, IconAction, Page, Section } from './ui.jsx';
 /** By the English name of a module, which is a group of the schema or a list such as the wifi networks. */
 const ICONS = {
   Browser: PublicIcon, 'Browser rules': RuleIcon, Kiosk: Lock, 'Look of the menu': Palette, Apps: AppsIcon, 'App permissions and app settings': Key, Screen: LightMode,
-  'Motion and proximity': Sensors, 'Remote management': Remote, Location: Place, 'Usage and mobile data': DataUsage, Network: Lan, Tablet: TabletIcon, 'Android settings': Tune, 'Android updates': SystemUpdate,
+  'Motion and proximity': Sensors, 'Remote management': Remote, Location: Place, 'Usage and mobile data': DataUsage, 'Logs of the tablet': LogIcon, Network: Lan, Tablet: TabletIcon, 'Android settings': Tune, 'Android updates': SystemUpdate,
   'Factory reset protection': Shield, 'Texts of Android': Chat, Compliance: Fact, Alerts: Notifications, Restrictions: Block, 'Files on the tablet': FileIcon, 'Wifi networks': WifiIcon, 'Mobile networks (APN)': SimCard, Certificates: Certificate, 'Client certificates': Badge, 'Screen lock': PhoneLock, Scripts: Terminal,
 };
 const iconOf = (id) => ICONS[id] || AndroidIcon;
@@ -91,6 +92,7 @@ function Picker({ modules, onPick, onClose }) {
 
 /**
  * The parts that a profile consists of. Every module has { id, title, about: texts to find it by, count: how much is filled in, clear, content, lazy }.
+ * Without `clear` this user cannot take it out.
  * Modules with something in them are there from the start.
  */
 export function Modules({ modules: all }) {
@@ -123,7 +125,7 @@ export function Modules({ modules: all }) {
             {shown.map((m) => (
               <Box key={m.id} data-module={m.id}>
                 <Collapsible title={m.title} icon={iconOf(m.id)} lazy={m.lazy} open={!first.includes(m.id) || first.length < 3} note={m.count ? t('{count} set', { count: m.count }) : t('Nothing filled in yet')}
-                  action={<IconAction icon={Close} label={t('Remove {name}', { name: m.title })} onClick={() => remove(m)} />}>
+                  action={m.clear && <IconAction icon={Close} label={t('Remove {name}', { name: m.title })} onClick={() => remove(m)} />}>
                   {m.content}
                 </Collapsible>
               </Box>

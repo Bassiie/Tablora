@@ -3,6 +3,7 @@ import { Box, Chip, FormControl, FormGroup, FormLabel, Typography } from '@mui/m
 import Delete from '@mui/icons-material/Delete';
 import { api, confirmFirst, reload, useRun } from '../api.js';
 import { byPackage } from '../bulk.js';
+import { AppSources } from '../components/AppSources.jsx';
 import { Collapsible } from '../components/Collapsible.jsx';
 import { Check, DataTable, Dim, Field, Fields, FileButton, Form, IconAction, Page, PageTitle, Row, RunButton, Section, Submit, useVersion } from '../components/ui.jsx';
 import { msg, size, t, when } from '../i18n.js';
@@ -152,6 +153,7 @@ export function Releases() {
         {apps.length ? <DataTable head={[t('Package'), t('Version'), t('Size'), t('Uploaded'), '']} rows={apps.map((a) => ({ key: a.pkg, cells: [label(a.r, a.versions.length === 1), version(a), a.r.parts ? `${size(a.r.size)}, ${t('{count} APKs', { count: a.r.parts })}` : size(a.r.size), when(a.r.uploadedAt), <Fragment key={a.r.id}>{buttons(a.r)}</Fragment>] }))} />
           : <Dim>{t('Nothing uploaded yet.')}</Dim>}
       </Section>
+      {admin && <AppSources />}
     </Page>
   );
 }

@@ -102,6 +102,90 @@ test('sessions: a user sees the own ones and can end them', async (t) => {
   assert.deepEqual([(await phone('GET', 'overview')).status, (await s.api('GET', 'overview')).status, (await other('GET', 'overview')).status], [401, 200, 200]);
 });
 
+test('how long a login lasts, and ending it without activity', async (t) => {
+  const s = await start(t);
+  const b = s.browser();
+  await login(s.api); await login(b);
+  for (const session of [{ hours: 0 }, { hours: 721 }, { idle: 1 }, { idle: 1441 }]) assert.equal((await s.api('PATCH', 'settings', { session })).status, 400);
+  const mine = [...s.auth.sessions.values()].at(-1);
+  mine.at -= 9 * 3600_000;
+  assert.equal((await b('GET', 'overview')).status, 200);
+  await s.api('PATCH', 'settings', { session: { hours: 8 } });
+  assert.equal((await b('GET', 'overview')).status, 401, 'also for who was logged in');
+  assert.deepEqual([(await s.api('GET', 'me/security')).body.hours, (await s.api('GET', 'me/security')).body.idle], [8, 0]);
+
+  await s.api('PATCH', 'settings', { session: { idle: 15 } });
+  await login(b);
+  const now = [...s.auth.sessions.values()].at(-1);
+  now.seenAt -= 10 * 60_000;
+  const before = now.seenAt;
+  await b('GET', 'overview', undefined, { 'x-idle': '1' });
+  assert.equal(now.seenAt, before, 'what a page asks by itself is no activity');
+  await b('POST', 'me/active');
+  assert.ok(now.seenAt > before);
+  now.seenAt -= 16 * 60_000;
+  assert.equal((await b('GET', 'overview')).status, 401);
+});
+
+test('administrators only from some addresses', async (t) => {
+  const s = await start(t);
+  await login(s.api);
+  await s.auth.create({ username: 'guest', password: 'guest-pass-1', devices: 'all' });
+  assert.equal((await s.api('PATCH', 'settings', { adminNetworks: ['10.0.0.0/8'] })).body.msg, 'Your own address {address} is not in the list, so you would lock yourself out');
+  assert.equal((await s.api('PATCH', 'settings', { adminNetworks: ['127.0.0.1'] })).status, 200);
+  assert.equal((await s.api('GET', 'overview')).status, 200);
+  s.settings.save({ adminNetworks: ['10.0.0.0/8'] }); // as if this browser moved
+  assert.equal((await s.api('GET', 'overview')).body.msg, 'Administrators cannot log in from this address');
+  const b = s.browser();
+  assert.equal((await b('POST', 'login', { username: 'admin', password: 'secret123' })).status, 403);
+  assert.equal((await b('POST', 'login', { username: 'admin', password: 'wrong' })).status, 401, 'only who knows the password hears why');
+  assert.equal(b.jar.has('mdm_sid'), false);
+  assert.equal((await b('POST', 'login', { username: 'guest', password: 'guest-pass-1' })).status, 200, 'others can');
+  assert.equal((await b('GET', 'overview')).status, 200);
+  const org = (await s.organizations.add({ name: 'North', code: 'north' }, 'admin', 'x')).id;
+  s.auth.users[0].organizations = { [org]: { admin: true, permissions: [] } };
+  const other = s.browser();
+  assert.equal((await other('POST', 'login', { username: 'admin', password: 'secret123' }, { 'X-Organization': 'north' })).status, 403, 'not through another organization either');
+  assert.equal((await s.api('POST', 'logout')).status, 200);
+
+  // The way back, and a backup does not bring back an old list.
+  fs.writeFileSync(path.join(s.dataDir, 'reset.json'), JSON.stringify({ username: 'admin', password: s.auth.users[0].password }));
+  await s.auth.applyReset();
+  assert.equal((await b('POST', 'login', { username: 'admin', password: 'secret123' })).status, 200);
+  s.settings.save({ backup: { plain: true }, adminNetworks: ['10.0.0.0/8'] });
+  const file = s.backups.path(await s.backups.create());
+  s.settings.save({ adminNetworks: [] });
+  await s.backups.restore(file, '');
+  assert.deepEqual(s.settings.all.adminNetworks, []);
+});
+
+test('searching the log', async (t) => {
+  const s = await start(t);
+  await login(s.api);
+  for (let i = 0; i < 5; i++) s.store.audit('anna', 'Deleted user', `User 100% ${i}`);
+  s.store.audit('bert', 'Queued command failed: {command}', 'Hall', { command: 'reboot' });
+  const find = async (q) => (await s.api('GET', `audit?${new URLSearchParams(q)}`)).body;
+  assert.equal((await find({ user: 'anna' })).length, 5);
+  assert.equal((await find({ user: 'ann' })).length, 0);
+  assert.equal((await find({ text: '100% 3' })).length, 1, 'no wildcards');
+  assert.equal((await find({ text: 'hall', action: 'Queued command failed: {command}' })).length, 1);
+  assert.equal((await find({ text: 'REBOOT' })).length, 1, 'also what was filled in');
+  assert.equal((await find({ user: 'anna', since: Date.now() + 1000 })).length, 0);
+  assert.equal((await find({ user: 'anna', until: Date.now() + 1000 })).length, 5);
+  const [first] = await find({ user: 'anna' });
+  assert.equal((await find({ user: 'anna', before: first.id })).length, 4);
+  assert.equal((await s.api('GET', 'audit?since=x')).status, 400);
+  const { users, actions } = (await s.api('GET', 'audit/choices')).body;
+  assert.ok(users.includes('bert') && actions.includes('Deleted user'));
+  const csv = async (api) => fetch(`http://${s.host}/api/audit/csv?user=anna&language=nl`, { headers: { cookie: [...api.jar].map((x) => x.join('=')).join('; ') } });
+  const text = await (await csv(s.api)).text();
+  assert.equal(text.trim().split('\r\n').length, 6);
+  const guest = s.browser();
+  await s.auth.create({ username: 'guest', password: 'guest-pass-1' });
+  await guest('POST', 'login', { username: 'guest', password: 'guest-pass-1' });
+  assert.deepEqual([(await guest('GET', 'audit/choices')).status, (await csv(guest)).status], [403, 403]);
+});
+
 test('more actions ask who it is after ten minutes', async (t) => {
   const s = await start(t);
   await login(s.api);
@@ -163,6 +247,38 @@ test('passkeys: adding one, logging in with it and confirming an action', async 
   // Removing.
   assert.equal((await s.api('DELETE', `me/passkeys/${d.id}`)).body.passkeys.length, 3);
   assert.equal((await enter(s.browser(), d)).status, 400);
+});
+
+test('passkeys: one counts as the second factor, but not for who only knows the password', async (t) => {
+  const s = await start(t);
+  await login(s.api);
+  const d = device();
+  await add(s.api, d);
+  const key = s.browser();
+  await enter(key, d);
+  const password = s.browser();
+  await login(password);
+  assert.equal((await password('PATCH', 'settings', { require2fa: true })).status, 400, 'not with the password alone');
+  assert.equal((await key('PATCH', 'settings', { require2fa: true })).status, 200);
+  assert.ok(!(await key('GET', 'overview')).body.mustSetup2fa);
+
+  assert.equal((await password('GET', 'overview')).body.mustSetup2fa, true);
+  assert.equal((await password('GET', 'settings')).status, 403);
+  const stranger = device();
+  assert.equal((await password('POST', 'me/2fa/begin', { password: 'secret123' })).status, 403, 'no other second factor instead');
+  assert.equal((await add(password, stranger)).status, 403);
+  assert.equal((await password('DELETE', `me/passkeys/${d.id}`)).status, 403);
+  await password('POST', 'me/confirm', { secret: 'secret123' });
+  assert.equal((await password('GET', 'overview')).body.mustSetup2fa, true, 'the password proves nothing new');
+  const options = (await password('POST', 'me/confirm/options')).body;
+  assert.equal((await password('POST', 'me/confirm', { passkey: d.get(options) })).status, 200);
+  assert.ok(!(await password('GET', 'overview')).body.mustSetup2fa);
+
+  // Without any passkey left it has to be set up again, and a new passkey does that.
+  await key('DELETE', `me/passkeys/${d.id}`);
+  assert.equal((await key('GET', 'overview')).body.mustSetup2fa, true);
+  assert.equal((await add(key, stranger)).status, 200);
+  assert.ok(!(await key('GET', 'overview')).body.mustSetup2fa);
 });
 
 test('passkeys: everything that is not right is refused', async (t) => {
@@ -234,6 +350,8 @@ test('passkeys: guessing is limited, and an administrator can remove them', asyn
 const keyFile = (text = crypto.randomBytes(32).toString('base64')) => { const f = path.join(fs.mkdtempSync(path.join(root, 'k')), 'key'); fs.writeFileSync(f, `${text}\n`); return f; };
 const SECRET = 'very-secret-smtp';
 const everything = (dir) => fs.readdirSync(dir, { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).map((f) => fs.readFileSync(path.join(f.parentPath, f.name), 'latin1')).join('');
+/** SQLite can split a text over two pages, so either half counts: a leak must not go unnoticed because of that. */
+const holds = (dir, text) => { const all = everything(dir); const half = text.length >> 1; return all.includes(text.slice(0, half)) || all.includes(text.slice(half)); };
 
 test('vault: encrypts for one place', () => {
   const v = Vault.read(keyFile());
@@ -256,7 +374,7 @@ test('vault: an existing server is encrypted, keeps working and needs the key', 
   first.auth.users[0].totp = { secret: 'TOTPSECRETTOTP', last: 0, recovery: [] };
   first.store.flush();
   await first.stop();
-  assert.ok(everything(first.dataDir).includes(SECRET) && everything(first.dataDir).includes('PRIVATE KEY'));
+  assert.ok(holds(first.dataDir, SECRET) && everything(first.dataDir).includes('PRIVATE KEY'));
   const key = keyFile();
   const backupDir = fs.mkdtempSync(path.join(root, 'b'));
   const options = { dataDir: first.dataDir, tls: true, keyFile: key, backupDir };
@@ -266,12 +384,12 @@ test('vault: an existing server is encrypted, keeps working and needs the key', 
   assert.equal(s.settings.all.smtp.password, SECRET);
   delete s.auth.users[0].totp;
   s.settings.save({ webhook: { url: 'https://x', token: 'token-of-webhook' } });
-  assert.ok(!everything(s.dataDir).includes('token-of-webhook'));
+  assert.ok(!holds(s.dataDir, 'token-of-webhook'));
 
   // A backup works on a server without the key.
   s.settings.save({ backup: { passphrase: 'long passphrase' } });
   const name = await s.backups.create();
-  assert.ok(!everything(s.dataDir).includes(SECRET), 'nothing is left behind');
+  assert.ok(!holds(s.dataDir, SECRET), 'nothing is left behind');
   const plain = await start(t, { tls: true });
   await assert.rejects(plain.backups.restore(path.join(backupDir, name), 'wrong passphrase'), /Incorrect passphrase/);
   await plain.backups.restore(path.join(backupDir, name), 'long passphrase');
@@ -282,7 +400,7 @@ test('vault: an existing server is encrypted, keeps working and needs the key', 
   // And the other way around, after which everything here is encrypted again.
   await s.backups.restore(path.join(backupDir, name), 'long passphrase');
   await s.applySettings();
-  assert.ok(!everything(s.dataDir).includes(SECRET) && !everything(s.dataDir).includes('PRIVATE KEY'));
+  assert.ok(!holds(s.dataDir, SECRET) && !everything(s.dataDir).includes('PRIVATE KEY'));
 
   // The state from before a restore stays encrypted if nobody chose a passphrase.
   s.settings.save({ backup: { passphrase: '', plain: false } });

@@ -73,7 +73,7 @@ test('metrics: checked, for administrators only, and not without what they need'
   assert.equal((await api('PATCH', `metrics/${m.id}`, { source: 'battery' })).status, 400, 'the old values would mean something else');
   assert.match((await api('DELETE', `scripts/${script}`)).body.error, /Still used by these measurements: Signal/);
   assert.match((await api('DELETE', `groups/${group}`)).body.error, /Still used by these measurements: Signal/);
-  await api('POST', 'users', { username: 'child', password: 'password1', devices: 'all', permissions: ['config'] });
+  await api('POST', 'users', { username: 'child', password: 'tablet-pass-1', devices: 'all', permissions: ['config'] });
   const child = s.as('child');
   for (const [method, url] of [['POST', 'metrics'], ['PATCH', `metrics/${m.id}`], ['DELETE', `metrics/${m.id}`]]) assert.equal((await child(method, url, rule())).status, 403);
   assert.deepEqual((await child('GET', 'overview')).body.metrics, [{ id: m.id, name: 'Signal', unit: 'files', minutes: 5, kind: 'script' }]);
@@ -161,7 +161,7 @@ test('metrics: history, export, backup and only for who may see the tablet', asy
   assert.match(csv.at(-1), /^"Kitchen","Page",[\d :-]+,"'=http:\/\/ha",$/);
   assert.equal((await api('GET', 'reports/metrics')).status, 404, 'only as CSV');
 
-  await api('POST', 'users', { username: 'other', password: 'password1', devices: [], permissions: [] });
+  await api('POST', 'users', { username: 'other', password: 'tablet-pass-1', devices: [], permissions: [] });
   assert.equal((await s.as('other')('GET', `devices/${a.id}/metrics`)).status, 404);
 
   s.settings.save({ backup: { plain: true } });

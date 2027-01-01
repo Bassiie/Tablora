@@ -26,9 +26,11 @@ One server in Docker, one app on the tablets, no cloud and no accounts elsewhere
 - **Groups and several tablets at once:** assign a profile to tablets or to a group, with exceptions, and rename, install apps or send files for a whole selection. A group can also fill
   itself by rules, such as the model or the version of Android.
 - **One table of all tablets:** choose the columns, sort, filter, search and export.
+- **Inventory:** serial number, MAC address and IMEI, with a place, owner, warranty date and note, for the table, reports and the rules of groups.
 - **Apps and updates:** install, update, hide and remove apps silently. Update the app itself over the air (see [limitations](#limitations)), in stages or at a planned time, and plan the
-  updates of Android.
+  updates of Android. Or install an update file of the manufacturer on tablets yourself.
 - **App permissions and settings:** allow or refuse the permissions of apps, such as the camera, and fill in their settings from a distance, also those of OEMConfig apps.
+- **Apps from F-Droid or GitHub:** the server fetches new versions by itself, and holds them back until you release them if you like.
 - **Apps of several APKs:** upload a bundle (`.apks`, `.xapk` or `.apkm`), and every tablet gets the parts that fit.
 - **Shell scripts and Android settings:** run scripts by hand or from a profile, with the rights of the app (no root), and set the global and system settings of Android.
 - **Restrictions and network:** turn off parts of Android, and set a VPN that is always on, a proxy, allowed wifi networks and private DNS. A tablet that
@@ -43,10 +45,12 @@ One server in Docker, one app on the tablets, no cloud and no accounts elsewhere
 **Keeping an eye on things**
 
 - **Compliance, diagnostics and alerts:** rules that tablets have to follow, a log, and alerts by e-mail or webhook, such as [ntfy](https://ntfy.sh).
+- **Forward the log:** send it to a SIEM with syslog, over TLS.
 - **Authenticity:** the security hardware of a tablet proves that Android was not modified and the bootloader is locked. Without Google Play Services.
 - **Measurements:** choose which values of the tablets are saved and how often, such as the wifi signal or the output of a script, with charts and CSV.
 - **Reports:** tablets, availability and battery, apps, compliance and the log, per group and period, also as CSV.
 - **Data usage and screen time, if you want it:** per app and per day, and a monthly limit for mobile data that can send an alert or block it. Off by default.
+- **Security log and network log, if you want them:** failed unlock attempts, USB debugging and started apps, and which addresses apps use. Off by default, and only for users with permission.
 - **Lost mode:** lock a lost tablet with a message, a phone number and an alarm, or erase it.
 - **Location, if you want it:** the last position of a tablet and its history. Off by default, and only for users with permission.
 
@@ -55,9 +59,10 @@ One server in Docker, one app on the tablets, no cloud and no accounts elsewhere
 - **Workflows:** let something happen by itself, such as a message when the battery is almost empty or another profile at night.
 - **Areas:** start a workflow when a tablet enters or leaves a place, such as a building.
 - **Home Assistant:** every tablet appears by itself as a device, with the Tablora integration or through MQTT.
-- **Users:** roles and permissions per tablet or group, passkeys, two-factor authentication and encrypted backups. Log in with OpenID Connect if you like, such as Entra ID or Keycloak.
+- **Users:** roles and permissions per tablet or group, with one account for one or all organizations, also for managing tablets without the rest of the server, passkeys, two-factor authentication and encrypted backups.
+  Invite people by e-mail or with a link, so they choose their own password, and block them or give them a last day. Log in with OpenID Connect if you like, such as Entra ID or Keycloak.
 - **Service accounts and API tokens:** let other systems read and control tablets, with only the permissions that they need. They cannot log in to the web UI.
-- **Several organizations on one server:** each with its own tablets, users, settings and backups.
+- **Several organizations on one server:** each with its own tablets, users, settings and backups. One account can work in several of them.
 - **Two servers, if you like:** a second one follows the first and can take over, by hand or by itself.
 - **Languages:** English, Dutch, German, French and Spanish.
 
@@ -89,7 +94,7 @@ This downloads a ready-made image, for amd64 and arm64. To build it yourself fro
 
 Open `https://<address of the server>:8443` and accept the warning about the certificate; the server made that certificate itself. Already have a
 reverse proxy with https? Forward it to port 8080 and open that address instead.
-The setup page helps you create the administrator, choose the address and certificate, and connect Home Assistant. It asks for the setup code, which is only
+The setup page helps you create the administrator, choose the address and certificate, and connect Home Assistant. You also choose there whether the server is for one organization or for several. It asks for the setup code, which is only
 in the log of the server:
 
 ```
@@ -136,7 +141,7 @@ Android only accepts updates that are signed with the same key, so you create yo
 
 ```powershell
 .\scripts\create-key.ps1
-.\scripts\build.ps1 -VersionCode 1 -VersionName 0.9.8
+.\scripts\build.ps1 -VersionCode 1 -VersionName 0.9.9
 ```
 
 **Keep a copy of `android/release.jks` and `android/keystore.properties` somewhere safe, and never publish them.** Without this key you
@@ -150,7 +155,7 @@ Upload `dist/tablora.apk` in the web UI under **Updates & apps > Apps**. For eve
 cd android
 keytool -genkeypair -keystore release.jks -storetype PKCS12 -alias tablora -keyalg RSA -keysize 4096 -validity 10000
 printf 'storeFile=release.jks\nstorePassword=YOUR_PASSWORD\nkeyAlias=tablora\n' > keystore.properties
-ANDROID_HOME=~/Android/Sdk ./gradlew assembleRelease -PversionCode=1 -PversionName=0.9.8
+ANDROID_HOME=~/Android/Sdk ./gradlew assembleRelease -PversionCode=1 -PversionName=0.9.9
 ```
 
 The APK ends up in `app/build/outputs/apk/release/`. This route has not been tested yet.

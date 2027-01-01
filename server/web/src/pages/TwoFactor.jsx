@@ -1,12 +1,33 @@
 import { useState } from 'react';
 import { Box, Typography } from '@mui/material';
 import { api, reload } from '../api.js';
-import { Code, Dim, Field, Form, Page, RunButton, Section, Submit } from '../components/ui.jsx';
+import { Code, Dim, Field, Form, Note, Page, RunButton, Section, Submit } from '../components/ui.jsx';
 import { t } from '../i18n.js';
+import { canPasskey, usePasskey } from '../passkey.js';
 import { start } from '../session.js';
 import { useDb } from '../store.js';
+import { PasskeyList } from './Security.jsx';
 
 export const QrImage = ({ svg, alt }) => <Box component="img" alt={alt} src={`data:image/svg+xml,${encodeURIComponent(svg)}`} sx={{ width: 'min(420px, 100%)', bgcolor: '#fff', borderRadius: 1 }} />;
+
+/** Where a second factor is mandatory: whoever logged in with only the password still has to show the passkey. */
+function ShowPasskey() {
+  const show = async () => { await api('POST', 'me/confirm', { passkey: await usePasskey('me/confirm/options') }); await start(); };
+  return (
+    <Section title={t('Confirm with your passkey')} sx={{ maxWidth: 480 }}>
+      <Typography>{t('Two-factor authentication is mandatory, so a password alone is not enough. Next time you can log in with your passkey right away.')}</Typography>
+      {canPasskey() ? <Box><RunButton variant="contained" onRun={show}>{t('Use a passkey')}</RunButton></Box> : <Note severity="warning">{t('Passkeys do not work on this address. Open Tablora on the address where you made your passkey.')}</Note>}
+      <Dim small>{t('Lost the device with your passkey? An administrator can remove it under Users.')}</Dim>
+    </Section>
+  );
+}
+
+/** What is there while two-factor authentication is mandatory and not done yet. */
+export function MustTwoFactor() {
+  const { me } = useDb();
+  if (me.passkeys.length) return <ShowPasskey />;
+  return <Page><TwoFactor must />{me.hasPassword && canPasskey() && <PasskeyList must list={[]} onAdded={start} />}</Page>;
+}
 
 /** `must`: nothing else is available until this is done. */
 export function TwoFactor({ must }) {

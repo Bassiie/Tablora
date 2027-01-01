@@ -37,8 +37,8 @@ async function start(answer = () => ({ ok: true })) {
   await once(tablet, 'open');
   const admin = await login('admin', 'secret123');
   const user = async (username, permissions) => {
-    assert.equal((await admin('POST', 'users', { username, password: 'password1', permissions, devices: [id] })).status, 200);
-    return login(username, 'password1');
+    assert.equal((await admin('POST', 'users', { username, password: 'tablet-pass-1', permissions, devices: [id] })).status, 200);
+    return login(username, 'tablet-pass-1');
   };
   const stop = async () => { tablet.terminate(); a.server.close(); a.server.closeAllConnections(); await once(a.server, 'close'); };
   return { ...a, id, got, admin, user, tablet, stop };

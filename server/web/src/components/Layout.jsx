@@ -3,6 +3,7 @@ import { AppBar, Box, Button, Collapse, Drawer, IconButton, Link, List, ListItem
 import AccountCircle from '@mui/icons-material/AccountCircle';
 import Assessment from '@mui/icons-material/AssessmentOutlined';
 import Apps from '@mui/icons-material/SystemUpdateAlt';
+import Business from '@mui/icons-material/BusinessOutlined';
 import ChevronRight from '@mui/icons-material/ChevronRight';
 import ExpandLess from '@mui/icons-material/ExpandLess';
 import ExpandMore from '@mui/icons-material/ExpandMore';
@@ -15,9 +16,10 @@ import SettingsIcon from '@mui/icons-material/SettingsOutlined';
 import TabletIcon from '@mui/icons-material/TabletAndroidOutlined';
 import Translate from '@mui/icons-material/Translate';
 import { run } from '../api.js';
+import { base, server } from '../base.js';
 import { LANGUAGES, t } from '../i18n.js';
 import { chooseLanguage, logout } from '../session.js';
-import { may, useRoute, useStore } from '../store.js';
+import { may, maySet, placesOf, useRoute, useStore } from '../store.js';
 import { CompanyLogo, Logo } from './Logo.jsx';
 
 const WIDTH = 240;
@@ -69,7 +71,7 @@ const Bar = ({ children, onMenu, organization, company, crumbs = [] }) => (
           })}
         </Box>
       </Box>
-      {company && <CompanyLogo src={`/api/logo/${company}`} width={{ xs: 72, sm: 160 }} />}
+      {company && <CompanyLogo src={server(`logo/${company}`)} width={{ xs: 72, sm: 160 }} />}
       <LanguageMenu />
       {children}
     </Toolbar>
@@ -89,15 +91,26 @@ export const PlainLayout = ({ children, width }) => <Box sx={{ display: 'flex' }
 /** The menu: groups of [address, name, whether this user may see it]. */
 const menu = (db) => {
   const { admin } = db.me;
+  const manager = may(db, 'manage'), sets = maySet(db);
+  const only = (items) => items.filter(([, , show]) => show);
+  if (db.manageOnly) {
+    return [
+      ['organizations', t('Organizations'), Business, [['organizations', t('Organizations'), db.organizations !== undefined]]],
+      ['users', t('Users'), People, [['users', t('Users'), admin], ['roles', t('Roles'), admin], ['access', t('Who has access'), admin]]],
+      ['settings', t('Settings'), SettingsIcon, [['settings', t('General'), sets], ['settings/server', t('Address and certificate'), sets], ['settings/login', t('Log in through a provider'), sets], ['settings/alerts', t('Alerts'), sets], ['settings/backup', t('Backup'), sets]]],
+      ['log', t('Log'), Assessment, [['log', t('Log'), admin]]],
+      ['about', t('About Tablora'), Info, [['about', t('About Tablora'), true]]],
+    ].map(([id, label, icon, items]) => ({ id, label, icon, items: only(items) })).filter((g) => g.items.length);
+  }
   return [
-    ['tablets', t('Tablets'), TabletIcon, [['', t('All tablets'), true], ['groups', t('Groups'), admin], ['areas', t('Areas'), admin], ['add', t('Add tablet'), admin]]],
-    ['configuration', t('Configuration'), Layers, [['profiles', t('Profiles'), admin], ['scripts', t('Scripts'), admin], ['workflows', t('Workflows'), admin]]],
-    ['apps', t('Updates & apps'), Apps, [['apps', t('Apps'), may(db, 'apps')], ['rollouts', t('Staged rollouts'), admin], ['files', t('Files for profiles'), admin]]],
+    ['tablets', t('Tablets'), TabletIcon, [['', t('All tablets'), true], ['groups', t('Groups'), manager], ['areas', t('Areas'), admin], ['add', t('Add tablet'), manager]]],
+    ['configuration', t('Configuration'), Layers, [['profiles', t('Profiles'), manager], ['scripts', t('Scripts'), admin], ['workflows', t('Workflows'), admin]]],
+    ['apps', t('Updates & apps'), Apps, [['apps', t('Apps'), may(db, 'apps')], ['rollouts', t('Staged rollouts'), admin], ['updates', t('Android updates'), admin], ['files', t('Files for profiles'), admin]]],
     ['monitoring', t('Monitoring'), Assessment, [['compliance', t('Compliance'), true], ['reports', t('Reports'), true], ['metrics', t('Measurements'), admin], ['log', t('Log'), admin]]],
-    ['users', t('Users'), People, [['users', t('Users'), admin], ['roles', t('Roles'), admin], ['accounts', t('Service accounts'), admin], ['tokens', t('API tokens'), admin]]],
-    ['settings', t('Settings'), SettingsIcon, [['settings', t('General'), admin], ['settings/server', t('Address and certificate'), admin && !db.organization], ['settings/home-assistant', t('Home Assistant'), admin], ['settings/login', t('Log in through a provider'), admin], ['settings/alerts', t('Alerts'), admin], ['settings/backup', t('Backup'), admin], ['organizations', t('Organizations'), db.organizations !== undefined]]],
+    ['users', t('Users'), People, [['users', t('Users'), may(db, 'users')], ['roles', t('Roles'), admin], ['access', t('Who has access'), admin], ['accounts', t('Service accounts'), admin], ['tokens', t('API tokens'), admin]]],
+    ['settings', t('Settings'), SettingsIcon, [['settings', t('General'), sets], ['settings/server', t('Address and certificate'), sets && !db.organization], ['settings/home-assistant', t('Home Assistant'), sets], ['settings/login', t('Log in through a provider'), sets], ['settings/alerts', t('Alerts'), sets], ['settings/backup', t('Backup'), sets], ['organizations', t('Organizations'), db.organizations !== undefined]]],
     ['about', t('About Tablora'), Info, [['about', t('About Tablora'), true]]],
-  ].map(([id, label, icon, items]) => ({ id, label, icon, items: items.filter(([, , show]) => show) })).filter((g) => g.items.length);
+  ].map(([id, label, icon, items]) => ({ id, label, icon, items: only(items) })).filter((g) => g.items.length);
 };
 
 /** The menu is dark in both themes. */
@@ -168,6 +181,26 @@ function Navigation({ onClick }) {
   );
 }
 
+/** To another organization where the same account may work. Each opens at its own address. */
+function PlaceMenu() {
+  const { db } = useStore();
+  const [anchor, setAnchor] = useState(null);
+  const places = placesOf(db);
+  if (places.length < 2) return null;
+  const here = places.find((p) => p.path.toLowerCase() === (db.organization?.path || base).toLowerCase())?.name || t('Choose an organization');
+  return (
+    <>
+      <Button color="inherit" variant="text" startIcon={<Business />} aria-label={`${t('Organization')}: ${here}`} aria-haspopup="menu" aria-expanded={!!anchor} onClick={(e) => setAnchor(e.currentTarget)}
+        sx={{ '& .MuiButton-startIcon': { mr: { xs: 0, sm: 1 } } }}>
+        <Box component="span" sx={{ display: { xs: 'none', sm: 'inline' }, maxWidth: 200, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{here}</Box>
+      </Button>
+      <Menu anchorEl={anchor} open={!!anchor} onClose={() => setAnchor(null)}>
+        {places.map((p) => <MenuItem key={p.path} component="a" href={`${p.path}/`} selected={p.name === here}>{p.name}</MenuItem>)}
+      </Menu>
+    </>
+  );
+}
+
 /** The user name in the bar, with the own account and logging out. */
 function AccountMenu({ bare }) {
   const { db } = useStore();
@@ -196,6 +229,7 @@ export function Layout({ children, bare }) {
   return (
     <Box sx={{ display: 'flex' }}>
       <Bar crumbs={bare ? [] : crumbsOf(db, route)} organization={db?.organization} company={db?.logo} onMenu={bare ? undefined : () => setOpen(true)}>
+        {!bare && <PlaceMenu />}
         <AccountMenu bare={bare} />
       </Bar>
       {!bare && (

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Box, Button, FormControl, FormGroup, FormLabel, Typography } from '@mui/material';
 import { api, useRun } from '../api.js';
+import { server } from '../base.js';
 import { Check, Dim, Field, Fields, Form, Note, Page, Row, Section, Submit } from '../components/ui.jsx';
 import { msg, t, when } from '../i18n.js';
 import { ask, useDb } from '../store.js';
@@ -59,7 +60,7 @@ export function ServerPanel({ s, done, skip, label }) {
                 <Field label={t('Extra names in the certificate')} name="names" defaultValue={s.names.join(', ')} placeholder="mdm.local" help={t('Separated by commas')} />
               </Fields>
               <Dim small>{t('Your browser shows a warning until you install this certificate with the trusted root certificate authorities of your PC or phone. Tablets do not need this.')}</Dim>
-              {s.tls?.ca && <Box><Button href="/api/settings/ca.crt">{t('Download certificate')}</Button></Box>}
+              {s.tls?.ca && <Box><Button href={server('settings/ca.crt')}>{t('Download certificate')}</Button></Box>}
               {s.tls?.fingerprint && <Dim small sx={{ overflowWrap: 'anywhere' }}>{t('Fingerprint of this certificate (SHA-256): {fingerprint}', { fingerprint: s.tls.fingerprint })}</Dim>}
             </>
           )}

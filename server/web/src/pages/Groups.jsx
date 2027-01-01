@@ -43,8 +43,8 @@ export function Groups() {
   const g = db.groups.find((x) => x.id === sel);
   if (sel && (g || sel === 'new')) return <GroupForm key={sel} g={g} />;
   /** Whoever sees all tablets anyway loses nothing. */
-  const users = (x) => db.users.filter((u) => !u.admin && u.devices !== 'all' && u.groups?.includes(x.id)).map((u) => u.username).join(', ');
-  const question = (x) => (users(x)
+  const users = (x) => db.users?.filter((u) => !u.admin && u.devices !== 'all' && u.groups?.includes(x.id)).map((u) => u.username).join(', ');
+  const question = (x) => (!db.users ? t('Delete the group {name}? The tablets stay, but users lose the access that they have through it.', { name: x.name }) : users(x)
     ? t('Delete the group {name}? The tablets stay, but these users lose the access that they have through it: {users}.', { name: x.name, users: users(x) })
     : t('Delete the group {name}? The tablets stay.', { name: x.name }));
   return (
@@ -53,11 +53,11 @@ export function Groups() {
       <Typography color="textSecondary">{t('Users with access to a group get access to all tablets in it.')} {t('A profile can be assigned to a group, on the page of the profile.')}</Typography>
       <Section>
         {db.groups.length ? (
-          <DataTable head={[t('Name'), t('Tablets'), t('Profiles'), t('Users'), '']} rows={byName(db.groups).map((x) => ({
+          <DataTable head={[t('Name'), t('Tablets'), t('Profiles'), ...(db.users ? [t('Users')] : []), '']} rows={byName(db.groups).map((x) => ({
             key: x.id,
             cells: [<><Link href={`#/groups/${x.id}`}>{x.name}</Link>{x.rules && <Dim small>{t('By rules')}</Dim>}</>,
               <>{byName(db.devices.filter((d) => d.groups.includes(x.id))).map((d) => d.name).join(', ')}{x.blocked?.map((b) => <Note key={b.message} severity="warning">{t(b.msg, b.params)}</Note>)}</>,
-              db.profiles.filter((p) => p.groups.includes(x.id)).map((p) => p.name).join(', '), users(x),
+              db.profiles.filter((p) => p.groups.includes(x.id)).map((p) => p.name).join(', '), ...(db.users ? [users(x)] : []),
               <IconAction icon={Delete} danger label={t('Delete')} confirm={question(x)} onRun={async () => { await api('DELETE', `groups/${x.id}`); await reload(); }} />],
           }))} />
         ) : <Dim>{t('No groups yet.')}</Dim>}

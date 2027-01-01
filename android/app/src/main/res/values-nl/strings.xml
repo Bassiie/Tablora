@@ -6,6 +6,8 @@
     <string name="motion_active">Bewegingsdetectie is actief</string>
     <string name="location_active">Je organisatie kan zien waar deze tablet is</string>
     <string name="usage_active">Je organisatie kan zien hoe apps op deze tablet worden gebruikt</string>
+    <string name="security_active">Je organisatie kan beveiligingsgebeurtenissen op deze tablet zien, zoals ontgrendelen en gestarte apps</string>
+    <string name="network_active">Je organisatie kan zien welke adressen de apps op deze tablet gebruiken</string>
     <string name="being_watched">Een beheerder kijkt mee met dit scherm</string>
     <string name="black_screen">Een beheerder werkt op deze tablet</string>
     <string name="step_remote">Scherm op afstand: zet \"Tablora scherm op afstand\" aan</string>
@@ -29,7 +31,7 @@
     <string name="consent_title">Deze tablet wordt beheerd</string>
     <string name="consent_who">De beheerder van %1$s gaat deze tablet beheren. Ga alleen verder als je daarmee akkoord gaat.</string>
     <string name="consent_sees_title">De beheerder kan zien</string>
-    <string name="consent_sees">• De toestand van de tablet, zoals de batterij, het netwerk, de opslag en de geïnstalleerde apps\n• De pagina die in Tablora open is\n• Het scherm, het klembord en de bestanden, voor beheer op afstand\n• De locatie, als de beheerder dat aanzet of de tablet als kwijt markeert</string>
+    <string name="consent_sees">• De toestand van de tablet, zoals de batterij, het netwerk, de opslag en de geïnstalleerde apps\n• De pagina die in Tablora open is\n• Het scherm, het klembord en de bestanden, voor beheer op afstand\n• De locatie, als de beheerder dat aanzet of de tablet als kwijt markeert\n• Beveiligingsgebeurtenissen, zoals ontgrendelen en gestarte apps, en de adressen die apps en websites gebruiken, als de beheerder dat aanzet</string>
     <string name="consent_does_title">De beheerder kan</string>
     <string name="consent_does">• De tablet op afstand bedienen, vergrendelen en herstarten\n• Apps installeren, bijwerken, verbergen en verwijderen\n• Instellingen, netwerken en rechten van apps wijzigen, en scripts uitvoeren\n• De tablet wissen</string>
     <string name="consent_data">Tablora stuurt deze gegevens naar de server hierboven. Bewegingsdetectie vergelijkt de camerabeelden op de tablet zelf en verstuurt ze niet.</string>

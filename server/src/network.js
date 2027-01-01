@@ -43,6 +43,8 @@ export function isRange(text) {
   return v > 0 && rest === undefined && (bits === undefined || (/^\d{1,3}$/.test(bits) && Number(bits) <= (v === 6 ? 128 : 32)));
 }
 
+export const isRanges = (v) => Array.isArray(v) && v.length <= 20 && v.every((x) => typeof x === 'string' && isRange(x));
+
 /** Whether an address is in a list of addresses and ranges. */
 export function inRanges(address, ranges) {
   const ip = plain(address);

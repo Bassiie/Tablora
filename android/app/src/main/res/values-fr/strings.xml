@@ -6,6 +6,8 @@
     <string name="motion_active">La détection de mouvement est active</string>
     <string name="location_active">Votre organisation peut voir où se trouve cette tablette</string>
     <string name="usage_active">Votre organisation peut voir comment les applications de cette tablette sont utilisées</string>
+    <string name="security_active">Votre organisation peut voir les événements de sécurité de cette tablette, comme le déverrouillage et les applications lancées</string>
+    <string name="network_active">Votre organisation peut voir quelles adresses les applications de cette tablette utilisent</string>
     <string name="being_watched">Un administrateur regarde cet écran</string>
     <string name="black_screen">Un administrateur travaille sur cette tablette</string>
     <string name="step_remote">Écran à distance : activez « Tablora écran à distance »</string>
@@ -29,7 +31,7 @@
     <string name="consent_title">Cette tablette sera gérée</string>
     <string name="consent_who">L’administrateur de %1$s va gérer cette tablette. Ne continuez que si vous êtes d’accord.</string>
     <string name="consent_sees_title">L’administrateur peut voir</string>
-    <string name="consent_sees">• L’état de la tablette, comme la batterie, le réseau, le stockage et les applications installées\n• La page ouverte dans Tablora\n• L’écran, le presse-papiers et les fichiers, pour le contrôle à distance\n• La position, si l’administrateur l’active ou marque la tablette comme perdue</string>
+    <string name="consent_sees">• L’état de la tablette, comme la batterie, le réseau, le stockage et les applications installées\n• La page ouverte dans Tablora\n• L’écran, le presse-papiers et les fichiers, pour le contrôle à distance\n• La position, si l’administrateur l’active ou marque la tablette comme perdue\n• Les événements de sécurité, comme le déverrouillage et les applications lancées, et les adresses utilisées par les applications et les sites web, si l’administrateur l’active</string>
     <string name="consent_does_title">L’administrateur peut</string>
     <string name="consent_does">• Contrôler, verrouiller et redémarrer la tablette à distance\n• Installer, mettre à jour, masquer et supprimer des applications\n• Modifier les réglages, les réseaux et les autorisations des applications, et exécuter des scripts\n• Effacer la tablette</string>
     <string name="consent_data">Tablora envoie ces données au serveur indiqué ci-dessus. La détection de mouvement compare les images de la caméra sur la tablette elle-même et ne les envoie pas.</string>

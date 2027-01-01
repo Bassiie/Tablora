@@ -102,8 +102,8 @@ test('workflows: only harmless actions, when saving, when loading and when runni
   assert.ok(!t.seen.some((m) => ['wipe', 'releaseOwner', 'apps.uninstall'].includes(m.cmd)));
   assert.deepEqual(s.devices.get(t.id).queue || [], []);
 
-  await s.api('POST', 'users', { username: 'child', password: 'password1', devices: 'all', permissions: ['control', 'config'] });
-  const child = await s.login('child', 'password1');
+  await s.api('POST', 'users', { username: 'child', password: 'tablet-pass-1', devices: 'all', permissions: ['control', 'config'] });
+  const child = await s.login('child', 'tablet-pass-1');
   for (const [m, u] of [['POST', 'workflows'], ['PATCH', `workflows/${id}`], ['DELETE', `workflows/${id}`]]) assert.equal((await child(m, u, rule())).status, 403);
   assert.equal((await child('GET', 'overview')).body.workflows, undefined);
   await s.stop();

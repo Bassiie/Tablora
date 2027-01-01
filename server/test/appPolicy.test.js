@@ -112,7 +112,7 @@ test('app policy: values only go to the tablet and to people who may change sett
   const s = await start(t);
   const api = s.as('admin');
   const v = await s.tablet();
-  await s.auth.create({ username: 'viewer', password: 'secret123', permissions: Object.keys(PERMISSIONS).filter((p) => p !== 'config'), devices: 'all' });
+  await s.auth.create({ username: 'viewer', password: 'secret123', permissions: Object.keys(PERMISSIONS).filter((p) => !['config', 'manage'].includes(p)), devices: 'all' });
   await s.auth.create({ username: 'editor', password: 'secret123', permissions: ['config'], devices: 'all' });
   await api('PATCH', 'profiles/default', { name: 'Default', config: { appSettings: [setting(SECRET)] } });
   await api('PATCH', `devices/${v.id}`, { config: { appSettings: [setting(`${SECRET}-own`)] } });

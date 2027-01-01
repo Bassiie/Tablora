@@ -100,7 +100,8 @@ test('two-factor authentication', async () => {
   const { secret, qr } = await (await s.api('POST', 'me/2fa/begin', { password: 'secret123' })).json();
   assert.match(qr, /<svg/);
   assert.equal((await s.api('POST', 'me/2fa/finish', { code: '000000' })).status, 400);
-  const { recovery } = await (await s.api('POST', 'me/2fa/finish', { code: totp(secret, stepNow()) })).json();
+  const step = stepNow(); // once, because the next 30 seconds can begin during the test
+  const { recovery } = await (await s.api('POST', 'me/2fa/finish', { code: totp(secret, step) })).json();
   assert.equal(recovery.length, 10);
   const o = await (await s.api('GET', 'overview')).text();
   assert.ok(!o.includes(secret) && !o.includes('"recovery"') && !recovery.some((x) => o.includes(x)) && JSON.parse(o).me.twofa);
@@ -108,15 +109,15 @@ test('two-factor authentication', async () => {
   const no = await s.login();
   assert.equal(no.status, 401);
   assert.equal((await no.json()).needCode, true);
-  assert.equal((await s.login({ code: totp(secret, stepNow()) })).status, 401, 'the code of the confirmation was already used');
-  assert.equal((await s.login({ code: totp(secret, stepNow() + 1) })).status, 200);
+  assert.equal((await s.login({ code: totp(secret, step) })).status, 401, 'the code of the confirmation was already used');
+  assert.equal((await s.login({ code: totp(secret, step + 1) })).status, 200);
   assert.equal((await s.login({ code: recovery[0].toUpperCase() })).status, 200);
   assert.equal((await s.login({ code: recovery[0] })).status, 401, 'a recovery code works once');
 
   assert.equal((await s.api('PATCH', 'settings', { require2fa: true })).status, 200);
-  await s.api('POST', 'users', { username: 'child', password: 'password1', devices: 'all', permissions: ['control'] });
+  await s.api('POST', 'users', { username: 'child', password: 'tablet-pass-1', devices: 'all', permissions: ['control'] });
   const admin = s.c.cookie;
-  assert.equal((await s.login({}, 'child', 'password1')).status, 200);
+  assert.equal((await s.login({}, 'child', 'tablet-pass-1')).status, 200);
   assert.deepEqual(Object.keys(await (await s.api('GET', 'overview')).json()).sort(), ['me', 'mustSetup2fa']);
   assert.equal((await s.api('POST', 'devices/x/actions/reload')).status, 403);
   s.c.cookie = admin;
@@ -138,10 +139,10 @@ test('roles: a change applies right away, and own permissions never linger', asy
   const role = (await call('POST', 'roles', { name: ' Helpdesk ', permissions: ['control'] })).body;
   assert.equal(role.name, 'Helpdesk');
   assert.equal((await call('POST', 'roles', { name: 'helpdesk', permissions: [] })).status, 409);
-  assert.equal((await call('POST', 'users', { username: 'ann', password: 'password1', devices: 'all', role: 'nope' })).status, 404);
-  const ann = (await call('POST', 'users', { username: 'ann', password: 'password1', devices: 'all', permissions: ['config', 'apps'] })).body;
+  assert.equal((await call('POST', 'users', { username: 'ann', password: 'tablet-pass-1', devices: 'all', role: 'nope' })).status, 404);
+  const ann = (await call('POST', 'users', { username: 'ann', password: 'tablet-pass-1', devices: 'all', permissions: ['config', 'apps'] })).body;
 
-  await s.login({}, 'ann', 'password1');
+  await s.login({}, 'ann', 'tablet-pass-1');
   const user = s.c.cookie;
   const as = async (cookie, f) => { s.c.cookie = cookie; try { return await f(); } finally { s.c.cookie = admin; } };
   const may = (action, body) => as(user, async () => (await s.api('POST', `devices/${id}/actions/${action}`, body)).status);
@@ -435,8 +436,8 @@ test('webhook: JSON and ntfy, tries again, and keeps the token secret', async ()
   assert.ok(warned.length);
   for (const x of [error, warned.join(), JSON.stringify(s.store.log())]) assert.ok(!/tk_secret|pathsecret/.test(x));
 
-  await s.api('POST', 'users', { username: 'child', password: 'password1', devices: 'all', permissions: ['config'] });
-  await s.login({}, 'child', 'password1');
+  await s.api('POST', 'users', { username: 'child', password: 'tablet-pass-1', devices: 'all', permissions: ['config'] });
+  await s.login({}, 'child', 'tablet-pass-1');
   assert.equal((await s.api('POST', 'settings/testwebhook', { url })).status, 403);
   assert.equal((await set({ enabled: false })).status, 403);
   await s.stop();

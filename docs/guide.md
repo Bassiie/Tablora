@@ -74,12 +74,21 @@ forged afterwards, so recording them now is of no use.
 One server can manage tablets for several organizations, such as customers or schools, that see nothing of each other. The server as it is now is the main organization. As long
 as you do not add another one, nothing changes.
 
-**Adding one.** Go to **Settings > Organizations > New organization**. Only administrators of the main organization see this page. Fill in a name and a short name, such as `north`. You
-get a link for the first administrator of that organization, which works once and for a week. If it gets lost, make a new one there. The link does not only work from your
+**Choosing in the setup.** A new server asks whether it is for one organization or for several. With several, the address of the server has no tablets of its own: there you only manage organizations,
+users and the server, and you can add the first organizations right away, or none yet. An existing server stays as it is. Switch under **Organizations** with **Only manage the server here**, as soon as there
+are no tablets and open enrollment codes in the main organization, or switch back.
+
+**Adding one.** Go to **Settings > Organizations > New organization**. Only users who [manage the server](#managing-the-server) see this page. Fill in a name and a short name, such as `north`. You
+become its administrator with your own account, unless you turn that off. Then you get a link for the first administrator, which works once and for a week. If it gets lost, make a new one there. The link does not only work from your
 own network, unlike the first setup of the server, because whoever gets it is often somewhere else.
 
-**Logging in.** The login page now asks for the organization: the short name, or empty for the main one. The browser remembers it. An organization can also have an address of its own,
-such as `north.example.com`. That name has to lead to this server in DNS, and at that address nobody has to fill in the short name. The automatic certificate gets the name by itself;
+**Starting with a copy.** A new organization can start with the profiles, groups and roles of the main organization, or of another one of which you are an administrator. Groups come without tablets. Profiles
+take along their files, scripts, wifi passwords, PINs and certificates, and the administrators of the new organization can put those on their tablets, so leave out what they should not have. Apps are not copied: upload
+those again. Afterwards the two have nothing to do with each other: a change in one does not reach the other. The logs of both show that something was copied.
+
+**Logging in.** Every organization has its own address, such as `https://tablora.example.com/o/north/`, with its short name in it. At the address of the server the login page asks for the
+organization: the short name, or empty for the main one. It then opens that address, and the browser remembers the name. The page is the same for a name that does not exist, so nobody finds out
+which organizations there are. An organization can also have a name of its own in DNS, such as `north.example.com`. That name has to lead to this server in DNS, and at that address nobody has to fill in the short name. The automatic certificate gets the name by itself;
 your own certificate or proxy has to know it as well. Passkeys belong to an address, so give an organization its own address before its users make them.
 
 **Tablets** need nothing special. The QR code decides which organization a tablet belongs to. Every organization uploads the MDM app itself.
@@ -92,14 +101,32 @@ certificate, but cannot change anything about it.
 
 | Per organization, set by the main one | |
 | --- | --- |
-| Storage | For apps, files, measurements and backups together, 10 GB by default. When it is full, uploads and backups fail for that organization only. |
+| Storage | For apps, files, measurements and backups together, 10 GB by default. When it is full, uploads and backups fail for that organization only. At 80% and 95% there is an alert, for its administrators and for those of the server. |
+| Tablets at most | Without a limit by default. When it is reached, no tablet can be added any more. Tablets that are there already stay, also after lowering the number or restoring a backup. |
+| Last day | None by default. After that day the organization is [suspended](#several-organizations-on-one-server) by itself, and nothing is deleted. Its administrators and those of the server get an alert 30 days, 7 days and 1 day before. To open it again, first choose a later date. |
 | Network of the server | Off by default: MQTT, e-mail, webhooks and login providers only work with addresses on the internet. Otherwise an administrator of an organization could look around in your network. Turn it on for an organization that uses, for example, your MQTT broker. The [integration for Home Assistant](#home-assistant) does not need this, because Home Assistant connects to Tablora. |
 
 On the same MQTT broker, another organization uses topics that start with `tablora-<id>/` instead of `tablora/`. Give each its own user on the broker with only those topics, because
 the broker decides who may read what. The topics for discovery by Home Assistant (`homeassistant/`) are shared.
 
-**What the main administrators see:** the number of tablets and users, the storage in use and when the last backup was made. There is no button to log in with another organization.
+**What the administrators of the server see:** the number of tablets and users, the storage in use and when the last backup was made. They can give themselves access, and then the log of the organization shows that.
 But whoever manages the computer itself can always reach everything on it, so an organization has to trust you. The log of an organization shows when it was suspended or opened.
+
+**One account for several organizations.** A user of the main organization can also work in others, with the same password, passkeys and two-factor authentication. Open the user under
+**Users** and choose per organization: no access, administrator, a role, or separate permissions. Those always count for all tablets of that organization, because the server does not show you what is
+in it. For somebody who takes care of the tablets everywhere, choose *Manage tablets, profiles and groups*. The log of the organization shows who gave, changed or took away access, and its
+administrators see these users at the bottom of their own page **Users**, with `(server)` behind the name. An organization can do without users of its own. Access that you took away does not
+come back with an older backup.
+
+Such a user logs in at the address of the server, or of an organization with access, and switches with the menu at the top right. Every organization can be open in its own tab. If an organization
+has a user of its own with the same name, that one goes first at its address; then log in at the address of the server. The same goes for logging in through the provider of the server. A browser
+remembers one login per address of the server, so logging in with a user of an organization ends the login of the other account there. At a name of its own in DNS the menu is not there.
+
+**All organizations at once:** with *All organizations, future ones included* you do not have to add somebody again for every new location. What you choose for one organization goes first, so you can
+make an exception, also *No access*.
+
+**Roles in every organization:** a role that you make under **Users > Roles** of the main organization can be given in the others too. Changing it then counts everywhere right away, so only who manages
+the server can change a role that is used like that. The logs of the organizations show it, and an older backup does not change it back.
 
 **Suspending** closes an organization completely, and nothing is deleted. Nobody can log in, tablets lose their connection and keep their last settings. **Removing** deletes everything
 after you type the name. A last backup is made first, unless you turn that off. That is needed if the organization never chose a passphrase, or if its database is damaged.
@@ -112,6 +139,12 @@ main organization does **not** contain the others, and restoring it leaves the o
    if the address and the certificate are the same, and the certificate is in the backup of the main organization.
 
 A backup cannot be restored in an organization if another one on the same server has a tablet that is in it. Delete the tablet there first.
+
+### Managing the server
+
+The settings and backups of the main organization are also those of the server, and whoever has them can reach every account. So that is a right of its own: **Manages the server**, for
+administrators of the main organization. Without it an administrator there manages the tablets and ordinary users, but not the settings, backups, other organizations, or the accounts of users
+who have more access. Administrators from before version 0.9.9 keep this right; take it away from who does not need it. At least one user always has it.
 
 **Forgot the password** of an organization: `docker compose exec tablora node src/reset.js --organization north`, then restart.
 
@@ -165,7 +198,7 @@ server fails suddenly, you lose what was changed in the last moment, normally le
 
 **Taking over by hand**
 
-- Open the page of the standby server, log in as an administrator of the main organization and choose **Take over**. Somebody who can only log in through a provider or with a passkey uses the command.
+- Open the page of the standby server, log in as somebody who [manages the server](#managing-the-server) and choose **Take over**. Somebody who can only log in through a provider or with a passkey uses the command.
 - Or on that server: `docker compose exec tablora node src/takeover.js`. With `--status` it only shows how it is doing.
 
 If the active server can be reached, it hands over the last changes and stops. Nothing is lost, and it becomes the standby server. That is also the way for maintenance. If it cannot be reached, first make sure that
@@ -208,8 +241,40 @@ Rollouts and workflows go on where they were. An alert can be sent twice.
 - A profile consists of **modules**, such as Browser, Kiosk or Wifi networks. A new profile is empty: choose **Add module** for every part that it
   has to take care of. You can search there for a module or for a single setting. A field that you leave empty is not part of the profile, so the other
   profiles of the tablet decide, or otherwise the default. A module in which nothing is filled in is not kept when you save.
-- **Users** get permissions per part (control, screen, files, apps, settings, location, usage) and per tablet. Only administrators manage users,
-  profiles, new tablets, rollouts and uploads, and only they can erase a tablet.
+- **Users** get permissions per part (control, screen, files, apps, settings, location, usage, tablet management, user management) and per tablet. Only administrators manage
+  rollouts, scripts and uploads, and only they can erase a tablet.
+- **Tablet management** is for somebody who takes care of the tablets, but not of the server. It is the permission *Manage tablets, profiles and groups*: adding tablets with a QR code and
+  removing them from Tablora, making and assigning profiles, and deciding which tablets are in a group. Controlling the screen or installing apps are separate permissions.
+  - It needs access to all tablets, because profiles and groups reach all of them. It includes changing settings and the PIN. Through groups it also affects which tablets other users can see.
+  - It does not include users (see below), the settings of the server, backups, the log, workflows, uploads, lost mode and the factory reset. In a profile, such a user sees which scripts run but cannot
+    change that. A profile can let a tablet erase itself after too many wrong lock codes, and this user can set that too.
+  - API tokens and service accounts never get it, also not through a role.
+- **User management** is for a helpdesk, for example. It is the permission *Manage users*: making, changing, blocking and deleting users, and helping somebody who cannot log in any more.
+  - It only reaches ordinary users with at most the same permissions and tablets. Administrators, others with this permission and users who work in other organizations are not in the list.
+  - Somebody can give at most what they have, and not this permission itself. Roles, service accounts, API tokens and the log stay with the administrators.
+  - Changing the permissions of somebody who manages users also changes whom they can reach, right away. API tokens and service accounts never get it.
+- **New users** are always made by an administrator or somebody with user management, under **Users > New user**; nobody can sign up. The only exception is *Create users automatically* for a [login provider](#logging-in-through-a-provider),
+  which is off by default. You choose how the user gets a password:
+  - *An invitation by e-mail.* This needs the mail server under **Settings > Alerts**. If sending fails, you see the link and can pass it on yourself.
+  - *A link that you pass on.* This works without a mail server. Use a way that only this person can read.
+  - *You choose one now.*
+  - A link works once, for 3 days. Until the user has chosen a password, nobody can log in with that account. On the page of the user you can make a new link, which ends the old one, or withdraw it.
+    Another e-mail address also ends it. After restoring a backup no link from before works, so make new ones.
+- **Blocking a user:** on the page of the user, with **Blocked**. It works right away in every browser and organization, and keeps the permissions for later. With **Last day of access** it happens
+  by itself after that day. You cannot block yourself, and one administrator without a last day always remains. An older backup does not undo it.
+- **A new password:** on the page of a user you can make a link with which the user chooses a new password, sent by e-mail or passed on by you. It works once, for a day, and the old password keeps
+  working until then. Two-factor authentication stays on. On the same page you see when somebody logged in last, and **Log out everywhere** ends all logins, for example after losing a laptop.
+- **Forgot password** on the login page is off by default. Turn it on under **Settings > General**; it needs the mail server and the address of this server. The link works for an hour. The page never says
+  whether an account exists. Whoever can read the mailbox of a user can choose a new password this way, so combine it with two-factor authentication, which is still asked.
+- **Messages about the account:** with a mail server, users with an e-mail address get a message when their password or address changes, two-factor authentication is turned on or off, a passkey is added
+  or removed, or an account at the provider is added. After a change of the address it goes to the old one. They also get one when somebody logs in with their account in a browser that was not used for it
+  before. Another address of the server, or a browser that deleted its cookies, counts as a new one. Logging in through a provider does not give this message, because the provider watches that itself.
+- **Passwords** have at least 8 characters. Those that many people use, or that are mostly the user name, are refused when somebody chooses a new one. Existing passwords keep working.
+- **Who has access:** under **Users > Who has access**, administrators see all users, service accounts and API tokens, with their permissions, tablets, second factor and when they were used last. It can be
+  downloaded as CSV. Who manages the server also sees in which organizations those users work, but not which users other organizations have themselves.
+- **Accounts that nobody uses:** after 90 days without use there is an alert about a user, service account or API token, once until it is used again. The number of days is under **Settings > General > Logins**; 0
+  turns it off. Nothing is blocked by itself. A user from before this was kept only counts after the next login.
+- **E-mail address:** optional for every user. Under **Settings > General** you can require it, for new users and for others as soon as you change them. Users without one can still log in.
 - A **role** is a named set of permissions for several users, made under Users > Roles. A user has a role or own permissions, not both. Changing a
   role applies right away to everyone who has it. [Service accounts](#service-accounts) can have a role too. Which tablets a user may see is still chosen per user.
 - **Assigning a profile:** on the page of the profile, under **Assigned to**, choose tablets, groups, or both. With **Except these tablets** you leave out
@@ -222,7 +287,7 @@ Rollouts and workflows go on where they were. An alert can be sent twice.
   standard settings then apply, and it keeps a PIN. The default profile does not come back by itself, and a new profile with that name is an ordinary one.
 - **Groups** bring tablets together, for example per floor. A tablet can be in several. Under Tablets you can filter by group and then select
   everything that is shown. A user can get access to a group instead of separate tablets: access then follows the tablets that are put
-  into the group or taken out of it, right away. That is why only administrators change groups. Settings come
+  into the group or taken out of it, right away. That is why only administrators and users with *tablet management* change groups. Settings come
   from profiles, which can be assigned to a group. A group can also [fill itself](#groups-that-fill-themselves).
 - **Confirming:** ten minutes after logging in, the server asks for your password again (or a code from your authenticator app, or your passkey) for erasing a tablet,
   scripts, workflows, profiles, uploading apps, enrollment codes, moving a tablet, backups, users, [service accounts](#service-accounts), [API tokens](#api-for-other-systems) and the settings of the server. So an open browser is not enough to do the most harm.
@@ -232,8 +297,17 @@ Rollouts and workflows go on where they were. An alert can be sent twice.
   and code. A passkey belongs to the address of the server, so a fake website cannot use it. Browsers only allow this on https with a name and a certificate that they trust, not on
   an IP address. The password keeps working. If the address changes, add a new passkey.
 - **Logged-in browsers** are on the same page, with the place and time of their last use. Log out one of them, or all others. A login ends after 7 days.
+- **How long a login lasts** can be set under **Settings > General > Logins**, from 8 hours to 30 days, also for who is logged in already. There you can also let it end without activity, after 15 minutes for example.
+  A page that is only open does not count as activity. For a user of the server who works in other organizations the settings of the main one count.
+- **Administrators only from some addresses:** on the same page you can fill in addresses or ranges, such as `192.168.1.0/24`. From elsewhere an administrator cannot log in, and a login that was taken along
+  stops working. Other users are not limited. You cannot leave out the address that you are on. Behind a proxy this needs the setting for the [proxy](#server), because otherwise everybody has the
+  address of the proxy. Locked out because the network changed? [Resetting the password](#server) on the server also empties this list. Restoring a backup keeps the list of now. The page of a
+  standby server to take over does not look at it.
 - **Users with permission to change settings** see the contents of the profiles on their own tablets only, and can assign only those.
-- The **log** shows who did what. It is kept for a year, unless you choose another number of days under **Settings > General**. **Two-factor authentication** is turned on under your user name at the top of the page, **Account**, and can be made mandatory under Settings.
+- The **log** shows who did what. Search it by person, action, text and period, and download what you found as CSV. It is kept for a year, unless you choose another number of days under **Settings > General**. **Two-factor authentication** is turned on under your user name at the top of the page, **Account**, and can be made mandatory under Settings.
+- **Mandatory two-factor authentication** also accepts a passkey instead of the code. Somebody who has a passkey and logs in with just the password has to show the passkey as well. So a user with only a passkey needs
+  it on an address where it works; an administrator can remove a passkey that got lost. With several organizations, who manages the server can also make it mandatory in all of them, with *Also mandatory in all
+  other organizations* under **Settings > General** of the main one. Their administrators cannot turn that off.
 - **Company logo:** choose an image under **Settings > General**. It is shown at the top of every page and on the login page, so also to people who have not logged in.
   Each organization has its own. If its users log in at the address of the server, the login page shows the logo of the main organization.
 - **Languages:** English, Dutch, German, French and Spanish, chosen per user at the top of the page. The language of alerts and of
@@ -245,8 +319,8 @@ Rollouts and workflows go on where they were. An alert can be sent twice.
 
 Choose **By rules** on the page of a group. Tablets then join and leave by themselves, and with that get or lose the profiles, workflows, areas and so on of the group.
 
-- **Rules** are about the model, the manufacturer, the name in Tablora, the version of Android, the age of the security patch, the version of the MDM app or an installed
-  app. Choose whether all rules have to fit, or at least one. While you edit, you see which tablets fit now.
+- **Rules** are about the model, the manufacturer, the name in Tablora, the version of Android, the age of the security patch, the version of the MDM app, an installed
+  app, the serial number or the [inventory](#inventory): the place, owner, note and the days until the warranty ends. Choose whether all rules have to fit, or at least one. While you edit, you see which tablets fit now.
 - **Versions:** "is 8" also fits 8.1. A tablet that did not report something yet does not fit. There is no "is not".
 - **When:** after a tablet connects or reports something new, after renaming it, after changing the rules, and every minute for the age of the security patch. An offline
   tablet keeps the last known values, and gets its other settings once it connects. A tablet only gets its settings again if its profiles really change.
@@ -256,7 +330,7 @@ Choose **By rules** on the page of a group. Tablets then join and leave by thems
 - **Going in and out:** a profile of the group can change what a rule is about, for example by removing the app. After joining 5 times within an hour, the tablet stays out for a while.
 - **Be careful with access and secrets.** The rules rely on what a tablet says about itself, and somebody who controls a tablet can change that, also its name when it is
   enrolled. The tablet then gets the profiles of the group, with for example wifi passwords, and the users, service accounts and API tokens with access to the group get access to the tablet. Choose tablets by
-  hand where that matters. Users who are not administrators cannot give a tablet a name with which it would change groups. Users who may install apps can influence a rule about an app.
+  hand where that matters. Users who do not manage groups cannot give a tablet a name or inventory with which it would change groups. Users who may install apps can influence a rule about an app.
 
 ## Logging in through a provider
 
@@ -272,11 +346,14 @@ Users can log in with an account that they already have, at Entra ID, Keycloak, 
   rule that fits counts. Such a user has no password. The rules are applied again at every login, and without a rule that fits there is no access any more. They never make somebody an
   administrator: give the user a password first, and then make them one by hand. From then on the rules no longer apply to that user. Somebody whom you delete comes back at the next login as long as a rule fits, so also remove
   the group at the provider.
+- **Other organizations:** a rule of the main organization can also give its role in [other organizations](#several-organizations-on-one-server), in some or in all of them. If more than one rule fits, their organizations count
+  together; if two are about the same one, the first wins. As soon as one rule is about organizations, the rules decide that for everybody without a password, again at every login. Otherwise you
+  do it by hand, on the page of the user.
 - **Password:** administrators can always log in with their password as well, also when the provider does not work. For other linked users you can turn that off, together with their passkeys.
 - **Two-factor authentication** of Tablora is not asked when logging in through the provider, also if it is mandatory here. Make it mandatory at the provider. It is still asked
   after the password.
 - **Confirming:** users without a password confirm by logging in again at the provider, in a new window. The provider has to tell when that happened (`auth_time`); otherwise Tablora refuses it.
-- **Logging out** ends the login on Tablora, not at the provider. A login through the provider ends after 12 hours. Until then somebody who is blocked at the provider stays logged in;
+- **Logging out** ends the login on Tablora, not at the provider. A login through the provider ends after 12 hours at most. Until then somebody who is blocked at the provider stays logged in;
   delete the user to end that right away.
 - Failed logins are in the log with the reason, and count for the limits and the alert.
 
@@ -302,6 +379,16 @@ CSV. The columns and the order are remembered per user. Select tablets to do som
 
 There are columns for among others the last time a tablet was seen, the battery, the wifi signal, the IP address, the free storage, the version of the app and
 everything that you save under [Measurements](#measurements). **Attention** shows problems first; point at it to see everything.
+
+## Inventory
+
+The page of a tablet shows its serial number, the MAC address of its wifi and, if it has a SIM slot, its IMEI. The app reads these as Device Owner; not every tablet
+gives all of them. The MAC address is that of the hardware. Android can show another one to every wifi network, so your router may not know this one.
+
+Under **Inventory** on that page you write down what the tablet does not know: its place, its owner, the end of the warranty and a note. This needs the permission to change
+settings, and everyone who sees the tablet can read it. It is in the columns of the table, in the report **Inventory**, which you can download as CSV, and in the rules of
+[groups](#groups-that-fill-themselves). Other systems change it with `PATCH /api/devices/ID` and `{"inventory": {"place": "Hall"}}`; fields that you leave out stay as they are. A tablet that is enrolled again is
+a new one for Tablora, so copy what you wrote down first.
 
 ## Several tablets at once
 
@@ -351,6 +438,21 @@ password, or PEM files, with an RSA or EC key.
 - **Before it expires** you get an alert, 30 days ahead unless you change that under **Alerts**. Tablora does not renew certificates (no SCEP).
 - **Private keys** go to the tablet over https only and are never shown again. The server stores them readable, unless the database is
   encrypted, and they are in the backups, so encrypt those too.
+
+## Apps from an F-Droid repository or GitHub
+
+Under **Updates & apps > Apps > Automatic sources** the server fetches new versions of an app by itself, once a day. Only administrators can add a source.
+
+- **F-Droid:** fill in the address of a repository, such as `https://f-droid.org/repo` or `https://apt.izzysoft.de/fdroid/repo`, and the package name of the app. The repository needs the
+  current kind of index (`entry.json` and `index-v2.json`). The list of apps of f-droid.org itself is over 80 MB, and is downloaded again when it changed, once for all its apps together.
+- **GitHub:** fill in a public project as `owner/name`, and the name of the file in its releases, with `*` for the part that changes, such as `app-*-arm64.apk`. Exactly one file of a release has to fit. If
+  there are more, the page shows their names.
+- **Hold back:** is on by default. A new version then waits under **Available APKs** until an administrator releases it or makes a staged rollout. If you turn it off, tablets with the app in their
+  profile install every new version by themselves, so whoever controls the source decides what runs on them.
+- **What is checked:** everything goes over https, and the size and SHA-256 that the source gives have to match. The first version that arrives, or the newest one that you uploaded, decides which app it is and who signs it. Anything with another
+  signature is refused, and Android would do the same. Tablora does not check the signature of the F-Droid index itself, so check the first version when it matters.
+- **Older versions** are never fetched, and a version that you delete does not come back. Nothing is deleted by itself, so remove old versions now and then.
+- **An alert** tells about a new version, and about a source that failed three times in a row. Turn it off per channel under **Settings > Alerts**.
 
 ## App permissions and app settings
 
@@ -424,6 +526,19 @@ in the list to install or delete that. Three ways to install it:
     that you set them with. An installation that has already begun is finished.
   - **Backup:** a scheduled rollout from a backup only stays if it is still scheduled on the server at that moment. Otherwise it is
     stopped and mentioned in the log, so an old plan never starts unexpectedly.
+
+### Updating Android from a file
+
+Normally Android fetches its own updates, at the times that the profile allows. **Updates & apps > Android updates** is for when that is not enough, for example without an
+internet connection. An administrator uploads the update file (OTA) of the manufacturer there, chooses tablets and installs it.
+
+- **The file** has to come from the manufacturer, as the original zip file. Many manufacturers, such as Samsung, do not publish these; then this does not work. Android itself checks the signature.
+- **Which tablets:** the page shows which tablets fit the model and the version in the file, and why the others do not. A file with a complete update works from every older version.
+- **On the tablet:** the app needs Device Owner, twice the size of the file plus 0.5 GB of free storage, and wifi without a data limit. A download that breaks off goes on later. Android wants a charged battery.
+- **Restart:** the tablet restarts by itself when the update is ready, also while somebody uses it. With a lock code it stays offline until somebody enters that. If it still has the old version after the
+  restart, you see that on its page, in the log and as an alert about a failed installation.
+- **Offline tablets** start once they connect, within a week. You can cancel as long as Android is not installing.
+- **Not in backups:** the files are too large for that. Upload them again after moving to another server. A standby server does get them.
 
 ### If Play Protect blocks an update
 
@@ -647,6 +762,24 @@ what it used earlier in that month and while roaming. Your provider can count di
 - **Wifi:** Android does not block mobile data as such, but every metered network. That includes wifi that Android or the user sees as metered, such as the hotspot of a phone. Other wifi is not limited.
 - The tablet goes by its own clock. **Block changing the date and time** prevents that somebody starts a new month by hand.
 
+## Security log and network log
+
+Under **Logs of the tablet** in a profile, or for one tablet, you turn on two logs of Android. Both are off by default. The page of the tablet shows them under **Logs**, and **Reports** gives them
+as CSV.
+
+- **Security log:** failed attempts to unlock, USB debugging and the commands that were run with it, started, installed and removed apps, storage that was connected, certificates, wifi and Bluetooth, and
+  policies that changed. Which of these a tablet writes down depends on its version of Android.
+- **Network log:** which app looked up or connected to which address, and how often, added up per hour. Never what was sent, but this does show which websites somebody visits. Web pages in
+  the kiosk count as Tablora.
+- **Privacy:** these logs say a lot about a person. In many countries you need a good reason for them and have to tell the person. While one is on, the notification of the app says so, and for the network
+  log Android shows a notification of its own.
+- **Who sees it:** administrators, and users with the permission **See the security log and network log of tablets**. Nobody else gets that permission by itself. The logs do not go to Home Assistant. They are
+  part of backups, so encrypt those.
+- **Delay:** Android hands over the events in parts, often after one or two hours. Without a connection the app keeps them and sends them later, up to 400 parts.
+- **When you turn one off,** the server refuses new events right away. What was stored stays until it is too old: 30 days, unless you choose another number under **Settings > General**. Only administrators can
+  delete it earlier, and the log mentions that.
+- **Needs** Device Owner, and no other users on the tablet. If Android refuses a log, the tablet is no longer compliant and shows why.
+
 ## Areas
 
 An area is a circle around a place. Administrators make them under **Areas**, for all tablets or for groups, and choose the centre by typing
@@ -815,6 +948,7 @@ Under **Reports** you choose a report and, where it applies, a period of up to 9
 
 - **Availability and battery:** the percentage of the measurements, one per 15 minutes, in which the tablet was connected, with the lowest and
   average battery, the highest temperature and the lowest free storage. While the server is off there are no measurements, so that time does not count.
+- **Inventory** lists the serial numbers and what you wrote down about every tablet, see [Inventory](#inventory).
 - **Apps** needs the permission for apps. Apps that came with the tablet are only included if they were updated or are in a profile. A tablet
   reports the version code; the name of the version is known if that APK was uploaded.
 - **Log** is for administrators. How long it is kept is set under **Settings > General**.
@@ -884,7 +1018,7 @@ The fields in JSON:
 | Field | Contents |
 |---|---|
 | `time` | When it happened, in UTC, such as `2026-01-31T12:00:00.000Z` |
-| `event` | `offline`, `compliance`, `battery`, `temp`, `storage`, `unplugged`, `unlocked`, `update`, `rollout`, `wipe`, `backup`, `certificate`, `clientCertificate`, `dataWarning`, `dataLimit`, `workflow`, `login`, `pin`, `test` or `other` |
+| `event` | `offline`, `compliance`, `battery`, `temp`, `storage`, `unplugged`, `unlocked`, `update`, `rollout`, `source`, `wipe`, `backup`, `certificate`, `clientCertificate`, `dataWarning`, `dataLimit`, `workflow`, `login`, `pin`, `test` or `other` |
 | `recovery` | `true` if the problem is over |
 | `tablet` | Name of the tablet, or `null` if it is about the server |
 | `message` | What happened, in the language of the server |
@@ -893,6 +1027,21 @@ The fields in JSON:
 - **Addresses in your own network are allowed** on purpose, because Home Assistant and ntfy often run there. Only administrators can set the
   address. Redirects are not followed.
 - The token is not shown again after saving. The address is visible to administrators. Backups contain both, so encrypt them.
+
+## Forwarding the log to a SIEM
+
+Under **Settings > General > Forward the log**, Tablora sends every new line of the log to another system with syslog, for example a SIEM such as Wazuh, Graylog or Splunk. Try it with
+**Send test message** before you save.
+
+- **Format:** RFC 5424, facility 13 (audit), always in English. The message is a readable text, or JSON with separate fields: `time`, `source`, `user`, `action`, `target`, `params` and `message`. `action` is the
+  fixed text with `{places}` for the values, so rules can use it. Lines about something that failed or was refused have the level *warning*, the others *informational*.
+- **Connection:** TLS is best. Without encryption, everybody on the network in between can read along. Over TCP and TLS every message has its length in front (RFC 6587, octet counting). The certificate of the
+  server is checked, unless you turn that off.
+- **If it fails,** Tablora tries again, and goes on where it was, also after a restart. Settings shows the error and how many lines wait. Syslog itself has no confirmation, so what was on its way when a
+  connection broke can be lost. With UDP nobody notices.
+- **Logs of tablets:** the [security log and network log](#security-log-and-network-log) can go along, with `source` `security` and `network`. At most 5000 of these events wait, and not after a restart.
+- **Only new lines** from the moment of turning it on are sent. Other organizations on the server have their own log and forward it themselves; without permission for the network of the server they only reach
+  public addresses.
 
 ## Home Assistant
 
@@ -991,6 +1140,8 @@ it can be changed later and have several tokens. Administrators make separate to
 
 - **What a token can do:** the same as a user with those permissions, on those tablets. Without permissions it can only view. Everything for administrators is refused, such as users,
   tokens, settings, backups, groups, scripts and erasing a tablet, and so is everything that asks for your password again. Tokens also work if two-factor authentication is mandatory.
+- **Only from some addresses:** a token or service account can be limited to addresses or ranges, such as that of the other system. From elsewhere it is refused, and the log shows that.
+- **Before a token ends** there is an alert, 14 days and 2 days ahead. Turn it off per channel under **Settings > Alerts**.
 - **To change a token**, make a new one and revoke the old one. Revoking works right away. A token does not end when the user who made it is deleted, so look at the list then.
 - **Log:** what a token does is there under its name, followed by `(API)`. The list shows when each token was last used.
 - **Wrong or expired tokens** are in the log. After 8 failures an address has to wait for 5 minutes, also with a right token, and you get an alert.

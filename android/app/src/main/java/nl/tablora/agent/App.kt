@@ -69,6 +69,11 @@ object Prefs {
             sp.edit().putString("config", v.toString()).commit()
         }
 
+    /** Android only tells the address while wifi is on. */
+    var wifiMac
+        get() = str("wifiMac")
+        set(v) { sp.edit().putString("wifiMac", v).apply() }
+
     /** Rotation was fixed by us and has to be released again for "auto". */
     var rotationSet
         get() = sp.getBoolean("rotationSet", false)
@@ -296,6 +301,8 @@ object Prefs {
 
     val usageData get() = config.optBoolean("usageData")
     val usageScreen get() = config.optBoolean("usageScreen")
+    val securityLog get() = config.optBoolean("securityLog")
+    val networkLog get() = config.optBoolean("networkLog")
     val dataLimitMb get() = config.optLong("dataLimitMb")
     val dataLimitDay get() = config.optInt("dataLimitDay", 1)
     val dataWarnPercent get() = config.optInt("dataWarnPercent", 80)

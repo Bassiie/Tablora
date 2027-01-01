@@ -28,8 +28,10 @@ export class Store {
     this.dir = dir;
     this.apkDir = path.join(dir, 'apks');
     this.fileDir = path.join(dir, 'files');
+    this.updateDir = path.join(dir, 'updates');
     fs.mkdirSync(this.apkDir, { recursive: true });
     fs.mkdirSync(this.fileDir, { recursive: true });
+    fs.mkdirSync(this.updateDir, { recursive: true });
     this.database = new Database(dir, vault);
     this.lines = []; // of the log, not written yet
     this.oldFile = path.join(dir, 'db.json.old');
@@ -80,6 +82,8 @@ export class Store {
       devices: {},
       releases: [],
       files: [],
+      updates: [],
+      appSources: [],
       rollouts: [],
       groups: [],
       workflows: [],
@@ -138,12 +142,18 @@ export class Store {
   audit(user, action, target = '', params) {
     this.lines.push({ at: Date.now(), user, action, target, ...(params && { params }) });
     this.save();
+    this.onAudit?.();
   }
 
   /** Lines of the log, the newest first; see Database. */
   log(query) {
     if (this.lines.length) this.flush();
     return this.database.log(query);
+  }
+
+  logChoices() {
+    if (this.lines.length) this.flush();
+    return this.database.logChoices();
   }
 
   /** Removes lines of the log from before this time. */
@@ -184,6 +194,10 @@ export class Store {
 
   filePath(file) {
     return path.join(this.fileDir, file.id);
+  }
+
+  updatePath(update) {
+    return path.join(this.updateDir, update.id);
   }
 
   /** Newest release of an app. `free` skips versions that are held back for a staged rollout. */

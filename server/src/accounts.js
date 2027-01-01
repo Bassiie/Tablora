@@ -1,5 +1,6 @@
 import { randomToken } from './store.js';
 import { HttpError } from './errors.js';
+import { checkNetworks, checkSystem } from './tokens.js';
 
 const MAX = 100;
 
@@ -13,7 +14,7 @@ export function keepAccounts(db, current) {
 }
 
 /**
- * Service accounts, for other systems such as Home Assistant: { id, name, enabled, permissions or role, devices, groups, createdAt, createdBy }.
+ * Service accounts, for other systems such as Home Assistant: { id, name, enabled, permissions or role, devices, groups, networks, createdAt, createdBy }.
  * These are not users: they have no password and no session, so nobody can log in to the web UI with one. They only work through their tokens; see Tokens.
  */
 export class Accounts {
@@ -32,16 +33,18 @@ export class Accounts {
   }
 
   /** Creates an account, or changes only what is in the body. */
-  save(id, { name, enabled, role, permissions, devices, groups }, by) {
+  save(id, { name, enabled, role, permissions, devices, groups, networks }, by) {
     const a = id ? this.get(id) : { id: randomToken(6), enabled: true, permissions: [], devices: [], groups: [], createdAt: Date.now(), createdBy: by };
     // Only these fields: a service account is never an administrator.
     const next = this.auth.fields({ role, permissions, devices, groups });
+    checkSystem(next);
     if (name !== undefined || !id) {
       next.name = String(name ?? '').replace(/\s+/g, ' ').trim();
       if (!next.name) throw new HttpError(400, 'The name cannot be empty');
       if (next.name.length > 60) throw new HttpError(400, 'The name can be at most 60 characters');
       if (this.list.some((x) => x !== a && x.name.toLowerCase() === next.name.toLowerCase())) throw new HttpError(409, 'This name already exists');
     }
+    if (networks !== undefined) next.networks = checkNetworks(networks);
     if (enabled !== undefined) {
       if (typeof enabled !== 'boolean') throw new HttpError(400, 'Invalid settings');
       next.enabled = enabled;

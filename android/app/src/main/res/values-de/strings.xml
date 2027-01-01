@@ -6,6 +6,8 @@
     <string name="motion_active">Bewegungserkennung ist aktiv</string>
     <string name="location_active">Ihre Organisation kann sehen, wo dieses Tablet ist</string>
     <string name="usage_active">Ihre Organisation kann sehen, wie Apps auf diesem Tablet genutzt werden</string>
+    <string name="security_active">Ihre Organisation kann Sicherheitsereignisse auf diesem Tablet sehen, etwa Entsperren und gestartete Apps</string>
+    <string name="network_active">Ihre Organisation kann sehen, welche Adressen die Apps auf diesem Tablet nutzen</string>
     <string name="being_watched">Ein Administrator sieht diesen Bildschirm</string>
     <string name="black_screen">Ein Administrator arbeitet an diesem Tablet</string>
     <string name="step_remote">Fernzugriff: \"Tablora Fernzugriff\" einschalten</string>
@@ -29,7 +31,7 @@
     <string name="consent_title">Dieses Tablet wird verwaltet</string>
     <string name="consent_who">Der Administrator von %1$s wird dieses Tablet verwalten. Fahren Sie nur fort, wenn Sie damit einverstanden sind.</string>
     <string name="consent_sees_title">Der Administrator kann sehen</string>
-    <string name="consent_sees">• Den Zustand des Tablets, etwa Akku, Netzwerk, Speicher und installierte Apps\n• Die Seite, die in Tablora geöffnet ist\n• Den Bildschirm, die Zwischenablage und die Dateien, für die Fernsteuerung\n• Den Standort, wenn der Administrator das einschaltet oder das Tablet als verloren markiert</string>
+    <string name="consent_sees">• Den Zustand des Tablets, etwa Akku, Netzwerk, Speicher und installierte Apps\n• Die Seite, die in Tablora geöffnet ist\n• Den Bildschirm, die Zwischenablage und die Dateien, für die Fernsteuerung\n• Den Standort, wenn der Administrator das einschaltet oder das Tablet als verloren markiert\n• Sicherheitsereignisse, etwa Entsperren und gestartete Apps, und die Adressen, die Apps und Websites nutzen, wenn der Administrator das einschaltet</string>
     <string name="consent_does_title">Der Administrator kann</string>
     <string name="consent_does">• Das Tablet aus der Ferne steuern, sperren und neu starten\n• Apps installieren, aktualisieren, ausblenden und entfernen\n• Einstellungen, Netzwerke und Berechtigungen von Apps ändern und Skripte ausführen\n• Das Tablet löschen</string>
     <string name="consent_data">Tablora sendet diese Daten an den oben genannten Server. Die Bewegungserkennung vergleicht die Kamerabilder auf dem Tablet selbst und sendet sie nicht.</string>
