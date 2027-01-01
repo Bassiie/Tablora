@@ -82,6 +82,10 @@ are no tablets and open enrollment codes in the main organization, or switch bac
 become its administrator with your own account, unless you turn that off. Then you get a link for the first administrator, which works once and for a week. If it gets lost, make a new one there. The link does not only work from your
 own network, unlike the first setup of the server, because whoever gets it is often somewhere else.
 
+**Starting with a copy.** A new organization can start with the profiles, groups and roles of the main organization, or of another one of which you are an administrator. Groups come without tablets. Profiles
+take along their files, scripts, wifi passwords, PINs and certificates, and the administrators of the new organization can put those on their tablets, so leave out what they should not have. Apps are not copied: upload
+those again. Afterwards the two have nothing to do with each other: a change in one does not reach the other. The logs of both show that something was copied.
+
 **Logging in.** Every organization has its own address, such as `https://tablora.example.com/o/north/`, with its short name in it. At the address of the server the login page asks for the
 organization: the short name, or empty for the main one. It then opens that address, and the browser remembers the name. The page is the same for a name that does not exist, so nobody finds out
 which organizations there are. An organization can also have a name of its own in DNS, such as `north.example.com`. That name has to lead to this server in DNS, and at that address nobody has to fill in the short name. The automatic certificate gets the name by itself;
@@ -97,7 +101,9 @@ certificate, but cannot change anything about it.
 
 | Per organization, set by the main one | |
 | --- | --- |
-| Storage | For apps, files, measurements and backups together, 10 GB by default. When it is full, uploads and backups fail for that organization only. |
+| Storage | For apps, files, measurements and backups together, 10 GB by default. When it is full, uploads and backups fail for that organization only. At 80% and 95% there is an alert, for its administrators and for those of the server. |
+| Tablets at most | Without a limit by default. When it is reached, no tablet can be added any more. Tablets that are there already stay, also after lowering the number or restoring a backup. |
+| Last day | None by default. After that day the organization is [suspended](#several-organizations-on-one-server) by itself, and nothing is deleted. Its administrators and those of the server get an alert 30 days, 7 days and 1 day before. To open it again, first choose a later date. |
 | Network of the server | Off by default: MQTT, e-mail, webhooks and login providers only work with addresses on the internet. Otherwise an administrator of an organization could look around in your network. Turn it on for an organization that uses, for example, your MQTT broker. The [integration for Home Assistant](#home-assistant) does not need this, because Home Assistant connects to Tablora. |
 
 On the same MQTT broker, another organization uses topics that start with `tablora-<id>/` instead of `tablora/`. Give each its own user on the broker with only those topics, because

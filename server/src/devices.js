@@ -32,6 +32,7 @@ export class Devices extends EventEmitter {
   constructor(store, enrollments, taken = () => false) {
     super();
     this.taken = taken;
+    this.max = () => null; // how many tablets there can be; the app knows
     this.setMaxListeners(30); // many parts of the server listen
     this.store = store;
     this.enrollments = enrollments;
@@ -141,9 +142,16 @@ export class Devices extends EventEmitter {
     return Object.keys(this.store.data.devices).map((id) => this.view(id));
   }
 
+  /** Before another tablet is added. */
+  checkRoom() {
+    const max = this.max();
+    if (max !== null && Object.keys(this.store.data.devices).length >= max) throw new HttpError(409, 'This organization can have at most {max} tablets', { params: { max } });
+  }
+
   enroll({ token, name }) {
     const e = this.enrollments.valid(token);
     if (!e) throw new HttpError(401, 'Enrollment code is invalid, expired or already used');
+    this.checkRoom();
     e.uses++;
     const suffix = e.maxUses > 1 ? ` ${e.uses}` : '';
     let id;

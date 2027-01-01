@@ -141,6 +141,130 @@ test('making one: a link for the first administrator, that works once', async (t
   assert.equal((await s.admin('GET', 'overview')).body.organizations, 1);
 });
 
+const DAY = 86400_000;
+const lines = (app, text) => app.store.log().filter((x) => x.action.includes(text));
+
+test('a limit on tablets', async (t) => {
+  const s = await start(t);
+  const a = await s.organization('north', { maxTablets: 2 });
+  const code = await a.app.enrollments.create({ name: 'Hall', server: 'http://10.0.0.2:8080', maxUses: 5 }, 'test');
+  const enroll = () => s.raw('POST', '/device/enroll', { headers: json, body: { token: code.token } });
+  assert.deepEqual([(await enroll()).status, (await enroll()).status], [200, 200]);
+  const full = await enroll();
+  assert.deepEqual([full.status, full.body.error], [409, 'This organization can have at most 2 tablets']);
+  assert.equal(a.app.enrollments.list[0].uses, 2, 'the code can still be used later');
+  assert.equal((await a.api('POST', 'enrollments', { name: 'x', server: 'http://10.0.0.2:8080' })).status, 409);
+  assert.equal((await s.admin('PATCH', `organizations/${a.id}`, { maxTablets: 1 })).status, 200, 'what is there stays');
+  assert.equal(Object.keys(a.app.store.data.devices).length, 2);
+  for (const maxTablets of [0, 1.5, '3']) assert.equal((await s.admin('PATCH', `organizations/${a.id}`, { maxTablets })).status, 400);
+  await s.admin('PATCH', `organizations/${a.id}`, { maxTablets: 3 });
+  assert.equal((await enroll()).status, 200);
+  const { limits } = (await a.api('GET', 'about')).body;
+  assert.deepEqual([limits.tablets, limits.maxTablets, limits.quota, limits.until], [3, 3, 10, null]);
+  await s.tablet('Free'); // the main organization has no limit
+  assert.equal((await s.admin('GET', 'about')).body.limits, undefined);
+});
+
+test('an end date: alerts before it, and then suspended', async (t) => {
+  const s = await start(t);
+  const now = Date.now();
+  for (const until of [now - 1, 'x', 1.5]) assert.equal((await s.admin('POST', 'organizations', { name: 'x', code: 'xxx', until })).status, 400);
+  const a = await s.organization('north', { until: now + 40 * DAY });
+  const url = `organizations/${a.id}`, { app } = a;
+  const count = () => [lines(app, 'this organization ends').length, lines(s, 'the organization {name} ends').length];
+  const at = async (days) => { await s.organizations.tick(now + days * DAY); return count(); };
+  assert.deepEqual([await at(0), await at(9), await at(11), await at(12), await at(33.5), await at(39.5), await at(39.6)], [[0, 0], [0, 0], [1, 1], [1, 1], [2, 2], [3, 3], [3, 3]]);
+  // A later date starts over.
+  await s.admin('PATCH', url, { until: now + 60 * DAY });
+  assert.deepEqual([await at(20), await at(31)], [[3, 3], [4, 4]]);
+  await s.organizations.tick(now + 60.1 * DAY);
+  const view = async () => (await s.admin('GET', 'organizations')).body[0];
+  assert.deepEqual([(await view()).state, s.organizations.running.has(a.id), lines(s, 'reached its end date').length], ['suspended', false, 1]);
+  assert.equal((await view()).warned, undefined);
+  await s.organizations.tick(now + 61 * DAY);
+  assert.equal(lines(s, 'reached its end date').length, 1);
+  // Opening again needs a later date.
+  s.organizations.get(a.id).until = now - 1;
+  assert.equal((await s.admin('PATCH', url, { suspended: false })).status, 400);
+  assert.equal((await s.admin('PATCH', url, { name: 'Other name' })).status, 200);
+  assert.equal((await s.admin('PATCH', url, { suspended: false, until: now + DAY })).status, 200);
+  assert.equal((await view()).state, 'running');
+
+  // It can also pass while the server is off.
+  s.organizations.get(a.id).until = now - 1;
+  s.store.flush();
+  await s.stop();
+  const again = await start(t, { dataDir: s.dataDir });
+  assert.equal(again.organizations.running.has(a.id), false);
+  assert.equal(again.organizations.get(a.id).suspended, true);
+});
+
+test('an alert before the storage is full', async (t) => {
+  const s = await start(t);
+  const a = await s.organization('north', { quota: 1 });
+  const file = path.join(s.organizations.folder(a.id), 'big');
+  const tick = async (percent, hours) => {
+    fs.closeSync(fs.openSync(file, 'w'));
+    fs.truncateSync(file, percent * 10 ** 7); // takes no real room on most disks
+    await s.organizations.tick(Date.now() + hours * 3600_000);
+    return [lines(a.app, 'storage of this organization').length, lines(s, 'storage of the organization').length];
+  };
+  assert.deepEqual([await tick(50, 2), await tick(83, 4), await tick(85, 6), await tick(78, 8), await tick(82, 10), await tick(97, 12)], [[0, 0], [1, 1], [1, 1], [1, 1], [1, 1], [2, 2]]);
+  assert.deepEqual([await tick(20, 14), await tick(85, 16)], [[2, 2], [3, 3]], 'again after there was room');
+  await s.admin('PATCH', `organizations/${a.id}`, { quota: null });
+  assert.deepEqual(await tick(99, 18), [3, 3]);
+});
+
+test('starting with a copy of another organization', async (t) => {
+  const s = await start(t);
+  const { store } = s;
+  const tablet = await s.tablet('Hall');
+  await s.admin('POST', 'roles', { name: 'Desk', permissions: ['control'] });
+  const group = (await s.admin('POST', 'groups', { name: 'Floor', devices: [tablet.id] })).body.id;
+  for (const [id, name] of [['used', 'a.txt'], ['shown', 'b.png'], ['other', 'c.txt']]) {
+    fs.writeFileSync(store.filePath({ id }), name);
+    store.data.files.push({ id, name, size: name.length, sha256: 'x' });
+  }
+  store.data.scripts.push({ id: 's1', name: 'One', text: 'echo 1' }, { id: 's2', name: 'Two', text: 'echo 2' });
+  const image = (await import('../src/schema.js')).SCHEMA.find((f) => f.type === 'image').key;
+  store.data.profiles.push({ id: 'p1', name: 'Kiosk', config: { [image]: 'shown' }, groups: [group], except: [tablet.id], files: [{ fileId: 'used', path: 'x/a.txt' }], scripts: [{ scriptId: 's1', when: 'once' }], wifi: [{ ssid: 'Net', security: 'wpa2', password: 'wifi-pass-1', hidden: false }] });
+
+  const a = await s.organization('north', { copy: { from: '', parts: ['profiles', 'groups', 'roles'] } });
+  const { data } = a.app.store;
+  const made = data.profiles.find((p) => p.name === 'Kiosk');
+  assert.deepEqual([made.groups, made.except, made.wifi[0].password], [[group], undefined, 'wifi-pass-1']);
+  assert.deepEqual([data.files.map((f) => f.id).sort(), data.scripts.map((x) => x.id)], [['shown', 'used'], ['s1']], 'only what the profiles use');
+  assert.equal(fs.readFileSync(a.app.store.filePath({ id: 'used' }), 'utf8'), 'a.txt');
+  assert.deepEqual([data.groups.map((g) => g.name), data.roles.map((r) => r.name), Object.keys(data.devices), data.users.length], [['Floor'], ['Desk'], [], 1]);
+  assert.notEqual(data.roles[0].id, store.data.roles[0].id);
+  // They have nothing to do with each other any more.
+  assert.equal((await a.api('PATCH', 'profiles/p1', { name: 'Mine' })).status, 200);
+  assert.equal(store.data.profiles.find((p) => p.id === 'p1').name, 'Kiosk');
+  assert.ok(lines(a.app, 'copied profiles').length && lines(s, 'Copied profiles').length);
+  await a.tablet('New');
+
+  const b = await s.organization('south', { copy: { from: '', parts: ['profiles'] } });
+  assert.deepEqual([b.app.store.data.profiles.find((p) => p.id === 'p1').groups, b.app.store.data.groups, b.app.store.data.roles], [undefined, [], []]);
+
+  // Only from where this user is an administrator.
+  const copy = { from: a.id, parts: ['profiles'] };
+  const add = (more) => s.admin('POST', 'organizations', { name: 'East', code: 'east', copy, ...more });
+  assert.equal((await add()).status, 403);
+  assert.equal((await s.admin('GET', 'organizations')).body.find((x) => x.id === a.id).copy, false);
+  assert.equal((await add({ copy: { from: '', parts: ['users'] } })).status, 400);
+  s.auth.users[0].organizations = { [a.id]: { admin: false, permissions: ['manage'] } };
+  assert.equal((await add()).status, 403);
+  s.auth.users[0].organizations = { [a.id]: { admin: true, permissions: [] } };
+  // Nothing is left of one that could not be made.
+  const size = a.app.store.data.files[0].size;
+  a.app.store.data.files[0].size = 2e9;
+  assert.equal((await add({ quota: 1 })).status, 507);
+  assert.deepEqual([s.organizations.list.length, s.organizations.running.size, fs.readdirSync(path.join(s.dataDir, 'orgs')).length], [2, 2, 2]);
+  a.app.store.data.files[0].size = size;
+  assert.equal((await add()).status, 200);
+  assert.ok(s.organizations.running.get(s.organizations.list[2].id).store.data.profiles.some((p) => p.name === 'Mine'));
+});
+
 test('no credential of one organization works in another', async (t) => {
   const s = await start(t);
   const [a, b] = [await s.organization('north'), await s.organization('south')];

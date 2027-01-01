@@ -3,7 +3,7 @@ import { Link, Typography } from '@mui/material';
 import { api, run } from '../api.js';
 import { Logo } from '../components/Logo.jsx';
 import { Dim, Facts, Page, PageTitle, Section } from '../components/ui.jsx';
-import { t, when } from '../i18n.js';
+import { onDate, size, t, when } from '../i18n.js';
 
 const SOURCE = 'https://github.com/Bassiie/Tablora';
 
@@ -33,6 +33,11 @@ export function About() {
             [t('Server running since'), when(about.startedAt)],
             ['Node.js', about.node],
             ...(about.standby ? [[t('Standby server'), standby(about.standby)]] : []),
+          ] : []),
+          ...(about.limits ? [
+            [t('Storage'), about.limits.quota === null ? size(about.limits.used) : t('{used} of {max} GB', { used: size(about.limits.used), max: about.limits.quota })],
+            ...(about.limits.maxTablets ? [[t('Tablets'), t('{count} of at most {max}', { count: about.limits.tablets, max: about.limits.maxTablets })]] : []),
+            ...(about.limits.until ? [[t('Last day'), onDate(about.limits.until)]] : []),
           ] : []),
         ]} />}
       </Section>

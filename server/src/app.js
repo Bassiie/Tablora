@@ -150,6 +150,7 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
   const trust = (url) => (ownCert() && url === settings.all.httpsUrl ? { pin: serverTls.pin, httpUrl: settings.all.httpUrl } : {});
   const enrollments = new Enrollments(store, trust);
   const devices = new Devices(store, enrollments, others.taken);
+  devices.max = () => organization?.maxTablets ?? null;
   const mailer = new Mailer(store, settings, mailDelay, outbound);
   const invitations = new Invitations(store, settings, auth, mailer, organization);
   const notices = new Notices(settings, mailer);
@@ -768,7 +769,7 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
     version: VERSION,
     // For a program to find out who it is, and whether there are live updates.
     ...(user.token && { token: { name: user.username, serviceAccount: user.id.startsWith('account '), id: user.id.split(' ')[1], permissions: permissionsOf(user, auth.roles), events: true } }),
-    ...(user.admin && { app: store.latest(AGENT_PACKAGE)?.versionName, ...(!organization && { node: process.versions.node, startedAt }), ...(standby && { standby: standby() }) }),
+    ...(user.admin && { app: store.latest(AGENT_PACKAGE)?.versionName, ...(!organization && { node: process.versions.node, startedAt }), ...(standby && { standby: standby() }), ...(organization && { limits: { ...organization.limits(), tablets: Object.keys(store.data.devices).length, maxTablets: organization.maxTablets } }) }),
   }));
 
   // ---------- administrators only ----------
@@ -869,9 +870,10 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
 
   if (organizations) {
     const here = (req) => String(req.headers.host || '').toLowerCase().replace(/:\d+$/, '');
-    app.get('/api/organizations', serverOnly, (req, res) => res.json(organizations.view()));
+    app.get('/api/organizations', serverOnly, (req, res) => res.json(organizations.view(req.user)));
     app.post('/api/organizations', serverOnly, recent, json, async (req, res) => {
       const { mine, ...body } = req.body || {}; // whether this user becomes an administrator of it, instead of somebody with a link
+      if (body.copy?.parts?.length && !organizations.mayCopy(req.user, body.copy.from)) throw new HttpError(403, 'Only an administrator of that organization can copy from it');
       const made = await organizations.add(body, req.user.username, here(req));
       log(req, 'Created organization', made.name);
       // Who may work everywhere can already be in it.
@@ -1141,6 +1143,7 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
   });
   app.post('/api/enrollments', managerOnly, recent, json, async (req, res) => {
     if (organizations?.manageOnly) throw new HttpError(409, 'This address only manages the server. Add the tablet in an organization');
+    devices.checkRoom();
     if (settings.all.httpsOnly && !/^https:/i.test(req.body?.server)) throw new HttpError(400, HTTPS_ONLY);
     const e = await enrollments.create(req.body || {}, req.user.username);
     log(req, 'Created enrollment code', e.name);
@@ -1742,6 +1745,7 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
     software.syncAll();
     resources.syncAll();
     attestation.tick();
+    organizations?.tick().catch((e) => console.error('Checking the organizations failed', e));
     for (const account of review.forgotten()) alerts.event('the account {name} has not been used for {days} days', account, undefined, { event: 'unused' });
     for (const end of tokens.ending()) alerts.event('the API token {name} ends in {days} day(s), and then whatever uses it stops working', end, undefined, { event: 'token' });
     const r = await backups.tick();
