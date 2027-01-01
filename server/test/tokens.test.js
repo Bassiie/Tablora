@@ -41,6 +41,25 @@ async function start(t) {
   return { ...a, host, sid, cookie, call, api, bearer, make, enroll };
 }
 
+test('API tokens: an alert before one ends, once per moment', async (t) => {
+  const s = await start(t);
+  const DAY = 86400_000, now = Date.now();
+  await s.make({ name: 'Long', days: 90 });
+  await s.make({ name: 'Short', days: 7 });
+  await s.make({ name: 'Forever', days: null });
+  const account = (await s.api('POST', 'accounts', { name: 'Home' })).body;
+  await s.api('POST', `accounts/${account.id}/tokens`, { name: 'Key', days: 90 });
+  const at = (days) => s.tokens.ending(now + days * DAY);
+  assert.deepEqual(at(0), [], 'a short one is not reported right after it was made');
+  assert.deepEqual(at(5.5), [{ name: 'Short', days: 2 }]);
+  assert.deepEqual(at(5.6), []);
+  assert.deepEqual(at(77), [{ name: 'Long', days: 14 }, { name: 'Home: Key', days: 14 }]);
+  assert.deepEqual(at(80), []);
+  await s.api('PATCH', `accounts/${account.id}`, { enabled: false });
+  assert.deepEqual(at(88.5), [{ name: 'Long', days: 2 }], 'not for an account that is switched off');
+  assert.deepEqual(at(91), [], 'too late');
+});
+
 test('API tokens: made with a recent password, shown once and stored as a hash', async (t) => {
   const s = await start(t);
   const id = await s.enroll('Hall');

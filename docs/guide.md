@@ -256,8 +256,9 @@ Rollouts and workflows go on where they were. An alert can be sent twice.
   working until then. Two-factor authentication stays on. On the same page you see when somebody logged in last, and **Log out everywhere** ends all logins, for example after losing a laptop.
 - **Forgot password** on the login page is off by default. Turn it on under **Settings > General**; it needs the mail server and the address of this server. The link works for an hour. The page never says
   whether an account exists. Whoever can read the mailbox of a user can choose a new password this way, so combine it with two-factor authentication, which is still asked.
-- **Messages about the account:** with a mail server, users with an e-mail address get a message when their password or address changes, two-factor authentication is turned off, or a passkey or an account at
-  the provider is added. After a change of the address it goes to the old one.
+- **Messages about the account:** with a mail server, users with an e-mail address get a message when their password or address changes, two-factor authentication is turned on or off, a passkey is added
+  or removed, or an account at the provider is added. After a change of the address it goes to the old one. They also get one when somebody logs in with their account in a browser that was not used for it
+  before. Another address of the server, or a browser that deleted its cookies, counts as a new one. Logging in through a provider does not give this message, because the provider watches that itself.
 - **Passwords** have at least 8 characters. Those that many people use, or that are mostly the user name, are refused when somebody chooses a new one. Existing passwords keep working.
 - **E-mail address:** optional for every user. Under **Settings > General** you can require it, for new users and for others as soon as you change them. Users without one can still log in.
 - A **role** is a named set of permissions for several users, made under Users > Roles. A user has a role or own permissions, not both. Changing a
@@ -284,6 +285,9 @@ Rollouts and workflows go on where they were. An alert can be sent twice.
 - **Logged-in browsers** are on the same page, with the place and time of their last use. Log out one of them, or all others. A login ends after 7 days.
 - **Users with permission to change settings** see the contents of the profiles on their own tablets only, and can assign only those.
 - The **log** shows who did what. It is kept for a year, unless you choose another number of days under **Settings > General**. **Two-factor authentication** is turned on under your user name at the top of the page, **Account**, and can be made mandatory under Settings.
+- **Mandatory two-factor authentication** also accepts a passkey instead of the code. Somebody who has a passkey and logs in with just the password has to show the passkey as well. So a user with only a passkey needs
+  it on an address where it works; an administrator can remove a passkey that got lost. With several organizations, who manages the server can also make it mandatory in all of them, with *Also mandatory in all
+  other organizations* under **Settings > General** of the main one. Their administrators cannot turn that off.
 - **Company logo:** choose an image under **Settings > General**. It is shown at the top of every page and on the login page, so also to people who have not logged in.
   Each organization has its own. If its users log in at the address of the server, the login page shows the logo of the main organization.
 - **Languages:** English, Dutch, German, French and Spanish, chosen per user at the top of the page. The language of alerts and of

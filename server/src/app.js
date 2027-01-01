@@ -354,15 +354,30 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
     if (req.chosen) (organizations || organization).attempt(req, res);
     return req.nobody ? nobody(req, res, next) : next();
   });
+  const rememberBrowser = (req, res, user) => {
+    if (user.password) res.cookie('mdm_known', auth.knownBrowser(user), { httpOnly: true, sameSite: 'strict', secure: req.secure, maxAge: 365 * 86400_000, path: `${req.base || ''}/api/login` });
+  };
   const startSession = (req, res, { sid, user, maxAge }) => {
     auth.seen(sid, req.ip, req.headers['user-agent']);
     const options = { httpOnly: true, sameSite: 'strict', secure: req.secure };
     res.cookie('mdm_sid', sid, { ...options, maxAge });
-    if (user.password) res.cookie('mdm_known', auth.knownBrowser(user), { ...options, maxAge: 365 * 86400_000, path: `${req.base || ''}/api/login` });
+    rememberBrowser(req, res, user);
   };
-  const loggedIn = ({ user }, action, ip, central) => (central ? organization.central.loggedIn(user, action, ip) : store.audit(user.username, action, ip));
+  const logins = new Limiter(5, 60);
+  const loggedIn = ({ user, known }, action, ip, central) => {
+    if (central) organization.central.loggedIn(user, action, ip);
+    else store.audit(user.username, action, ip);
+    if (known) return;
+    try {
+      logins.hit(user.id);
+    } catch { return; } // nobody can fill a mailbox with this
+    const notice = [user, 'Somebody logged in with your account in a browser that was not used for it before. The IP address is {ip}.', { ip }];
+    if (central) organization.central.tell(...notice);
+    else notices.tell(...notice);
+  };
+  const knownCookie = (req) => /(?:^|;\s*)mdm_known=([\w.-]+)/.exec(req.headers.cookie || '')?.[1];
   app.post('/api/login', json, async (req, res) => {
-    const given = [req.ip, req.body?.username, req.body?.password, req.body?.code, /(?:^|;\s*)mdm_known=([\w.-]+)/.exec(req.headers.cookie || '')?.[1]];
+    const given = [req.ip, req.body?.username, req.body?.password, req.body?.code, knownCookie(req)];
     // A user of the organization itself goes first if both have the same name.
     const central = !auth.users.some((u) => u.username === String(given[1]).trim().toLowerCase()) && await organization?.central.login(...given);
     const r = central || await auth.login(...given);
@@ -372,8 +387,8 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
   });
   app.post('/api/login/passkey/options', (req, res) => res.json(auth.passkeys.request(req.headers.origin)));
   app.post('/api/login/passkey', json, (req, res) => {
-    const central = organization?.central.passkey(req.ip, req.body?.credential, auth.passkeys.nonces);
-    const r = central || auth.loginWithPasskey(req.ip, req.body?.credential);
+    const central = organization?.central.passkey(req.ip, req.body?.credential, auth.passkeys.nonces, knownCookie(req));
+    const r = central || auth.loginWithPasskey(req.ip, req.body?.credential, undefined, knownCookie(req));
     loggedIn(r, 'Logged in with a passkey', req.ip, central);
     startSession(req, res, r);
     res.json({ ok: true });
@@ -497,8 +512,19 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
     next();
   });
 
+  /** Here, or for a user of the server in the organization where the account is. */
+  const require2fa = (user) => settings.all.force2fa || settings.all.require2fa || (user.central && organization.central.require2fa);
   /** Whoever logged in through the provider has two-factor authentication there. An API token cannot have it. */
-  const mustSetup = (user, sid) => (settings.all.require2fa || (user.central && organization.central.require2fa)) && !user.totp && !user.token && !(user.oidc && auth.sessionOf(sid)?.provider);
+  const mustSetup = (user, sid) => require2fa(user) && !user.token && !auth.hasFactor(user, sid);
+  /**
+   * Where a second factor is mandatory, somebody who only knows the password cannot add one to an account that has a passkey: that would be a way
+   * around the passkey. Also for a user of the server, if another organization asks for it.
+   */
+  const passkeyFirst = (req, res, next) => {
+    const { user } = req;
+    const wanted = require2fa(user) || organizations?.central.wants2fa(user);
+    next(wanted && user.passkeys?.length && !auth.hasFactor(user, auth.sid(req)) ? new HttpError(403, 'Show that it is you with your passkey first') : undefined);
+  };
   // Required two-factor authentication: until it is set up, only the own account is available.
   app.use('/api', (req, res, next) => {
     if (!mustSetup(req.user, auth.sid(req)) || req.path === '/logout' || req.path.startsWith('/me/')) return next();
@@ -601,15 +627,19 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
     log(req, 'Logged out another browser');
     res.json(accountView(req));
   });
+  app.use(['/api/me/passkeys', '/api/me/2fa', '/api/me/oidc'], passkeyFirst);
   app.post('/api/me/passkeys/options', recent, (req, res) => res.json(auth.passkeys.creation(req.headers.origin, req.user)));
   app.post('/api/me/passkeys', recent, json, (req, res) => {
     const { name } = auth.passkeys.add(req.headers.origin, req.user, req.body);
+    auth.sessionOf(auth.sid(req)).passkey = true; // the device just proved it
     log(req, 'Added a passkey', name);
     notices.tell(req.user, 'A passkey was added: {name}.', { name });
     res.json(accountView(req));
   });
   app.delete('/api/me/passkeys/:id', recent, (req, res) => {
-    log(req, 'Removed a passkey', auth.passkeys.remove(req.user, req.params.id).name);
+    const { name } = auth.passkeys.remove(req.user, req.params.id);
+    log(req, 'Removed a passkey', name);
+    notices.tell(req.user, 'A passkey was removed: {name}.', { name });
     res.json(accountView(req));
   });
   app.post('/api/me/oidc', recent, (req, res) => startFlow('link', req, res));
@@ -622,6 +652,7 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
   app.post('/api/me/password', json, async (req, res) => {
     await auth.changeOwn(req.user, auth.sid(req), req.body?.current, req.body?.next);
     log(req, 'Changed own password');
+    rememberBrowser(req, res, req.user);
     kickEnded();
     notices.tell(req.user, 'Your password was changed.');
     res.json({ ok: true });
@@ -633,6 +664,7 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
   app.post('/api/me/2fa/finish', json, (req, res) => {
     const recovery = auth.finish2fa(req.user, auth.sid(req), req.body?.code);
     log(req, 'Turned on two-factor authentication');
+    notices.tell(req.user, 'Two-factor authentication was turned on.');
     res.json({ recovery });
   });
   app.post('/api/me/2fa/stop', json, async (req, res) => {
@@ -724,7 +756,7 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
   app.get('/api/settings', serverOnly, (req, res) => res.json(settingsView(req)));
   app.patch('/api/settings', serverOnly, recent, json, async (req, res) => {
     const { certificate, ...patch } = req.body || {}; // certificate: { cert, key } as PEM text, or null to go back to our own
-    if (patch.require2fa === true && !req.user.totp) throw new HttpError(400, 'Turn on two-factor authentication for your own account first');
+    if ((patch.require2fa || patch.force2fa) && !req.user.totp && !(req.user.passkeys?.length && auth.hasFactor(req.user, auth.sid(req)))) throw new HttpError(400, 'Turn on two-factor authentication for your own account first, or log in with a passkey');
     const next = settings.merged(patch);
     if (patch.httpsUrl) organizations.checkAddress(patch.httpsUrl);
     // Whoever is here through the proxy would lock themselves out.
@@ -1525,6 +1557,11 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
   function kickCentral(match) {
     for (const [ws, { sid, central }] of uiClients) if (central && match({ sid, userId: central })) ws.close(4003, 'permissions changed');
   }
+  /** Since two-factor authentication became mandatory. */
+  const kickWithoutFactor = () => kick((c) => {
+    const user = auth.user(c.sid);
+    return !user || mustSetup(user, c.sid);
+  });
   const deny = (socket, status = '401 Unauthorized') => socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\n\r\n`);
 
   const upgrade = (req, socket, head) => {
@@ -1649,6 +1686,7 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
     software.syncAll();
     resources.syncAll();
     attestation.tick();
+    for (const end of tokens.ending()) alerts.event('the API token {name} ends in {days} day(s), and then whatever uses it stops working', end, undefined, { event: 'token' });
     const r = await backups.tick();
     if (r?.error) alerts.event('daily backup failed: {reason}', { reason: r.error }, undefined, { event: 'backup' });
   }, 60_000);
@@ -1669,5 +1707,5 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
     store.close();
   };
   groups.refresh(); // what became too old while the server was off
-  return { id: organization?.id ?? null, app, upgrade, requests, kickCentral, close, store, groups, accounts, tokens, events, database, devices, scripts, auth, oidc, invitations, enrollments, settings, mailer, webhook, alerts, backups, tls, queue, rollouts, software, resources, history, metrics, locations, usage, workflows, areas, attestation, homeAssistant, applySettings };
+  return { id: organization?.id ?? null, app, upgrade, requests, kickCentral, kickWithoutFactor, close, store, groups, accounts, tokens, events, database, devices, scripts, auth, oidc, invitations, notices, enrollments, settings, mailer, webhook, alerts, backups, tls, queue, rollouts, software, resources, history, metrics, locations, usage, workflows, areas, attestation, homeAssistant, applySettings };
 }

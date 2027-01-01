@@ -31,7 +31,7 @@ const SetupSteps = page(() => import('./pages/Setup.jsx'), 'SetupSteps');
 const Tablets = page(() => import('./pages/Tablets.jsx'), 'Tablets');
 const Accounts = page(() => import('./pages/Accounts.jsx'), 'Accounts');
 const Tokens = page(() => import('./pages/Tokens.jsx'), 'Tokens');
-const TwoFactor = page(() => import('./pages/TwoFactor.jsx'), 'TwoFactor');
+const MustTwoFactor = page(() => import('./pages/TwoFactor.jsx'), 'MustTwoFactor');
 const Roles = page(() => import('./pages/Users.jsx'), 'Roles');
 const Users = page(() => import('./pages/Users.jsx'), 'Users');
 const Welcome = page(() => import('./pages/Welcome.jsx'), 'Welcome');
@@ -70,7 +70,7 @@ function Screen() {
   if (phase === 'setup' || phase === 'join') return <SetupAccount />;
   if (phase === 'welcome') return <Welcome />;
   if (phase === 'login' || !db) return <Login />;
-  if (db.mustSetup2fa) return <Layout bare><TwoFactor must /></Layout>;
+  if (db.mustSetup2fa) return <Layout bare><MustTwoFactor /></Layout>;
   if (db.setup || (maySet(db) && name === 'setup')) return <SetupSteps />;
   return <Layout><Page /></Layout>;
 }

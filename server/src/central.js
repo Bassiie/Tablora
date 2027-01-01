@@ -85,6 +85,11 @@ export class Central {
     };
   }
 
+  /** Whether an organization where this user may work asks for two-factor authentication. */
+  wants2fa(user) {
+    return this.organizations.list.some((r) => this.access(user, r.id) && this.organizations.running.get(r.id)?.settings.all.require2fa);
+  }
+
   /** What an organization gets to know. */
   about(id) {
     const { main } = this.organizations;
@@ -96,11 +101,12 @@ export class Central {
         const name = String(username).trim().toLowerCase();
         return this.auth.users.some((u) => u.username === name && this.access(u, id)) ? this.auth.login(ip, name, ...rest) : null;
       },
-      passkey: (ip, credential, nonces) => {
+      passkey: (ip, credential, nonces, known) => {
         const found = this.auth.passkeys.find(credential?.id);
-        return found && this.access(found.user, id) ? this.auth.loginWithPasskey(ip, credential, nonces) : null;
+        return found && this.access(found.user, id) ? this.auth.loginWithPasskey(ip, credential, nonces, known) : null;
       },
       loggedIn: (user, action, ip) => main.store.audit(user.username, action, ip),
+      tell: (...args) => main.notices.tell(...args),
       places: (user) => this.places(this.auth.get(user.central)),
       users: () => this.auth.users.filter((u) => this.access(u, id)).map((u) => ({ id: u.id, username: nameOf(u), ...this.access(u, id), ...(!isOpen(u) && { closed: true }) })),
       /** Somebody at the address of the organization forgot the password; see Invitations. */

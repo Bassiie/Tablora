@@ -8,6 +8,7 @@ export const NOTICES = {
   wipe: { label: msg('A factory reset did not succeed or was cancelled') },
   rollout: { label: msg('A rollout starts, finishes or is paused') },
   login: { label: msg('Too many failed logins or wrong API tokens') },
+  token: { label: msg('An API token ends soon') },
   backup: { label: msg('The daily backup failed') },
   certificate: { label: msg('The certificate of the server expires soon'), main: true },
   standby: { label: msg('The standby server takes over or cannot be reached'), main: true },
