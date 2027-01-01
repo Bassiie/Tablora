@@ -319,8 +319,8 @@ Rollouts and workflows go on where they were. An alert can be sent twice.
 
 Choose **By rules** on the page of a group. Tablets then join and leave by themselves, and with that get or lose the profiles, workflows, areas and so on of the group.
 
-- **Rules** are about the model, the manufacturer, the name in Tablora, the version of Android, the age of the security patch, the version of the MDM app or an installed
-  app. Choose whether all rules have to fit, or at least one. While you edit, you see which tablets fit now.
+- **Rules** are about the model, the manufacturer, the name in Tablora, the version of Android, the age of the security patch, the version of the MDM app, an installed
+  app, the serial number or the [inventory](#inventory): the place, owner, note and the days until the warranty ends. Choose whether all rules have to fit, or at least one. While you edit, you see which tablets fit now.
 - **Versions:** "is 8" also fits 8.1. A tablet that did not report something yet does not fit. There is no "is not".
 - **When:** after a tablet connects or reports something new, after renaming it, after changing the rules, and every minute for the age of the security patch. An offline
   tablet keeps the last known values, and gets its other settings once it connects. A tablet only gets its settings again if its profiles really change.
@@ -330,7 +330,7 @@ Choose **By rules** on the page of a group. Tablets then join and leave by thems
 - **Going in and out:** a profile of the group can change what a rule is about, for example by removing the app. After joining 5 times within an hour, the tablet stays out for a while.
 - **Be careful with access and secrets.** The rules rely on what a tablet says about itself, and somebody who controls a tablet can change that, also its name when it is
   enrolled. The tablet then gets the profiles of the group, with for example wifi passwords, and the users, service accounts and API tokens with access to the group get access to the tablet. Choose tablets by
-  hand where that matters. Users who are not administrators cannot give a tablet a name with which it would change groups. Users who may install apps can influence a rule about an app.
+  hand where that matters. Users who do not manage groups cannot give a tablet a name or inventory with which it would change groups. Users who may install apps can influence a rule about an app.
 
 ## Logging in through a provider
 
@@ -380,6 +380,16 @@ CSV. The columns and the order are remembered per user. Select tablets to do som
 There are columns for among others the last time a tablet was seen, the battery, the wifi signal, the IP address, the free storage, the version of the app and
 everything that you save under [Measurements](#measurements). **Attention** shows problems first; point at it to see everything.
 
+## Inventory
+
+The page of a tablet shows its serial number, the MAC address of its wifi and, if it has a SIM slot, its IMEI. The app reads these as Device Owner; not every tablet
+gives all of them. The MAC address is that of the hardware. Android can show another one to every wifi network, so your router may not know this one.
+
+Under **Inventory** on that page you write down what the tablet does not know: its place, its owner, the end of the warranty and a note. This needs the permission to change
+settings, and everyone who sees the tablet can read it. It is in the columns of the table, in the report **Inventory**, which you can download as CSV, and in the rules of
+[groups](#groups-that-fill-themselves). Other systems change it with `PATCH /api/devices/ID` and `{"inventory": {"place": "Hall"}}`; fields that you leave out stay as they are. A tablet that is enrolled again is
+a new one for Tablora, so copy what you wrote down first.
+
 ## Several tablets at once
 
 Tick tablets on the **Tablets** page and choose an action. You only see actions that you have permission for.
@@ -428,6 +438,21 @@ password, or PEM files, with an RSA or EC key.
 - **Before it expires** you get an alert, 30 days ahead unless you change that under **Alerts**. Tablora does not renew certificates (no SCEP).
 - **Private keys** go to the tablet over https only and are never shown again. The server stores them readable, unless the database is
   encrypted, and they are in the backups, so encrypt those too.
+
+## Apps from an F-Droid repository or GitHub
+
+Under **Updates & apps > Apps > Automatic sources** the server fetches new versions of an app by itself, once a day. Only administrators can add a source.
+
+- **F-Droid:** fill in the address of a repository, such as `https://f-droid.org/repo` or `https://apt.izzysoft.de/fdroid/repo`, and the package name of the app. The repository needs the
+  current kind of index (`entry.json` and `index-v2.json`). The list of apps of f-droid.org itself is over 80 MB, and is downloaded again when it changed, once for all its apps together.
+- **GitHub:** fill in a public project as `owner/name`, and the name of the file in its releases, with `*` for the part that changes, such as `app-*-arm64.apk`. Exactly one file of a release has to fit. If
+  there are more, the page shows their names.
+- **Hold back:** is on by default. A new version then waits under **Available APKs** until an administrator releases it or makes a staged rollout. If you turn it off, tablets with the app in their
+  profile install every new version by themselves, so whoever controls the source decides what runs on them.
+- **What is checked:** everything goes over https, and the size and SHA-256 that the source gives have to match. The first version that arrives, or the newest one that you uploaded, decides which app it is and who signs it. Anything with another
+  signature is refused, and Android would do the same. Tablora does not check the signature of the F-Droid index itself, so check the first version when it matters.
+- **Older versions** are never fetched, and a version that you delete does not come back. Nothing is deleted by itself, so remove old versions now and then.
+- **An alert** tells about a new version, and about a source that failed three times in a row. Turn it off per channel under **Settings > Alerts**.
 
 ## App permissions and app settings
 
@@ -501,6 +526,19 @@ in the list to install or delete that. Three ways to install it:
     that you set them with. An installation that has already begun is finished.
   - **Backup:** a scheduled rollout from a backup only stays if it is still scheduled on the server at that moment. Otherwise it is
     stopped and mentioned in the log, so an old plan never starts unexpectedly.
+
+### Updating Android from a file
+
+Normally Android fetches its own updates, at the times that the profile allows. **Updates & apps > Android updates** is for when that is not enough, for example without an
+internet connection. An administrator uploads the update file (OTA) of the manufacturer there, chooses tablets and installs it.
+
+- **The file** has to come from the manufacturer, as the original zip file. Many manufacturers, such as Samsung, do not publish these; then this does not work. Android itself checks the signature.
+- **Which tablets:** the page shows which tablets fit the model and the version in the file, and why the others do not. A file with a complete update works from every older version.
+- **On the tablet:** the app needs Device Owner, twice the size of the file plus 0.5 GB of free storage, and wifi without a data limit. A download that breaks off goes on later. Android wants a charged battery.
+- **Restart:** the tablet restarts by itself when the update is ready, also while somebody uses it. With a lock code it stays offline until somebody enters that. If it still has the old version after the
+  restart, you see that on its page, in the log and as an alert about a failed installation.
+- **Offline tablets** start once they connect, within a week. You can cancel as long as Android is not installing.
+- **Not in backups:** the files are too large for that. Upload them again after moving to another server. A standby server does get them.
 
 ### If Play Protect blocks an update
 
@@ -724,6 +762,24 @@ what it used earlier in that month and while roaming. Your provider can count di
 - **Wifi:** Android does not block mobile data as such, but every metered network. That includes wifi that Android or the user sees as metered, such as the hotspot of a phone. Other wifi is not limited.
 - The tablet goes by its own clock. **Block changing the date and time** prevents that somebody starts a new month by hand.
 
+## Security log and network log
+
+Under **Logs of the tablet** in a profile, or for one tablet, you turn on two logs of Android. Both are off by default. The page of the tablet shows them under **Logs**, and **Reports** gives them
+as CSV.
+
+- **Security log:** failed attempts to unlock, USB debugging and the commands that were run with it, started, installed and removed apps, storage that was connected, certificates, wifi and Bluetooth, and
+  policies that changed. Which of these a tablet writes down depends on its version of Android.
+- **Network log:** which app looked up or connected to which address, and how often, added up per hour. Never what was sent, but this does show which websites somebody visits. Web pages in
+  the kiosk count as Tablora.
+- **Privacy:** these logs say a lot about a person. In many countries you need a good reason for them and have to tell the person. While one is on, the notification of the app says so, and for the network
+  log Android shows a notification of its own.
+- **Who sees it:** administrators, and users with the permission **See the security log and network log of tablets**. Nobody else gets that permission by itself. The logs do not go to Home Assistant. They are
+  part of backups, so encrypt those.
+- **Delay:** Android hands over the events in parts, often after one or two hours. Without a connection the app keeps them and sends them later, up to 400 parts.
+- **When you turn one off,** the server refuses new events right away. What was stored stays until it is too old: 30 days, unless you choose another number under **Settings > General**. Only administrators can
+  delete it earlier, and the log mentions that.
+- **Needs** Device Owner, and no other users on the tablet. If Android refuses a log, the tablet is no longer compliant and shows why.
+
 ## Areas
 
 An area is a circle around a place. Administrators make them under **Areas**, for all tablets or for groups, and choose the centre by typing
@@ -892,6 +948,7 @@ Under **Reports** you choose a report and, where it applies, a period of up to 9
 
 - **Availability and battery:** the percentage of the measurements, one per 15 minutes, in which the tablet was connected, with the lowest and
   average battery, the highest temperature and the lowest free storage. While the server is off there are no measurements, so that time does not count.
+- **Inventory** lists the serial numbers and what you wrote down about every tablet, see [Inventory](#inventory).
 - **Apps** needs the permission for apps. Apps that came with the tablet are only included if they were updated or are in a profile. A tablet
   reports the version code; the name of the version is known if that APK was uploaded.
 - **Log** is for administrators. How long it is kept is set under **Settings > General**.
@@ -961,7 +1018,7 @@ The fields in JSON:
 | Field | Contents |
 |---|---|
 | `time` | When it happened, in UTC, such as `2026-01-31T12:00:00.000Z` |
-| `event` | `offline`, `compliance`, `battery`, `temp`, `storage`, `unplugged`, `unlocked`, `update`, `rollout`, `wipe`, `backup`, `certificate`, `clientCertificate`, `dataWarning`, `dataLimit`, `workflow`, `login`, `pin`, `test` or `other` |
+| `event` | `offline`, `compliance`, `battery`, `temp`, `storage`, `unplugged`, `unlocked`, `update`, `rollout`, `source`, `wipe`, `backup`, `certificate`, `clientCertificate`, `dataWarning`, `dataLimit`, `workflow`, `login`, `pin`, `test` or `other` |
 | `recovery` | `true` if the problem is over |
 | `tablet` | Name of the tablet, or `null` if it is about the server |
 | `message` | What happened, in the language of the server |
@@ -970,6 +1027,21 @@ The fields in JSON:
 - **Addresses in your own network are allowed** on purpose, because Home Assistant and ntfy often run there. Only administrators can set the
   address. Redirects are not followed.
 - The token is not shown again after saving. The address is visible to administrators. Backups contain both, so encrypt them.
+
+## Forwarding the log to a SIEM
+
+Under **Settings > General > Forward the log**, Tablora sends every new line of the log to another system with syslog, for example a SIEM such as Wazuh, Graylog or Splunk. Try it with
+**Send test message** before you save.
+
+- **Format:** RFC 5424, facility 13 (audit), always in English. The message is a readable text, or JSON with separate fields: `time`, `source`, `user`, `action`, `target`, `params` and `message`. `action` is the
+  fixed text with `{places}` for the values, so rules can use it. Lines about something that failed or was refused have the level *warning*, the others *informational*.
+- **Connection:** TLS is best. Without encryption, everybody on the network in between can read along. Over TCP and TLS every message has its length in front (RFC 6587, octet counting). The certificate of the
+  server is checked, unless you turn that off.
+- **If it fails,** Tablora tries again, and goes on where it was, also after a restart. Settings shows the error and how many lines wait. Syslog itself has no confirmation, so what was on its way when a
+  connection broke can be lost. With UDP nobody notices.
+- **Logs of tablets:** the [security log and network log](#security-log-and-network-log) can go along, with `source` `security` and `network`. At most 5000 of these events wait, and not after a restart.
+- **Only new lines** from the moment of turning it on are sent. Other organizations on the server have their own log and forward it themselves; without permission for the network of the server they only reach
+  public addresses.
 
 ## Home Assistant
 

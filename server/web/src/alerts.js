@@ -7,6 +7,7 @@ export const NOTICES = {
   workflow: { label: msg('A workflow sends an alert') },
   wipe: { label: msg('A factory reset did not succeed or was cancelled') },
   rollout: { label: msg('A rollout starts, finishes or is paused') },
+  source: { label: msg('A source has a new version of an app, or keeps failing') },
   login: { label: msg('Too many failed logins or wrong API tokens') },
   token: { label: msg('An API token ends soon') },
   unused: { label: msg('An account has not been used for a long time') },

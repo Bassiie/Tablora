@@ -6,7 +6,7 @@ import { isSealed, unseal } from './vault.js';
 export const DB_FILE = 'tablora.db';
 
 /** Everything with an id of its own: one table per kind, with a tablet, profile, user and so on per row, as JSON. */
-export const COLLECTIONS = ['devices', 'profiles', 'groups', 'releases', 'files', 'rollouts', 'workflows', 'areas', 'scripts', 'metrics', 'users', 'roles', 'accounts', 'tokens', 'enrollments'];
+export const COLLECTIONS = ['devices', 'profiles', 'groups', 'releases', 'files', 'updates', 'appSources', 'rollouts', 'workflows', 'areas', 'scripts', 'metrics', 'users', 'roles', 'accounts', 'tokens', 'enrollments'];
 /** The other parts, such as the settings of the server, are rows in the table "state". */
 const CONFIG = [
   ...COLLECTIONS.map((name) => `CREATE TABLE IF NOT EXISTS ${name} (id TEXT PRIMARY KEY, position INTEGER NOT NULL, data TEXT NOT NULL CHECK (json_valid(data))) WITHOUT ROWID`),
@@ -36,6 +36,20 @@ const TABLES = {
   usage_screen: {
     columns: ['device', 'day', 'app', 'seconds'],
     sql: 'device TEXT NOT NULL, day TEXT NOT NULL, app TEXT NOT NULL, seconds INTEGER NOT NULL, PRIMARY KEY (device, day, app)',
+  },
+  security_events: {
+    columns: ['device', 'at', 'id', 'tag', 'level', 'data'],
+    sql: 'device TEXT NOT NULL, at INTEGER NOT NULL, id TEXT NOT NULL, tag INTEGER NOT NULL, level INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY (device, at, id)',
+  },
+  // Added up per hour. Port 0 is a name that was looked up.
+  network_events: {
+    columns: ['device', 'hour', 'app', 'host', 'port', 'count'],
+    sql: 'device TEXT NOT NULL, hour INTEGER NOT NULL, app TEXT NOT NULL, host TEXT NOT NULL, port INTEGER NOT NULL, count INTEGER NOT NULL, PRIMARY KEY (device, hour, app, host, port)',
+  },
+  // What was already received from the logs of a tablet.
+  log_batches: {
+    columns: ['device', 'id', 'at'],
+    sql: 'device TEXT NOT NULL, id TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (device, id)',
   },
   // The value is a number or a text, so its column has no type.
   samples: {

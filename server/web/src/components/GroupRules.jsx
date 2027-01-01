@@ -17,10 +17,16 @@ const FIELDS = {
   patch: [msg('Age of the security patch (days)'), [['older', msg('is more than')], ['newer', msg('is at most')]], () => []],
   version: [msg('Version of the MDM app'), VERSION, (d) => [d.info.versionName]],
   app: [msg('Installed app'), [['is', msg('is')]], (d) => Object.keys(d.info.packages || {})],
+  serial: [msg('Serial number'), TEXT, (d) => [d.info.serial]],
+  place: [msg('Place'), TEXT, (d) => [d.inventory?.place]],
+  owner: [msg('Owner'), TEXT, (d) => [d.inventory?.owner]],
+  note: [msg('Note'), TEXT, () => []],
+  warranty: [msg('Days until the warranty ends'), [['within', msg('is at most')], ['later', msg('is more than')]], () => []],
 };
+const DAYS = ['patch', 'warranty'];
 export const emptyRule = () => ({ field: 'model', op: 'is', value: '' });
 /** The rules as the server wants them: a number of days is a number. */
-export const readRules = ({ match, list }) => ({ match, list: list.map((r) => ({ ...r, value: r.field === 'patch' ? Number(r.value) : r.value })) });
+export const readRules = ({ match, list }) => ({ match, list: list.map((r) => ({ ...r, value: DAYS.includes(r.field) ? Number(r.value) : r.value })) });
 
 export const groupLabel = (g) => (g.rules ? t('{name} (by rules)', { name: g.name }) : g.name);
 
@@ -38,7 +44,7 @@ function Rule({ rule, onChange, onRemove }) {
     <Row>
       <Field label={t('Property')} hideLabel value={rule.field} onChange={(e) => onChange({ field: e.target.value, op: FIELDS[e.target.value][1][0][0], value: '' })} options={byLabel(Object.entries(FIELDS).map(([k, [label]]) => [k, t(label)]))} sx={{ flex: '2 1 200px', width: 'auto' }} />
       <Field label={t('Comparison')} hideLabel value={rule.op} onChange={(e) => onChange({ ...rule, op: e.target.value })} options={ops.map(([k, label]) => [k, t(label)])} sx={{ flex: '1 1 140px', width: 'auto' }} />
-      <Field label={t('Value')} hideLabel required value={rule.value} onChange={(e) => onChange({ ...rule, value: e.target.value })} type={rule.field === 'patch' ? 'number' : 'text'} htmlInput={rule.field === 'patch' ? { min: 1, max: 3650 } : { maxLength: rule.field === 'app' ? 255 : 100, list: id, autoCapitalize: 'none' }} sx={{ flex: '2 1 200px' }} />
+      <Field label={t('Value')} hideLabel required value={rule.value} onChange={(e) => onChange({ ...rule, value: e.target.value })} type={DAYS.includes(rule.field) ? 'number' : 'text'} htmlInput={DAYS.includes(rule.field) ? { min: 1, max: 3650 } : { maxLength: rule.field === 'app' ? 255 : 100, list: id, autoCapitalize: 'none' }} sx={{ flex: '2 1 200px' }} />
       <datalist id={id}>{known.map((v) => <option key={v} value={v} />)}</datalist>
       <IconAction icon={Delete} label={t('Remove rule')} onClick={onRemove} disabled={!onRemove} />
     </Row>

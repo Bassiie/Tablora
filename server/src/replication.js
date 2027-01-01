@@ -16,7 +16,8 @@ const FORGET = 60_000;
 const TLS_FILES = ['ca.key', 'ca.crt', 'server.key', 'server.crt', 'custom.key', 'custom.crt'];
 const UNIT = /^([0-9a-f]{12})?$/;
 const ID = /^[\w-]{1,40}$/;
-const KINDS = { apks: '.apk', files: '' };
+const KINDS = { apks: '.apk', files: '', updates: '' };
+const COLLECTION = { apks: 'releases', files: 'files', updates: 'updates' };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** The main organization is '' and has the data folder itself; see Organizations. */
@@ -90,7 +91,7 @@ export class Feed {
       const dir = unitDir(this.dataDir, unit);
       const list = (kind, items) => items.map((x) => [x.id, stat(path.join(dir, kind, x.id + KINDS[kind]))?.size]).filter(([, size]) => size !== undefined);
       const found = (kind) => (fs.existsSync(path.join(dir, kind)) ? fs.readdirSync(path.join(dir, kind)) : []).map((f) => ({ id: path.basename(f, KINDS[kind] || undefined) })).filter((x) => ID.test(x.id));
-      units[unit] = Object.fromEntries(Object.keys(KINDS).map((kind) => [kind, list(kind, store ? store.data[kind === 'apks' ? 'releases' : 'files'] : found(kind))]));
+      units[unit] = Object.fromEntries(Object.keys(KINDS).map((kind) => [kind, list(kind, store ? store.data[COLLECTION[kind]] : found(kind))]));
     }
     const tls = Object.fromEntries(TLS_FILES.map((f) => [f, path.join(this.dataDir, 'tls', f)]).filter(([, p]) => fs.existsSync(p)).map(([f, p]) => [f, fs.readFileSync(p, 'utf8')]));
     return { units, tls };
@@ -317,7 +318,7 @@ export class Replica {
 
   /** What there should be: [organization, kind, id, size, path]. */
   wanted() {
-    return Object.entries(this.meta.units).filter(([u]) => UNIT.test(u)).flatMap(([unit, x]) => Object.keys(KINDS).flatMap((kind) => x[kind].filter(([id]) => ID.test(id))
+    return Object.entries(this.meta.units).filter(([u]) => UNIT.test(u)).flatMap(([unit, x]) => Object.keys(KINDS).flatMap((kind) => (x[kind] || []).filter(([id]) => ID.test(id))
       .map(([id, size]) => [unit, kind, id, size, path.join(unitDir(this.dataDir, unit), kind, id + KINDS[kind])])));
   }
 

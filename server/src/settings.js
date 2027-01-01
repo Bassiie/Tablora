@@ -19,18 +19,21 @@ const DEFAULTS = {
   backup: { enabled: true, time: '03:30', keep: 14, passphrase: '', plain: false },
   location: { days: 30, map: false },
   usage: { days: 90 },
+  tabletLogs: { days: 30 },
   attestation: { revocation: false },
   log: { days: 365 },
+  syslog: { enabled: false, host: '', port: 6514, protocol: 'tls', insecure: false, format: 'text', tablets: false },
 };
 /** What belongs to the whole server: only the main organization can change it. */
 export const SERVER = ['httpsUrl', 'httpUrl', 'names', 'trustProxy', 'proxies', 'httpsOnly', 'force2fa'];
-const GROUPS = ['session', 'unused', 'mqtt', 'smtp', 'webhook', 'oidc', 'backup', 'location', 'usage', 'attestation', 'log'];
+const GROUPS = ['session', 'unused', 'mqtt', 'smtp', 'webhook', 'oidc', 'backup', 'location', 'usage', 'tabletLogs', 'attestation', 'log', 'syslog'];
 const SECRETS = [['mqtt', 'password'], ['smtp', 'password'], ['webhook', 'token'], ['oidc', 'clientSecret'], ['backup', 'passphrase']];
 
 const text = (max) => (v) => typeof v === 'string' && v.length <= max && !/[\r\n]/.test(v);
 const bool = (v) => typeof v === 'boolean';
 const int = (a, b) => (v) => Number.isInteger(v) && v >= a && v <= b;
 const origin = (scheme) => (v) => v === '' || (typeof v === 'string' && new RegExp(`^${scheme}://[^\\s'"/?#@]+$`).test(v) && URL.canParse(v));
+const hostName = (v) => v === '' || (typeof v === 'string' && v.length <= 253 && (net.isIP(v) > 0 || /^[a-z0-9]([a-z0-9._-]*[a-z0-9])?$/i.test(v)));
 /** Without a name and password in it: those belong in the token, which is kept secret. */
 const webAddress = (v) => v === '' || (typeof v === 'string' && v.length <= 2000 && /^https?:\/\/[^\s]+$/i.test(v) && URL.canParse(v) && !new URL(v).username && !new URL(v).password);
 /** The kinds of alerts that are not sent. What is not in the list is, so a kind that a later version adds starts turned on. */
@@ -61,7 +64,7 @@ const RULES = {
   mqtt: {
     commands: [(v) => Array.isArray(v) && v.every((x) => typeof x === 'string' && Object.hasOwn(COMMANDS, x)), 'What Home Assistant may do'],
     enabled: [bool, 'Home Assistant on'], port: [int(1, 65535), 'Port'], tls: [bool, 'Encrypted connection'], insecure: [bool, 'Certificate check'],
-    host: [(v) => v === '' || (typeof v === 'string' && v.length <= 253 && (net.isIP(v) > 0 || /^[a-z0-9]([a-z0-9._-]*[a-z0-9])?$/i.test(v))), 'Address of the MQTT broker'],
+    host: [hostName, 'Address of the MQTT broker'],
     user: [text(255), 'User name'], password: [text(500), 'Password'],
   },
   smtp: {
@@ -88,8 +91,13 @@ const RULES = {
   },
   location: { days: [int(1, 3650), 'Keep locations for (days)'], map: [bool, 'Show locations on a map'] },
   usage: { days: [int(1, 3650), 'Keep the usage of apps for (days)'] },
+  tabletLogs: { days: [int(1, 3650), 'Keep the security log and network log of tablets for (days)'] },
   attestation: { revocation: [bool, 'Check for revoked keys'] },
   log: { days: [int(1, 3650), 'Keep the log for (days)'] },
+  syslog: {
+    enabled: [bool, 'Forward the log'], host: [hostName, 'Address of the syslog server'], port: [int(1, 65535), 'Port'], protocol: [(v) => ['tls', 'tcp', 'udp'].includes(v), 'Connection'],
+    insecure: [bool, 'Certificate check'], format: [(v) => ['text', 'json'].includes(v), 'Format'], tablets: [bool, 'Also the security log and network log of tablets'],
+  },
 };
 
 function check(rules, patch) {
@@ -180,6 +188,7 @@ export class Settings {
     // The link never uses the address of a request: whoever sends that chooses what is in it.
     if (patch.forgot && !next.httpsUrl && !next.httpUrl) throw new HttpError(400, 'Fill in the address of this server first');
     if (next.webhook.enabled && !next.webhook.url) throw new HttpError(400, 'Fill in the address of the webhook');
+    if (next.syslog.enabled && !next.syslog.host) throw new HttpError(400, 'Fill in the address of the syslog server');
     if (next.mqtt.enabled && !next.mqtt.host) throw new HttpError(400, 'Fill in the address of the MQTT broker');
     if (next.smtp.enabled && !(next.smtp.host && next.smtp.from && next.smtp.to.length)) throw new HttpError(400, 'Fill in the server, the sender and at least one recipient');
     return next;

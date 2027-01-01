@@ -100,7 +100,8 @@ test('two-factor authentication', async () => {
   const { secret, qr } = await (await s.api('POST', 'me/2fa/begin', { password: 'secret123' })).json();
   assert.match(qr, /<svg/);
   assert.equal((await s.api('POST', 'me/2fa/finish', { code: '000000' })).status, 400);
-  const { recovery } = await (await s.api('POST', 'me/2fa/finish', { code: totp(secret, stepNow()) })).json();
+  const step = stepNow(); // once, because the next 30 seconds can begin during the test
+  const { recovery } = await (await s.api('POST', 'me/2fa/finish', { code: totp(secret, step) })).json();
   assert.equal(recovery.length, 10);
   const o = await (await s.api('GET', 'overview')).text();
   assert.ok(!o.includes(secret) && !o.includes('"recovery"') && !recovery.some((x) => o.includes(x)) && JSON.parse(o).me.twofa);
@@ -108,8 +109,8 @@ test('two-factor authentication', async () => {
   const no = await s.login();
   assert.equal(no.status, 401);
   assert.equal((await no.json()).needCode, true);
-  assert.equal((await s.login({ code: totp(secret, stepNow()) })).status, 401, 'the code of the confirmation was already used');
-  assert.equal((await s.login({ code: totp(secret, stepNow() + 1) })).status, 200);
+  assert.equal((await s.login({ code: totp(secret, step) })).status, 401, 'the code of the confirmation was already used');
+  assert.equal((await s.login({ code: totp(secret, step + 1) })).status, 200);
   assert.equal((await s.login({ code: recovery[0].toUpperCase() })).status, 200);
   assert.equal((await s.login({ code: recovery[0] })).status, 401, 'a recovery code works once');
 

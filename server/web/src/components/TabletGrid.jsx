@@ -125,6 +125,13 @@ function columns(db) {
     column('kiosk', t('Kiosk is locked'), (d) => yes(d.state.locked)),
     column('page', t('Page'), (d) => d.state.currentUrl, { width: 220 }),
     time('enrolledAt', t('Added on'), (d) => d.enrolledAt),
+    column('serial', t('Serial number'), (d) => d.info.serial),
+    column('wifiMac', t('Wifi MAC address'), (d) => d.info.wifiMac, { width: 150 }),
+    column('imei', t('IMEI'), (d) => d.info.imei, { width: 150 }),
+    column('place', t('Place'), (d) => d.inventory?.place),
+    column('owner', t('Owner'), (d) => d.inventory?.owner),
+    column('warranty', t('Warranty until'), (d) => d.inventory?.warranty),
+    column('note', t('Note'), (d) => d.inventory?.note, { width: 200 }),
     // Values can be numbers and texts at the same time, if they come from a script.
     ...db.metrics.map((m) => {
       const read = (d) => d.metrics[m.id]?.value;

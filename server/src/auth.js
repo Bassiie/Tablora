@@ -66,6 +66,7 @@ export const PERMISSIONS = {
   config: 'Change settings, including the PIN, and run diagnostics',
   location: 'See where tablets are and were',
   usage: 'See the data usage and screen time of apps',
+  logs: 'See the security log and network log of tablets',
   manage: 'Manage tablets, profiles and groups, and change settings',
   users: 'Manage users, with at most the own permissions and tablets',
 };

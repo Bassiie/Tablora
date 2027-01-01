@@ -251,6 +251,21 @@ function Usage({ s, save }) {
   );
 }
 
+function TabletLogs({ s, save }) {
+  return (
+    <Section title={t('Logs of the tablets')}>
+      <Form ok={t('Saved')} onSend={(f) => save({ tabletLogs: { days: Number(f.get('days')) } })}>
+        {(busy) => (
+          <Page>
+            <Fields><Field label={t('Keep the security log and network log of tablets for (days)')} name="days" type="number" defaultValue={s.tabletLogs.days} required help={t('Older events are deleted, also after lowering this.')} htmlInput={{ min: 1, max: 3650 }} /></Fields>
+            <div><Submit busy={busy}>{t('Save')}</Submit></div>
+          </Page>
+        )}
+      </Form>
+    </Section>
+  );
+}
+
 function Log({ s, save }) {
   return (
     <Section title={t('Log')}>
@@ -259,6 +274,42 @@ function Log({ s, save }) {
           <Page>
             <Fields><Field label={t('Keep the log for (days)')} name="days" type="number" defaultValue={s.log.days} required help={t('Older lines are deleted, also after lowering this.')} htmlInput={{ min: 1, max: 3650 }} /></Fields>
             <div><Submit busy={busy}>{t('Save')}</Submit></div>
+          </Page>
+        )}
+      </Form>
+    </Section>
+  );
+}
+
+/** Sends the log to another system. What was filled in can be tried out before saving. */
+function Forward({ s, save }) {
+  const { manageOnly } = useDb();
+  const c = s.syslog, st = s.syslogStatus;
+  const [protocol, setProtocol] = useState(c.protocol);
+  const form = useRef(null);
+  const read = (f) => ({ host: f.get('host').trim(), port: Number(f.get('port')), protocol, insecure: protocol === 'tls' ? f.has('insecure') : c.insecure, format: f.get('format'), tablets: manageOnly ? c.tablets : f.has('tablets') });
+  return (
+    <Section title={t('Forward the log')} action={<Pill tone={c.enabled ? (st.lastError ? 'bad' : 'ok') : 'off'}>{c.enabled ? (st.lastError ? t('Failed') : t('On')) : t('Off')}</Pill>}>
+      <Form ref={form} ok={t('Saved')} onSend={(f) => save({ syslog: { ...read(f), enabled: f.has('enabled') } })}>
+        {(busy) => (
+          <Page>
+            <Dim small>{t('Sends every new line of the log to another system, such as a SIEM, with syslog (RFC 5424). Always in English.')}</Dim>
+            {c.enabled && st.lastError && <Note severity="error">{t('Sending failed: {reason}', { reason: st.lastError })}. {t('{count} message(s) wait for another attempt.', { count: st.waiting })}</Note>}
+            {c.enabled && st.lastSent && <Dim small>{t('Last sent: {time}.', { time: when(st.lastSent) })}</Dim>}
+            <Check label={t('Forward the log')} name="enabled" defaultChecked={c.enabled} />
+            <Fields>
+              <Field label={t('Address of the syslog server')} name="host" defaultValue={c.host} htmlInput={{ maxLength: 253, autoCapitalize: 'none', spellCheck: false }} />
+              <Field label={t('Port')} name="port" type="number" defaultValue={c.port} required htmlInput={{ min: 1, max: 65535 }} help={t('Usually 6514 with encryption and 514 without')} />
+              <Field label={t('Connection')} value={protocol} onChange={(e) => setProtocol(e.target.value)} options={[['tls', t('Encrypted (TLS)')], ['tcp', t('Unencrypted (TCP)')], ['udp', t('Unencrypted (UDP)')]]} />
+              <Field label={t('Format')} name="format" defaultValue={c.format} options={[['text', t('Text')], ['json', 'JSON']]} />
+            </Fields>
+            {protocol !== 'tls' && <Note severity="warning">{t('Everybody on the network in between can read along.')}{protocol === 'udp' && ` ${t('With UDP nobody notices when messages get lost.')}`}</Note>}
+            {protocol === 'tls' && <Check label={t('Accept any certificate')} name="insecure" defaultChecked={c.insecure} help={t('Only for a server of your own with a certificate that it made itself. The connection is then encrypted, but somebody in between can pretend to be that server.')} />}
+            {!manageOnly && <Check label={t('Also the security log and network log of tablets')} name="tablets" defaultChecked={c.tablets} help={t('As far as these are on for a tablet. Whoever can read the other system then sees them too.')} />}
+            <Row>
+              <Submit busy={busy}>{t('Save')}</Submit>
+              <RunButton ok={t('Test message sent')} onRun={() => api('POST', 'settings/testsyslog', read(new FormData(form.current)))}>{t('Send test message')}</RunButton>
+            </Row>
           </Page>
         )}
       </Form>
@@ -389,7 +440,9 @@ export function Settings() {
           <Company s={s} save={save('company')} />
           <Location key={key('location')} s={s} save={save('location')} />
           <Usage key={key('usage')} s={s} save={save('usage')} />
+          <TabletLogs key={key('tabletLogs')} s={s} save={save('tabletLogs')} />
           <Log key={key('log')} s={s} save={save('log')} />
+          <Forward key={key('syslog')} s={s} save={save('syslog')} />
           <Authenticity key={key('attestation')} s={s} save={save('attestation')} />
         </>
       )}

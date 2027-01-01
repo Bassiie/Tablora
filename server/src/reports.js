@@ -4,6 +4,7 @@ import { COLUMNS as ACCESS } from './accessReview.js';
 import { AGENT_PACKAGE } from './devices.js';
 import { HttpError } from './errors.js';
 import { translate } from './i18n.js';
+import { KINDS } from './tabletLogs.js';
 import { APPS, isoDay } from './usage.js';
 
 const DAY = 24 * 3600_000;
@@ -11,8 +12,10 @@ const MAX_DAYS = 90;
 const BATCH = 1000;
 /** Only for users with the permission "usage" on the tablet. */
 const USAGE = ['usage', 'usageApps'];
+/** The same for "logs". */
+const LOGS = ['security', 'network'];
 /** Only as CSV, because these can be very long. */
-const LONG = ['measurements', 'metrics', 'usageApps'];
+const LONG = ['measurements', 'metrics', 'usageApps', ...LOGS];
 
 /** Values come from the tablet, so they can be anything. */
 const text = (v) => (typeof v === 'string' || typeof v === 'number' ? String(v) : '');
@@ -24,6 +27,10 @@ const COLUMNS = {
   tablets: [
     { msg: 'Tablet' }, { msg: 'Groups' }, { msg: 'Profiles' }, { msg: 'Model' }, { msg: 'Android' }, { msg: 'Security patch' }, { msg: 'MDM app' },
     { msg: 'Last seen', time: true }, { msg: 'Battery', unit: '%' }, { msg: 'Free storage', unit: 'GB' }, { msg: 'Compliance' },
+  ],
+  inventory: [
+    { msg: 'Tablet' }, { msg: 'Groups' }, { msg: 'Manufacturer' }, { msg: 'Model' }, { msg: 'Serial number' }, { msg: 'Wifi MAC address' }, { msg: 'IMEI' },
+    { msg: 'Place' }, { msg: 'Owner' }, { msg: 'Warranty until' }, { msg: 'Note' }, { msg: 'Added on', time: true },
   ],
   availability: [
     { msg: 'Tablet' }, { msg: 'Groups' }, { msg: 'Measurements' }, { msg: 'With a connection', unit: '%' }, { msg: 'Lowest battery', unit: '%' },
@@ -37,6 +44,8 @@ const COLUMNS = {
   usageApps: [
     { msg: 'Tablet' }, { msg: 'Day' }, { msg: 'Package' }, { msg: 'Mobile data', unit: 'MB' }, { msg: 'Data over wifi', unit: 'MB' }, { msg: 'Screen time', unit: 'min' },
   ],
+  security: [{ msg: 'Tablet' }, { msg: 'Time', time: true }, { msg: 'Kind' }, { msg: 'Event' }],
+  network: [{ msg: 'Tablet' }, { msg: 'Hour', time: true }, { msg: 'App' }, { msg: 'Address' }, { msg: 'Port' }, { msg: 'Times' }],
   access: ACCESS,
   log: [{ msg: 'Time', time: true }, { msg: 'Who' }, { msg: 'What' }, { msg: 'On what' }],
   measurements: [
@@ -57,9 +66,9 @@ const line = (cells) => `${cells.join(',')}\r\n`;
 /** Every report is a list of columns with rows. A cell is a text, a number, null, or { msg, params } that still has to be translated, or a list of those. */
 export class Reports {
   /** `view` gives a tablet as this user may see it, `used` the usage of its apps. */
-  constructor(store, auth, groups, view, used, review) {
+  constructor(store, auth, groups, view, used, review, tabletLogs) {
     const { database } = store;
-    Object.assign(this, { store, auth, groups, view, used, review });
+    Object.assign(this, { store, auth, groups, view, used, review, tabletLogs });
     // Without a connection there is a measurement without values.
     this.summary = database.prepare(`SELECT count(*) AS total, count(coalesce(battery, temp, wifi, storage, memory)) AS online,
       min(battery) AS low, avg(battery) AS average, max(temp) AS heat, min(storage) AS storage FROM measurements WHERE device = ? AND at >= ?`);
@@ -72,6 +81,7 @@ export class Reports {
     if (!Object.hasOwn(COLUMNS, name)) throw new HttpError(404, 'Not found');
     if (['log', 'access'].includes(name) && !user.admin) throw new HttpError(403, 'Administrators only');
     if (USAGE.includes(name) && !this.auth.has(user, 'usage')) throw new HttpError(403, 'You do not have permission for this');
+    if (LOGS.includes(name) && !this.auth.has(user, 'logs')) throw new HttpError(403, 'You do not have permission for this');
     if (name === 'apps' && !this.auth.has(user, 'apps')) throw new HttpError(403, 'You do not have permission for this');
     const period = Number(days);
     if (!Number.isInteger(period) || period < 1 || period > MAX_DAYS) throw new HttpError(400, 'Choose a period from 1 to {max} days', { params: { max: MAX_DAYS } });
@@ -99,6 +109,13 @@ export class Reports {
       d.name, d.groupNames, d.profileNames, `${text(info.manufacturer)} ${text(info.model)}`.trim(), text(info.android), text(info.patch), text(info.versionName),
       d.seenAt, number(state.battery), number(state.storageFree && state.storageFree / 1e9, 1),
       !c ? { msg: 'Not checked' } : c.length ? { msg: 'Not compliant: {count} problem(s)', params: { count: c.length } } : { msg: 'Compliant' },
+    ]);
+  }
+
+  *inventory(devices) {
+    yield devices.map(({ info, inventory = {}, ...d }) => [
+      d.name, d.groupNames, text(info.manufacturer), text(info.model), text(info.serial), text(info.wifiMac), text(info.imei),
+      text(inventory.place), text(inventory.owner), text(inventory.warranty), text(inventory.note), d.enrolledAt,
     ]);
   }
 
@@ -141,6 +158,14 @@ export class Reports {
         yield this.used.apps(d.id, day, day).map((a) => [d.name, day, APPS[a.app] || a.app, per(a.mobile, 1e6, 3), per(a.wifi, 1e6, 3), per(a.seconds, 60, 1)]);
       }
     }
+  }
+
+  *security(devices, since) {
+    for (const d of devices) for (const rows of this.tabletLogs.events(d.id, since, BATCH)) yield rows.map((r) => [d.name, r.at, KINDS[r.kind], { msg: r.msg, params: r.params }]);
+  }
+
+  *network(devices, since) {
+    for (const d of devices) for (const rows of this.tabletLogs.connections(d.id, since)) yield rows.map((r) => [d.name, r.hour, r.app, r.host, r.port || null, r.count]);
   }
 
   *log(since) {

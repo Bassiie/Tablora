@@ -10,6 +10,7 @@ import { Columns, Dim, Facts, Field, LABEL, Page, Row, RunButton, Section, Strip
 import { msg, size, t, when } from '../../i18n.js';
 import { may, useDb } from '../../store.js';
 import { Authenticity } from './Authenticity.jsx';
+import { Inventory } from './Inventory.jsx';
 import { Lost } from './Lost.jsx';
 import { Messages } from './Messages.jsx';
 
@@ -38,6 +39,7 @@ function Status({ d }) {
     [t('Device'), [
       [t('Model'), `${i.manufacturer || ''} ${i.model || ''}`.trim()], [t('Android'), i.android], [t('Security patch'), i.patch],
       [t('Android update'), s.pendingUpdate && t('Waiting since {time}', { time: when(s.pendingUpdate) })],
+      [t('Serial number'), i.serial], [t('Wifi MAC address'), i.wifiMac], [t('IMEI'), i.imei],
       [t('WebView'), i.webview], [t('MDM app'), i.versionName], [t('Free memory'), free(s.ramFree, s.ramTotal)],
       [t('Proximity sensor'), i.proximity != null && (i.proximity ? t('Present') : t('Not present'))],
       [t('Motion'), d.config?.motionEnabled && !s.motionError && yes(s.motion)],
@@ -144,6 +146,7 @@ export function Overview({ d }) {
           <Status d={d} />
           {d.update && may(db, 'apps') && <Box><RunButton variant="contained" ok={t('Update sent')} onRun={() => api('POST', `devices/${d.id}/install/${d.update.id}`)}>{t('Update to {version}', { version: d.update.versionName })}</RunButton></Box>}
         </Section>
+        <Inventory d={d} />
         {may(db, 'control') && <Messages d={d} />}
         <Authenticity d={d} />
       </Columns>

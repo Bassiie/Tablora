@@ -26,9 +26,11 @@ One server in Docker, one app on the tablets, no cloud and no accounts elsewhere
 - **Groups and several tablets at once:** assign a profile to tablets or to a group, with exceptions, and rename, install apps or send files for a whole selection. A group can also fill
   itself by rules, such as the model or the version of Android.
 - **One table of all tablets:** choose the columns, sort, filter, search and export.
+- **Inventory:** serial number, MAC address and IMEI, with a place, owner, warranty date and note, for the table, reports and the rules of groups.
 - **Apps and updates:** install, update, hide and remove apps silently. Update the app itself over the air (see [limitations](#limitations)), in stages or at a planned time, and plan the
-  updates of Android.
+  updates of Android. Or install an update file of the manufacturer on tablets yourself.
 - **App permissions and settings:** allow or refuse the permissions of apps, such as the camera, and fill in their settings from a distance, also those of OEMConfig apps.
+- **Apps from F-Droid or GitHub:** the server fetches new versions by itself, and holds them back until you release them if you like.
 - **Apps of several APKs:** upload a bundle (`.apks`, `.xapk` or `.apkm`), and every tablet gets the parts that fit.
 - **Shell scripts and Android settings:** run scripts by hand or from a profile, with the rights of the app (no root), and set the global and system settings of Android.
 - **Restrictions and network:** turn off parts of Android, and set a VPN that is always on, a proxy, allowed wifi networks and private DNS. A tablet that
@@ -43,10 +45,12 @@ One server in Docker, one app on the tablets, no cloud and no accounts elsewhere
 **Keeping an eye on things**
 
 - **Compliance, diagnostics and alerts:** rules that tablets have to follow, a log, and alerts by e-mail or webhook, such as [ntfy](https://ntfy.sh).
+- **Forward the log:** send it to a SIEM with syslog, over TLS.
 - **Authenticity:** the security hardware of a tablet proves that Android was not modified and the bootloader is locked. Without Google Play Services.
 - **Measurements:** choose which values of the tablets are saved and how often, such as the wifi signal or the output of a script, with charts and CSV.
 - **Reports:** tablets, availability and battery, apps, compliance and the log, per group and period, also as CSV.
 - **Data usage and screen time, if you want it:** per app and per day, and a monthly limit for mobile data that can send an alert or block it. Off by default.
+- **Security log and network log, if you want them:** failed unlock attempts, USB debugging and started apps, and which addresses apps use. Off by default, and only for users with permission.
 - **Lost mode:** lock a lost tablet with a message, a phone number and an alarm, or erase it.
 - **Location, if you want it:** the last position of a tablet and its history. Off by default, and only for users with permission.
 

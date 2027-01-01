@@ -26,6 +26,8 @@ import java.util.TimeZone
 class AdminReceiver : DeviceAdminReceiver() {
     override fun onProfileProvisioningComplete(context: Context, intent: Intent) = Setup.offer(Setup.extras(intent))
     override fun onPasswordChanged(context: Context, intent: Intent, user: UserHandle) { MdmService.instance?.stateSoon() }
+    override fun onSecurityLogsAvailable(context: Context, intent: Intent) = DeviceLogs.securityAvailable(context)
+    override fun onNetworkLogsAvailable(context: Context, intent: Intent, batchToken: Long, networkLogsCount: Int) = DeviceLogs.networkAvailable(context, batchToken)
     /** Without this an app in the kiosk could not get a certificate: the screen of Android to choose one is not allowed there. */
     override fun onChoosePrivateKeyAlias(context: Context, intent: Intent, uid: Int, uri: Uri?, alias: String?) = Certificates.choose(Certificates.names, alias)
 }
@@ -54,7 +56,7 @@ object Policy {
         val lost = Prefs.lost != null
         val home = ComponentName(ctx, "${ctx.packageName}.HomeAlias")
 
-        for (p in listOf(Manifest.permission.POST_NOTIFICATIONS, Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)) {
+        for (p in listOf(Manifest.permission.POST_NOTIFICATIONS, Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO, Manifest.permission.READ_PHONE_STATE)) {
             dpm.setPermissionGrantState(admin, ctx.packageName, p, DevicePolicyManager.PERMISSION_GRANT_STATE_GRANTED)
         }
         dpm.setLockTaskPackages(admin, if (kiosk) (listOf(ctx.packageName) + if (lost) emptyList() else Prefs.allowedApps).toTypedArray() else emptyArray())
@@ -84,6 +86,7 @@ object Policy {
         Apn.follow(ctx)
         device(ctx, dpm, admin)
         Protection.apply(ctx)
+        DeviceLogs.sync(ctx)
     }
 
     private val restrictions = mapOf(

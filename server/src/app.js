@@ -10,6 +10,7 @@ import { WebSocketServer } from 'ws';
 import { Store, randomToken } from './store.js';
 import { Auth, Limiter, NO_INVITE, PERMISSIONS, permissionsOf } from './auth.js';
 import { AGENT_PACKAGE, Devices } from './devices.js';
+import { writer } from './disk.js';
 import { Enrollments } from './enrollment.js';
 import { Invitations } from './invitations.js';
 import { Notices } from './notices.js';
@@ -27,9 +28,13 @@ import { QUIET, actionArgs, actionPermission, runAction } from './actions.js';
 import { ONCE, QUEUEABLE, Queue } from './queue.js';
 import { Rollouts } from './rollouts.js';
 import { Software } from './software.js';
+import { AppSources } from './appSources.js';
+import { Syslog } from './syslog.js';
+import { SystemUpdates } from './systemUpdates.js';
 import { Resources } from './resources.js';
 import { History } from './history.js';
 import { Locations } from './locations.js';
+import { TabletLogs } from './tabletLogs.js';
 import { Usage, isDay } from './usage.js';
 import { Groups } from './groups.js';
 import { Metrics, SOURCES } from './metrics.js';
@@ -172,6 +177,9 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
   const history = new History(database, devices, dataDir);
   const locations = new Locations(database, devices, settings);
   const usage = new Usage(database, devices, settings);
+  const tabletLogs = new TabletLogs(database, devices, settings);
+  const syslog = new Syslog(store, settings, devices, outbound);
+  const systemUpdates = new SystemUpdates(store, devices);
   const metrics = new Metrics(store, devices, scripts);
   const areas = new Areas(store, devices, locations, workflows);
   const attestation = new Attestation(store, devices, settings, dataDir);
@@ -213,9 +221,10 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
   /** Puts the settings of the server into effect, at the start and after every change. */
   const applySettings = async () => {
     await tls?.load(certNames());
-    locations.last = usage.last = 0; // the number of days can be different
+    locations.last = usage.last = tabletLogs.last = 0; // the number of days can be different
     store.trim(Date.now() - settings.all.log.days * 86400_000);
     attestation.refresh();
+    syslog.apply();
     homeAssistant.apply().catch((e) => console.error('MQTT', e));
   };
   await applySettings();
@@ -308,6 +317,8 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
   });
   app.get('/device/files/:id', deviceAuth, (req, res) =>
     res.sendFile(path.resolve(store.filePath(resources.allowed(req.deviceId, req.params.id)))));
+
+  app.get('/device/updates/:id', deviceAuth, (req, res) => res.sendFile(systemUpdates.file(req.deviceId, req.params.id)));
 
   // Tablet delivers a file; it streams straight to the browser.
   app.put('/device/transfers/:id', deviceAuth, async (req, res) => {
@@ -611,7 +622,7 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
     return v;
   };
   const review = new AccessReview({ store, auth, tokens, accounts, settings, organizations, organization });
-  const reports = new Reports(store, auth, groups, deviceView, usage, review);
+  const reports = new Reports(store, auth, groups, deviceView, usage, review, tabletLogs);
 
   app.post('/api/logout', (req, res) => {
     const sid = auth.sid(req);
@@ -753,7 +764,7 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
         users: auth.users.filter((u) => auth.covers(user, u)).map((u) => ({ ...auth.view(u), sessions: auth.sessionsOf(u).length, idleDays: review.idle(u.loginAt || u.createdAt) })),
         roles: auth.roles.filter((r) => admin || r.permissions.every((p) => p !== 'users' && auth.has(user, p))),
       }),
-      ...(admin && { tokens: tokens.view(), accounts: accounts.list.map((a) => ({ ...a, tokens: tokens.view(a.id) })), rollouts: store.data.rollouts, workflows: workflows.view(), areas: areas.list, sources: Object.entries(SOURCES).map(([key, { msg, unit = '', kind }]) => ({ key, msg, unit, kind })) }),
+      ...(admin && { tokens: tokens.view(), accounts: accounts.list.map((a) => ({ ...a, tokens: tokens.view(a.id) })), rollouts: store.data.rollouts, updates: store.data.updates, appSources: appSources.view(), workflows: workflows.view(), areas: areas.list, sources: Object.entries(SOURCES).map(([key, { msg, unit = '', kind }]) => ({ key, msg, unit, kind })) }),
     });
   });
 
@@ -798,7 +809,7 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
     onHttp: Object.values(store.data.devices).filter((d) => d.secure === false).map((d) => d.name),
     homeAssistant: homeAssistant.view(), commands: COMMANDS,
     oidcRedirect: oidc.redirect,
-    mail: mailer.status, webhookStatus: webhook.status,
+    mail: mailer.status, webhookStatus: webhook.status, syslogStatus: syslog.status,
     attestationStatus: attestation.status, backupStatus: backups.status, backups: backups.list(),
   });
   app.get('/api/settings', serverOnly, (req, res) => res.json(settingsView(req)));
@@ -849,6 +860,15 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
     const message = translate(settings.all.language, 'The webhook of Tablora works.');
     try {
       await webhook.deliver(next.webhook, { at: Date.now(), event: 'test', recovery: false, tablet: null, message, text: message });
+    } catch (e) {
+      throw new HttpError(502, 'Sending failed: {reason}', { params: { reason: e.message } });
+    }
+    res.json({ ok: true });
+  });
+  app.post('/api/settings/testsyslog', serverOnly, json, async (req, res) => {
+    const next = settings.merged({ syslog: { ...req.body, enabled: true } });
+    try {
+      await syslog.test(next.syslog, 'Forwarding the log of Tablora works.');
     } catch (e) {
       throw new HttpError(502, 'Sending failed: {reason}', { params: { reason: e.message } });
     }
@@ -940,6 +960,7 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
     workflows.load();
     areas.load();
     metrics.load();
+    systemUpdates.load();
     groups.refresh();
     await applySettings();
     auth.claimServer();
@@ -977,7 +998,7 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
   async function receiveBackup(req, dir, use) {
     const file = backups.uploadPath(dir);
     try {
-      await pipeline(req, measured(req, 2), fs.createWriteStream(file, { mode: 0o600 }));
+      await pipeline(req, measured(req, 2), await writer(file, 0o600));
       await use(file, headerText(req, 'x-passphrase'));
     } finally {
       fs.rmSync(file, { force: true });
@@ -1305,13 +1326,14 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
   });
   app.patch('/api/devices/:id', json, (req, res) => {
     const d = allow(req, 'config');
-    const { name, config, profileIds } = req.body || {};
+    const { name, config, profileIds, inventory } = req.body || {};
     // Assigning a profile shows its contents, so that is only possible with profiles that this user already sees.
     const known = knownProfiles(req.user);
     if (Array.isArray(profileIds) && profileIds.some((p) => !known.has(p) && store.data.profiles.some((x) => x.id === p))) throw new HttpError(403, 'Only administrators can assign a profile that is on none of your tablets');
-    if (name !== undefined) groups.checkRename(req.user, d, name);
+    const described = name !== undefined || inventory !== undefined;
+    if (described) groups.checkChange(req.user, d, devices.changed(d.id, { name, inventory }));
     if (config || profileIds !== undefined) devices.setConfig(d.id, config, profileIds);
-    if (name !== undefined) devices.rename(d.id, name);
+    if (described) devices.describe(d.id, { name, inventory });
     log(req, 'Changed settings', d.name);
     res.json(deviceView(req.user, d.id));
   });
@@ -1442,14 +1464,19 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
         size += chunk.length;
         yield chunk;
       }
-    }, fs.createWriteStream(file));
+    }, await writer(file));
     return { size, sha256: hash.digest('hex') };
   };
-  app.put('/api/releases', adminOnly, recent, async (req, res) => {
+  /** Stores an app. `write` puts it in a file and returns its size and hash; `check` can refuse it, or return false to do nothing with it. */
+  const addRelease = async (write, check, hold) => {
     const id = randomToken(9);
     const file = store.apkPath({ id });
     try {
-      const r = { id, ...(await receive(req, file)), uploadedAt: Date.now(), ...(await readRelease(file, (n) => path.join(dataDir, `upload-${id}-${n}.part`), disk?.meter(2))), ...(req.query.hold && { held: true }) };
+      const r = { id, ...(await write(file)), uploadedAt: Date.now(), ...(await readRelease(file, (n) => path.join(dataDir, `upload-${id}-${n}.part`), disk?.meter(2))), ...(hold && { held: true }) };
+      if (check?.(r) === false) {
+        fs.rmSync(file, { force: true });
+        return r;
+      }
       if (r.package === AGENT_PACKAGE && r.parts) throw new HttpError(400, 'The MDM app has to be a single APK');
       const known = store.data.releases.find((x) => x.package === r.package);
       if (r.package === AGENT_PACKAGE && known && known.cert !== r.cert) {
@@ -1459,14 +1486,42 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
         throw new HttpError(409, '{package} version {code} already exists; raise the versionCode', { params: { package: r.package, code: r.versionCode } });
       }
       store.data.releases.push(r);
-      log(req, 'Added APK', `${r.package} ${r.versionName}`);
       store.flush();
       released();
-      res.json(r);
+      return r;
     } catch (e) {
       fs.rmSync(file, { force: true });
       throw e;
     }
+  };
+  app.put('/api/releases', adminOnly, recent, async (req, res) => {
+    const r = await addRelease((file) => receive(req, file), null, req.query.hold);
+    log(req, 'Added APK', `${r.package} ${r.versionName}`);
+    res.json(r);
+  });
+  const appSources = new AppSources(store, {
+    add: addRelease, outbound, disk, alerts, changed: () => devices.emit('appSources'),
+  });
+  const sourceName = (s) => s.repo || `${s.package} (${s.url})`;
+  const checkSources = (list) => { appSources.check(list).catch((e) => console.error('Checking the sources of apps failed', e)); };
+  app.post('/api/app-sources', adminOnly, recent, json, (req, res) => {
+    const s = appSources.create(req.body);
+    log(req, 'Added source of an app', sourceName(s));
+    checkSources([s]);
+    res.json({ id: s.id });
+  });
+  app.post('/api/app-sources/:id/check', adminOnly, (req, res) => {
+    checkSources([appSources.get(req.params.id)]);
+    res.json({ ok: true });
+  });
+  app.patch('/api/app-sources/:id', adminOnly, recent, json, (req, res) => {
+    const s = appSources.hold(req.params.id, req.body?.hold);
+    log(req, 'Changed source of an app', sourceName(s));
+    res.json({ ok: true });
+  });
+  app.delete('/api/app-sources/:id', adminOnly, (req, res) => {
+    log(req, 'Deleted source of an app', sourceName(appSources.remove(req.params.id)));
+    res.json({ ok: true });
   });
   /** After a change in the available apps: refresh the screens and bring tablets up to date. */
   const released = () => {
@@ -1525,6 +1580,27 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
     res.json({ ok: true });
   });
 
+  app.put('/api/updates', adminOnly, recent, async (req, res) => {
+    const u = await systemUpdates.add(req.query.name, (file) => receive(req, file));
+    log(req, 'Added Android update', u.name);
+    res.json(u);
+  });
+  app.delete('/api/updates/:id', adminOnly, (req, res) => {
+    log(req, 'Deleted Android update', systemUpdates.remove(req.params.id).name);
+    res.json({ ok: true });
+  });
+  app.get('/api/updates/:id/tablets', adminOnly, (req, res) => res.json(systemUpdates.fits(req.params.id)));
+  app.post('/api/devices/:id/system-update', adminOnly, json, (req, res) => {
+    const u = systemUpdates.start(req.params.id, req.body?.updateId, req.user.username);
+    log(req, 'Started Android update', `${devices.get(req.params.id).name}: ${u.name}`);
+    res.json(deviceView(req.user, req.params.id));
+  });
+  app.delete('/api/devices/:id/system-update', adminOnly, (req, res) => {
+    const job = systemUpdates.cancel(req.params.id);
+    if (job) log(req, 'Cancelled Android update', `${devices.get(req.params.id).name}: ${job.name}`);
+    res.json(deviceView(req.user, req.params.id));
+  });
+
   app.get('/api/devices/:id/history', allowed(), (req, res) => res.json(history.get(req.params.id)));
   app.get('/api/devices/:id/metrics', allowed(), (req, res) => res.json(metrics.history(req.params.id, Number(req.query.days ?? 7))));
   app.get('/api/reports/:report', async (req, res) => res.json(await reports.table(req.user, req.params.report, req.query)));
@@ -1553,6 +1629,20 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
     const { from, to } = req.query;
     if (!isDay(from) || !isDay(to)) throw new HttpError(400, 'Choose a period');
     res.json(usage.view(req.params.id, from, to));
+  });
+  app.get('/api/devices/:id/logs/:kind', allowed('logs'), (req, res) => {
+    const { kind } = req.params;
+    if (!['security', 'network'].includes(kind)) throw new HttpError(404, 'Not found');
+    const [from, to, offset] = [req.query.from, req.query.to, req.query.offset ?? 0].map(Number);
+    if (!Number.isFinite(from) || !Number.isFinite(to) || !Number.isSafeInteger(offset) || offset < 0) throw new HttpError(400, 'Choose a period');
+    const text = (v) => (typeof v === 'string' ? v.slice(0, 200) : '');
+    res.set('Cache-Control', 'no-store').json({ reporting: tabletLogs.reporting(req.params.id)[kind], ...tabletLogs[kind](req.params.id, { from, to, offset, kind: text(req.query.kind), text: text(req.query.text) }) });
+  });
+  app.delete('/api/devices/:id/logs', adminOnly, (req, res) => {
+    const d = devices.get(req.params.id);
+    tabletLogs.clear(d.id);
+    log(req, 'Deleted the security log and network log', d.name);
+    res.json({ ok: true });
   });
   app.delete('/api/devices/:id/usage', adminOnly, (req, res) => {
     const d = devices.get(req.params.id);
@@ -1720,8 +1810,11 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
     alerts.check(id);
     broadcast((u) => can(u, id, 'usage') && { type: 'used', tablet: id });
   });
+  devices.on('logged', (id) => broadcast((u) => can(u, id, 'logs') && { type: 'logged', tablet: id }));
   devices.on('removed', (id) => broadcast(() => ({ type: 'removed', id })));
   devices.on('rollouts', () => broadcast((u) => u.admin && { type: 'rollouts', rollouts: store.data.rollouts }));
+  // A new version is in the list of apps, which everybody fetches again.
+  devices.on('appSources', () => broadcast((u) => u.admin && { type: 'appSources', appSources: appSources.view(), releases: store.data.releases.map((r) => (r.parts ? { ...r, parts: r.parts.length } : r)) }));
   devices.on('workflows', () => broadcast((u) => u.admin && { type: 'workflows', workflows: workflows.view() }));
   const beat = setInterval(() => {
     devices.heartbeat();
@@ -1734,6 +1827,8 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
       history.tick();
       locations.tick();
       usage.tick();
+      systemUpdates.tick();
+      tabletLogs.tick();
       metrics.tick();
     } catch (e) {
       console.error('Saving measurements failed', e); // a full disk, for example; the rest has to go on
@@ -1745,6 +1840,7 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
     software.syncAll();
     resources.syncAll();
     attestation.tick();
+    appSources.tick();
     organizations?.tick().catch((e) => console.error('Checking the organizations failed', e));
     for (const account of review.forgotten()) alerts.event('the account {name} has not been used for {days} days', account, undefined, { event: 'unused' });
     for (const end of tokens.ending()) alerts.event('the API token {name} ends in {days} day(s), and then whatever uses it stops working', end, undefined, { event: 'token' });
@@ -1761,6 +1857,8 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
   const close = () => {
     [beat, minute, daily].forEach(clearInterval);
     alerts.close();
+    syslog.close();
+    appSources.close();
     workflows.close();
     homeAssistant.close();
     for (const res of requests) res.destroy();
@@ -1768,5 +1866,5 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
     store.close();
   };
   groups.refresh(); // what became too old while the server was off
-  return { id: organization?.id ?? null, app, upgrade, requests, kickCentral, kickWithoutFactor, mayFrom, review, close, store, groups, accounts, tokens, events, database, devices, scripts, auth, oidc, invitations, notices, enrollments, settings, mailer, webhook, alerts, backups, tls, queue, rollouts, software, resources, history, metrics, locations, usage, workflows, areas, attestation, homeAssistant, applySettings };
+  return { id: organization?.id ?? null, app, systemUpdates, tabletLogs, syslog, appSources, upgrade, requests, kickCentral, kickWithoutFactor, mayFrom, review, close, store, groups, accounts, tokens, events, database, devices, scripts, auth, oidc, invitations, notices, enrollments, settings, mailer, webhook, alerts, backups, tls, queue, rollouts, software, resources, history, metrics, locations, usage, workflows, areas, attestation, homeAssistant, applySettings };
 }
