@@ -5,6 +5,7 @@ import Power from '@mui/icons-material/PowerSettingsNew';
 import Refresh from '@mui/icons-material/Refresh';
 import Warning from '@mui/icons-material/WarningAmber';
 import { act, api } from '../../api.js';
+import { SystemUpdateNote } from '../../components/SystemUpdate.jsx';
 import { Note, OnlinePill, Page, PageTitle, Pill, Row, RunButton } from '../../components/ui.jsx';
 import { msg, t, when } from '../../i18n.js';
 import { may, useDb, useRoute } from '../../store.js';
@@ -50,6 +51,7 @@ function Head({ d, actions }) {
         </Row>
       )}>{d.name}</PageTitle>
       <LostNotes d={d} />
+      <SystemUpdateNote d={d} />
       {d.install && <Note>{t(d.install.msg, d.install.params)}</Note>}
       {d.alerts.map((a, i) => <Note key={i} severity="error">{t(a.msg ?? a.text, a.params)} ({t('since {time}', { time: when(a.at) })})</Note>)}
       {d.compliance?.length > 0 && (

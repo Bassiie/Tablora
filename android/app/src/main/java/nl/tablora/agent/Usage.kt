@@ -278,7 +278,7 @@ object Usage {
         if (Prefs.dataLimitMb > 0 && problem == null && Policy.isOwner(ctx)) m.put("limit", JSONObject().put("start", month().toString()).put("used", used()).put("blocked", blocked()))
         reported = today
         waiting = true
-        MdmService.instance?.sendUsage(m)
+        MdmService.instance?.sendSoon(m)
     }
 
     fun acknowledged(days: JSONArray) {

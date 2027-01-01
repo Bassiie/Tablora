@@ -28,8 +28,10 @@ export class Store {
     this.dir = dir;
     this.apkDir = path.join(dir, 'apks');
     this.fileDir = path.join(dir, 'files');
+    this.updateDir = path.join(dir, 'updates');
     fs.mkdirSync(this.apkDir, { recursive: true });
     fs.mkdirSync(this.fileDir, { recursive: true });
+    fs.mkdirSync(this.updateDir, { recursive: true });
     this.database = new Database(dir, vault);
     this.lines = []; // of the log, not written yet
     this.oldFile = path.join(dir, 'db.json.old');
@@ -80,6 +82,7 @@ export class Store {
       devices: {},
       releases: [],
       files: [],
+      updates: [],
       rollouts: [],
       groups: [],
       workflows: [],
@@ -189,6 +192,10 @@ export class Store {
 
   filePath(file) {
     return path.join(this.fileDir, file.id);
+  }
+
+  updatePath(update) {
+    return path.join(this.updateDir, update.id);
   }
 
   /** Newest release of an app. `free` skips versions that are held back for a staged rollout. */

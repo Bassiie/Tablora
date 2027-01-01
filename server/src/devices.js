@@ -26,7 +26,7 @@ const SAME_BOOT = 3 * 60_000;
 /**
  * Keeps track of tablet connections and sends commands. Events: change, described (name or info is new), removed, hello, applied, installFailed, installed, problem,
  * points (as sent by the tablet), location (one stored point: { at, lat, lon, accuracy }) and located (the stored points changed),
- * usage (as sent by the tablet) and used (the stored usage changed).
+ * usage (as sent by the tablet) and used (the stored usage changed), systemUpdate (how far the tablet is, as it says).
  */
 export class Devices extends EventEmitter {
   /** `taken` tells whether another organization on this server has a tablet with this id. */
@@ -256,6 +256,9 @@ export class Devices extends EventEmitter {
     } else if (m.type === 'usage') {
       this.touch(id);
       return this.emit('usage', id, m); // the same
+    } else if (m.type === 'systemUpdate') {
+      this.touch(id);
+      return this.emit('systemUpdate', id, m); // tells about the change itself
     } else return;
     this.touch(id);
     this.emit('change', id);

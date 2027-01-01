@@ -28,7 +28,7 @@ One server in Docker, one app on the tablets, no cloud and no accounts elsewhere
 - **One table of all tablets:** choose the columns, sort, filter, search and export.
 - **Inventory:** serial number, MAC address and IMEI, with a place, owner, warranty date and note, for the table, reports and the rules of groups.
 - **Apps and updates:** install, update, hide and remove apps silently. Update the app itself over the air (see [limitations](#limitations)), in stages or at a planned time, and plan the
-  updates of Android.
+  updates of Android. Or install an update file of the manufacturer on tablets yourself.
 - **App permissions and settings:** allow or refuse the permissions of apps, such as the camera, and fill in their settings from a distance, also those of OEMConfig apps.
 - **Apps of several APKs:** upload a bundle (`.apks`, `.xapk` or `.apkm`), and every tablet gets the parts that fit.
 - **Shell scripts and Android settings:** run scripts by hand or from a profile, with the rights of the app (no root), and set the global and system settings of Android.

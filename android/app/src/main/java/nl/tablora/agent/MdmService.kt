@@ -174,6 +174,7 @@ class MdmService : Service() {
         presence = Presence(this, main)
         video = ScreenVideo(this, main) { data -> open && socket?.send(data.toByteString()) == true }
         newClients()
+        SystemUpdate.clean(this)
         getSystemService(NotificationManager::class.java)
             .createNotificationChannel(NotificationChannel("mdm", getString(R.string.channel), NotificationManager.IMPORTANCE_LOW))
         Messages.createChannel(this)
@@ -359,7 +360,7 @@ class MdmService : Service() {
     /** The same for positions. */
     fun sendLocations() { main.post { Locations.report()?.let(::send) } }
 
-    fun sendUsage(m: JSONObject) { main.post { send(m) } }
+    fun sendSoon(m: JSONObject) { main.post { send(m) } }
 
     fun stateSoon() {
         main.removeCallbacks(stateTask)
@@ -593,6 +594,8 @@ class MdmService : Service() {
             main.post { Policy.apply(this); KioskActivity.refresh(); stateSoon() }
             Unit
         }
+        "systemUpdate" -> SystemUpdate.start(this, a) { id, from -> transferHttp.newCall(request("updates/$id").apply { if (from > 0) header("Range", "bytes=$from-") }.build()).execute() }
+        "systemUpdate.cancel" -> SystemUpdate.cancel(a.getString("id"))
         "attest" -> Attestation.run(this, a.getString("challenge"))
         "diagnostics" -> Diagnostics.run(this, http)
         "sync" -> Sync.run(this, a) { id, file -> call(request("files/$id").build()) { r -> file.outputStream().use { r.body!!.byteStream().copyTo(it) } } }
@@ -727,8 +730,9 @@ class MdmService : Service() {
         .put("files", Environment.isExternalStorageManager()).put("proximity", presence.hasSensor)
         .put("keyLevel", TabletKey.level).put("sdk", Build.VERSION.SDK_INT).put("patch", Build.VERSION.SECURITY_PATCH)
         .put("usageAccess", Usage.allowed(this))
+        .put("device", Build.DEVICE).put("fingerprint", Build.FINGERPRINT).put("buildTime", Build.TIME / 1000)
         .put("adb", Settings.Global.getInt(contentResolver, Settings.Global.ADB_ENABLED, 0) == 1)
-        .put("features", JSONArray(listOf("sync", "lost", "messages", "location", "appPolicy", "attestation", "network", "look", "clipboard", "scripts", "androidSettings", "pinLimit", "protection", "splitApks", "nestedSettings", "screenLock", "enterpriseWifi", "screenVideo", "usage", "apn", "liveTouch") + if (Build.VERSION.SDK_INT >= 34) listOf("blackScreen") else emptyList())).put("packages", packages())
+        .put("features", JSONArray(listOf("sync", "lost", "messages", "location", "appPolicy", "attestation", "network", "look", "clipboard", "scripts", "androidSettings", "pinLimit", "protection", "splitApks", "nestedSettings", "screenLock", "enterpriseWifi", "screenVideo", "usage", "apn", "liveTouch", "systemUpdate") + if (Build.VERSION.SDK_INT >= 34) listOf("blackScreen") else emptyList())).put("packages", packages())
 
     /** Version per app, without the apps that came with the tablet unless they are updated or required. */
     private fun packages() = JSONObject().also { o ->
@@ -794,7 +798,7 @@ class MdmService : Service() {
         private const val TAG = "Tablora"
         /** Keys that make a question of Android go away. */
         private val LEAVE = setOf("back", "home")
-        private val BACKGROUND = setOf("sync", "diagnostics", "locate", "usage", "server", "apps.list", "apps.describe", "fs.list", "fs.mkdir", "fs.delete", "fs.rename", "fs.send", "fs.receive", "install", "attest", "clipboard.get", "script", "lock.code", "lock.clear")
+        private val BACKGROUND = setOf("sync", "diagnostics", "locate", "usage", "server", "apps.list", "apps.describe", "fs.list", "fs.mkdir", "fs.delete", "fs.rename", "fs.send", "fs.receive", "install", "attest", "clipboard.get", "script", "lock.code", "lock.clear", "systemUpdate", "systemUpdate.cancel")
         @Volatile var instance: MdmService? = null
 
         fun start(ctx: Context, restart: Boolean = false) {

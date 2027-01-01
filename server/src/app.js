@@ -27,6 +27,7 @@ import { QUIET, actionArgs, actionPermission, runAction } from './actions.js';
 import { ONCE, QUEUEABLE, Queue } from './queue.js';
 import { Rollouts } from './rollouts.js';
 import { Software } from './software.js';
+import { SystemUpdates } from './systemUpdates.js';
 import { Resources } from './resources.js';
 import { History } from './history.js';
 import { Locations } from './locations.js';
@@ -172,6 +173,7 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
   const history = new History(database, devices, dataDir);
   const locations = new Locations(database, devices, settings);
   const usage = new Usage(database, devices, settings);
+  const systemUpdates = new SystemUpdates(store, devices);
   const metrics = new Metrics(store, devices, scripts);
   const areas = new Areas(store, devices, locations, workflows);
   const attestation = new Attestation(store, devices, settings, dataDir);
@@ -308,6 +310,8 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
   });
   app.get('/device/files/:id', deviceAuth, (req, res) =>
     res.sendFile(path.resolve(store.filePath(resources.allowed(req.deviceId, req.params.id)))));
+
+  app.get('/device/updates/:id', deviceAuth, (req, res) => res.sendFile(systemUpdates.file(req.deviceId, req.params.id)));
 
   // Tablet delivers a file; it streams straight to the browser.
   app.put('/device/transfers/:id', deviceAuth, async (req, res) => {
@@ -753,7 +757,7 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
         users: auth.users.filter((u) => auth.covers(user, u)).map((u) => ({ ...auth.view(u), sessions: auth.sessionsOf(u).length, idleDays: review.idle(u.loginAt || u.createdAt) })),
         roles: auth.roles.filter((r) => admin || r.permissions.every((p) => p !== 'users' && auth.has(user, p))),
       }),
-      ...(admin && { tokens: tokens.view(), accounts: accounts.list.map((a) => ({ ...a, tokens: tokens.view(a.id) })), rollouts: store.data.rollouts, workflows: workflows.view(), areas: areas.list, sources: Object.entries(SOURCES).map(([key, { msg, unit = '', kind }]) => ({ key, msg, unit, kind })) }),
+      ...(admin && { tokens: tokens.view(), accounts: accounts.list.map((a) => ({ ...a, tokens: tokens.view(a.id) })), rollouts: store.data.rollouts, updates: store.data.updates, workflows: workflows.view(), areas: areas.list, sources: Object.entries(SOURCES).map(([key, { msg, unit = '', kind }]) => ({ key, msg, unit, kind })) }),
     });
   });
 
@@ -940,6 +944,7 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
     workflows.load();
     areas.load();
     metrics.load();
+    systemUpdates.load();
     groups.refresh();
     await applySettings();
     auth.claimServer();
@@ -1526,6 +1531,27 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
     res.json({ ok: true });
   });
 
+  app.put('/api/updates', adminOnly, recent, async (req, res) => {
+    const u = await systemUpdates.add(req.query.name, (file) => receive(req, file));
+    log(req, 'Added Android update', u.name);
+    res.json(u);
+  });
+  app.delete('/api/updates/:id', adminOnly, (req, res) => {
+    log(req, 'Deleted Android update', systemUpdates.remove(req.params.id).name);
+    res.json({ ok: true });
+  });
+  app.get('/api/updates/:id/tablets', adminOnly, (req, res) => res.json(systemUpdates.fits(req.params.id)));
+  app.post('/api/devices/:id/system-update', adminOnly, json, (req, res) => {
+    const u = systemUpdates.start(req.params.id, req.body?.updateId, req.user.username);
+    log(req, 'Started Android update', `${devices.get(req.params.id).name}: ${u.name}`);
+    res.json(deviceView(req.user, req.params.id));
+  });
+  app.delete('/api/devices/:id/system-update', adminOnly, (req, res) => {
+    const job = systemUpdates.cancel(req.params.id);
+    if (job) log(req, 'Cancelled Android update', `${devices.get(req.params.id).name}: ${job.name}`);
+    res.json(deviceView(req.user, req.params.id));
+  });
+
   app.get('/api/devices/:id/history', allowed(), (req, res) => res.json(history.get(req.params.id)));
   app.get('/api/devices/:id/metrics', allowed(), (req, res) => res.json(metrics.history(req.params.id, Number(req.query.days ?? 7))));
   app.get('/api/reports/:report', async (req, res) => res.json(await reports.table(req.user, req.params.report, req.query)));
@@ -1735,6 +1761,7 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
       history.tick();
       locations.tick();
       usage.tick();
+      systemUpdates.tick();
       metrics.tick();
     } catch (e) {
       console.error('Saving measurements failed', e); // a full disk, for example; the rest has to go on
@@ -1769,5 +1796,5 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
     store.close();
   };
   groups.refresh(); // what became too old while the server was off
-  return { id: organization?.id ?? null, app, upgrade, requests, kickCentral, kickWithoutFactor, mayFrom, review, close, store, groups, accounts, tokens, events, database, devices, scripts, auth, oidc, invitations, notices, enrollments, settings, mailer, webhook, alerts, backups, tls, queue, rollouts, software, resources, history, metrics, locations, usage, workflows, areas, attestation, homeAssistant, applySettings };
+  return { id: organization?.id ?? null, app, systemUpdates, upgrade, requests, kickCentral, kickWithoutFactor, mayFrom, review, close, store, groups, accounts, tokens, events, database, devices, scripts, auth, oidc, invitations, notices, enrollments, settings, mailer, webhook, alerts, backups, tls, queue, rollouts, software, resources, history, metrics, locations, usage, workflows, areas, attestation, homeAssistant, applySettings };
 }

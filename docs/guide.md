@@ -512,6 +512,19 @@ in the list to install or delete that. Three ways to install it:
   - **Backup:** a scheduled rollout from a backup only stays if it is still scheduled on the server at that moment. Otherwise it is
     stopped and mentioned in the log, so an old plan never starts unexpectedly.
 
+### Updating Android from a file
+
+Normally Android fetches its own updates, at the times that the profile allows. **Updates & apps > Android updates** is for when that is not enough, for example without an
+internet connection. An administrator uploads the update file (OTA) of the manufacturer there, chooses tablets and installs it.
+
+- **The file** has to come from the manufacturer, as the original zip file. Many manufacturers, such as Samsung, do not publish these; then this does not work. Android itself checks the signature.
+- **Which tablets:** the page shows which tablets fit the model and the version in the file, and why the others do not. A file with a complete update works from every older version.
+- **On the tablet:** the app needs Device Owner, twice the size of the file plus 0.5 GB of free storage, and wifi without a data limit. A download that breaks off goes on later. Android wants a charged battery.
+- **Restart:** the tablet restarts by itself when the update is ready, also while somebody uses it. With a lock code it stays offline until somebody enters that. If it still has the old version after the
+  restart, you see that on its page, in the log and as an alert about a failed installation.
+- **Offline tablets** start once they connect, within a week. You can cancel as long as Android is not installing.
+- **Not in backups:** the files are too large for that. Upload them again after moving to another server. A standby server does get them.
+
 ### If Play Protect blocks an update
 
 On tablets with the Google Play Store, Play Protect can stop an app that it does not know. That includes Tablora, because everybody signs it with a key of
