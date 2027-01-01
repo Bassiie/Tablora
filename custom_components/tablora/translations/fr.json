@@ -1,0 +1,115 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Se connecter à Tablora",
+        "description": "Chaque tablette que le compte de service peut voir devient un appareil.",
+        "data": {
+          "url": "Adresse",
+          "token": "Jeton"
+        },
+        "data_description": {
+          "url": "L’adresse https de Tablora, par exemple https://192.168.1.10:8443",
+          "token": "Dans Tablora, créez un compte de service sous Utilisateurs > Comptes de service, puis un jeton."
+        }
+      },
+      "reconfigure": {
+        "title": "Modifier la connexion",
+        "description": "Saisissez l’adresse, et le jeton ou un nouveau.",
+        "data": {
+          "url": "Adresse",
+          "token": "Jeton"
+        },
+        "data_description": {
+          "url": "L’adresse https de Tablora, par exemple https://192.168.1.10:8443",
+          "token": "Dans Tablora, créez un compte de service sous Utilisateurs > Comptes de service, puis un jeton."
+        }
+      },
+      "certificate": {
+        "title": "Est-ce votre serveur ?",
+        "description": "Le serveur a créé son propre certificat. Comparez cette empreinte avec celle de Tablora sous **Paramètres > Adresse et certificat** :\n\n`{fingerprint}`\n\nNe continuez que si elles sont exactement identiques. Sinon, quelqu’un intercepte peut-être la connexion. Le jeton n’a pas encore été envoyé."
+      },
+      "reauth_confirm": {
+        "title": "Le jeton ne fonctionne plus",
+        "description": "Créez un nouveau jeton pour le compte de service sur {url} et saisissez-le ici.",
+        "data": {
+          "token": "Jeton"
+        }
+      }
+    },
+    "error": {
+      "invalid_url": "Saisissez une adresse qui commence par https://",
+      "invalid_auth": "Ce jeton est inconnu, révoqué ou expiré",
+      "cannot_connect": "Le serveur est injoignable ou refuse. Le compte de service est-il activé ?",
+      "certificate_name": "Le certificat n’est pas valable pour cette adresse. Utilisez l’adresse des paramètres de Tablora, ou ajoutez-y celle-ci aux noms du certificat.",
+      "certificate_invalid": "Le certificat n’est pas valide. Il a peut-être expiré.",
+      "too_old": "Cette version de Tablora est trop ancienne. Mettez d’abord le serveur à jour.",
+      "no_service_account": "Ceci est un jeton d’API indépendant. Utilisez un jeton de compte de service."
+    },
+    "abort": {
+      "already_configured": "Ce compte de service est déjà utilisé",
+      "reauth_successful": "La connexion a été modifiée",
+      "reconfigure_successful": "La connexion a été modifiée"
+    }
+  },
+  "entity": {
+    "sensor": {
+      "battery_temperature": {
+        "name": "Température de la batterie"
+      },
+      "wifi_signal": {
+        "name": "Signal wifi"
+      },
+      "ip": {
+        "name": "Adresse IP"
+      }
+    },
+    "binary_sensor": {
+      "near": {
+        "name": "Proximité"
+      },
+      "problem": {
+        "name": "Non conforme"
+      }
+    },
+    "switch": {
+      "screen": {
+        "name": "Écran"
+      },
+      "kiosk": {
+        "name": "Mode kiosque"
+      }
+    },
+    "number": {
+      "brightness": {
+        "name": "Luminosité"
+      },
+      "volume": {
+        "name": "Volume"
+      }
+    },
+    "button": {
+      "reload": {
+        "name": "Recharger la page"
+      }
+    },
+    "notify": {
+      "speak": {
+        "name": "Parler"
+      },
+      "message": {
+        "name": "Message"
+      }
+    },
+    "text": {
+      "url": {
+        "name": "Page d’accueil"
+      }
+    },
+    "update": {
+      "update": {
+        "name": "Application MDM"
+      }
+    }
+  }
+}

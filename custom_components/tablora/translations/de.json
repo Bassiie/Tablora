@@ -1,0 +1,115 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Mit Tablora verbinden",
+        "description": "Jedes Tablet, das das Dienstkonto sehen darf, wird ein Gerät.",
+        "data": {
+          "url": "Adresse",
+          "token": "Token"
+        },
+        "data_description": {
+          "url": "Die https-Adresse von Tablora, zum Beispiel https://192.168.1.10:8443",
+          "token": "Erstellen Sie in Tablora unter Benutzer > Dienstkonten ein Dienstkonto und dafür ein Token."
+        }
+      },
+      "reconfigure": {
+        "title": "Verbindung ändern",
+        "description": "Geben Sie die Adresse und das Token oder ein neues ein.",
+        "data": {
+          "url": "Adresse",
+          "token": "Token"
+        },
+        "data_description": {
+          "url": "Die https-Adresse von Tablora, zum Beispiel https://192.168.1.10:8443",
+          "token": "Erstellen Sie in Tablora unter Benutzer > Dienstkonten ein Dienstkonto und dafür ein Token."
+        }
+      },
+      "certificate": {
+        "title": "Ist das Ihr Server?",
+        "description": "Der Server hat sein Zertifikat selbst erstellt. Vergleichen Sie diesen Fingerabdruck mit dem in Tablora unter **Einstellungen > Adresse und Zertifikat**:\n\n`{fingerprint}`\n\nFahren Sie nur fort, wenn beide genau gleich sind. Sonst liest möglicherweise jemand mit. Das Token wurde noch nicht gesendet."
+      },
+      "reauth_confirm": {
+        "title": "Das Token funktioniert nicht mehr",
+        "description": "Erstellen Sie auf {url} ein neues Token für das Dienstkonto und geben Sie es hier ein.",
+        "data": {
+          "token": "Token"
+        }
+      }
+    },
+    "error": {
+      "invalid_url": "Geben Sie eine Adresse ein, die mit https:// beginnt",
+      "invalid_auth": "Dieses Token ist unbekannt, widerrufen oder abgelaufen",
+      "cannot_connect": "Der Server ist nicht erreichbar oder lehnt ab. Ist das Dienstkonto eingeschaltet?",
+      "certificate_name": "Das Zertifikat gilt nicht für diese Adresse. Verwenden Sie die Adresse aus den Einstellungen von Tablora, oder fügen Sie diese dort den Namen im Zertifikat hinzu.",
+      "certificate_invalid": "Das Zertifikat ist nicht gültig. Vielleicht ist es abgelaufen.",
+      "too_old": "Diese Version von Tablora ist zu alt. Aktualisieren Sie zuerst den Server.",
+      "no_service_account": "Das ist ein einzelnes API-Token. Verwenden Sie ein Token eines Dienstkontos."
+    },
+    "abort": {
+      "already_configured": "Dieses Dienstkonto wird bereits verwendet",
+      "reauth_successful": "Die Verbindung wurde geändert",
+      "reconfigure_successful": "Die Verbindung wurde geändert"
+    }
+  },
+  "entity": {
+    "sensor": {
+      "battery_temperature": {
+        "name": "Akkutemperatur"
+      },
+      "wifi_signal": {
+        "name": "WLAN-Signal"
+      },
+      "ip": {
+        "name": "IP-Adresse"
+      }
+    },
+    "binary_sensor": {
+      "near": {
+        "name": "Nähe"
+      },
+      "problem": {
+        "name": "Nicht konform"
+      }
+    },
+    "switch": {
+      "screen": {
+        "name": "Bildschirm"
+      },
+      "kiosk": {
+        "name": "Kioskmodus"
+      }
+    },
+    "number": {
+      "brightness": {
+        "name": "Helligkeit"
+      },
+      "volume": {
+        "name": "Lautstärke"
+      }
+    },
+    "button": {
+      "reload": {
+        "name": "Seite neu laden"
+      }
+    },
+    "notify": {
+      "speak": {
+        "name": "Sprechen"
+      },
+      "message": {
+        "name": "Nachricht"
+      }
+    },
+    "text": {
+      "url": {
+        "name": "Startseite"
+      }
+    },
+    "update": {
+      "update": {
+        "name": "MDM-App"
+      }
+    }
+  }
+}

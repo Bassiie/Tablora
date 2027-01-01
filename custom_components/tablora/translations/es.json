@@ -1,0 +1,115 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Conectar con Tablora",
+        "description": "Cada tableta que la cuenta de servicio puede ver se convierte en un dispositivo.",
+        "data": {
+          "url": "Dirección",
+          "token": "Token"
+        },
+        "data_description": {
+          "url": "La dirección https de Tablora, por ejemplo https://192.168.1.10:8443",
+          "token": "Cree en Tablora una cuenta de servicio en Usuarios > Cuentas de servicio, y un token para ella."
+        }
+      },
+      "reconfigure": {
+        "title": "Cambiar la conexión",
+        "description": "Introduzca la dirección, y el token o uno nuevo.",
+        "data": {
+          "url": "Dirección",
+          "token": "Token"
+        },
+        "data_description": {
+          "url": "La dirección https de Tablora, por ejemplo https://192.168.1.10:8443",
+          "token": "Cree en Tablora una cuenta de servicio en Usuarios > Cuentas de servicio, y un token para ella."
+        }
+      },
+      "certificate": {
+        "title": "¿Es este su servidor?",
+        "description": "El servidor creó su propio certificado. Compare esta huella digital con la de Tablora en **Ajustes > Dirección y certificado**:\n\n`{fingerprint}`\n\nContinúe solo si son exactamente iguales. De lo contrario, alguien podría estar interceptando la conexión. El token aún no se ha enviado."
+      },
+      "reauth_confirm": {
+        "title": "El token ya no funciona",
+        "description": "Cree un token nuevo para la cuenta de servicio en {url} e introdúzcalo aquí.",
+        "data": {
+          "token": "Token"
+        }
+      }
+    },
+    "error": {
+      "invalid_url": "Introduzca una dirección que empiece por https://",
+      "invalid_auth": "Este token es desconocido, está revocado o ha caducado",
+      "cannot_connect": "No se puede acceder al servidor o este rechaza la conexión. ¿Está activada la cuenta de servicio?",
+      "certificate_name": "El certificado no es para esta dirección. Use la dirección de los ajustes de Tablora, o añada esta allí a los nombres del certificado.",
+      "certificate_invalid": "El certificado no es válido. Puede que haya caducado.",
+      "too_old": "Esta versión de Tablora es demasiado antigua. Actualice primero el servidor.",
+      "no_service_account": "Este es un token de API independiente. Use un token de una cuenta de servicio."
+    },
+    "abort": {
+      "already_configured": "Esta cuenta de servicio ya está en uso",
+      "reauth_successful": "Se ha cambiado la conexión",
+      "reconfigure_successful": "Se ha cambiado la conexión"
+    }
+  },
+  "entity": {
+    "sensor": {
+      "battery_temperature": {
+        "name": "Temperatura de la batería"
+      },
+      "wifi_signal": {
+        "name": "Señal wifi"
+      },
+      "ip": {
+        "name": "Dirección IP"
+      }
+    },
+    "binary_sensor": {
+      "near": {
+        "name": "Proximidad"
+      },
+      "problem": {
+        "name": "No cumple"
+      }
+    },
+    "switch": {
+      "screen": {
+        "name": "Pantalla"
+      },
+      "kiosk": {
+        "name": "Modo quiosco"
+      }
+    },
+    "number": {
+      "brightness": {
+        "name": "Brillo"
+      },
+      "volume": {
+        "name": "Volumen"
+      }
+    },
+    "button": {
+      "reload": {
+        "name": "Recargar página"
+      }
+    },
+    "notify": {
+      "speak": {
+        "name": "Hablar"
+      },
+      "message": {
+        "name": "Mensaje"
+      }
+    },
+    "text": {
+      "url": {
+        "name": "Página de inicio"
+      }
+    },
+    "update": {
+      "update": {
+        "name": "Aplicación MDM"
+      }
+    }
+  }
+}

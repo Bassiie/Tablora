@@ -1,0 +1,5 @@
+# Includes the version of Home Assistant that it belongs to.
+pytest-homeassistant-custom-component==0.13.375
+# As in package_constraints.txt of that version; the test tools need exactly this one.
+habluetooth==7.1.2
+ruff==0.17.8

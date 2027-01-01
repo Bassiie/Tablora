@@ -89,6 +89,7 @@ export class Store {
       metrics: [],
       users: [],
       roles: [],
+      accounts: [],
       tokens: [],
       profiles: [{ id: 'default', name: 'Default', config: {} }],
       enrollments: [],

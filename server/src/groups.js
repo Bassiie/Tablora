@@ -180,7 +180,7 @@ export class Groups {
       this.store.data.groups = this.list.filter((x) => x !== g);
       for (const d of Object.values(this.store.data.devices)) this.put(d, without(d.groups));
     });
-    for (const x of [...this.store.data.users, ...this.store.data.tokens, ...this.store.data.enrollments]) x.groups = without(x.groups);
+    for (const x of [...this.store.data.users, ...this.store.data.accounts, ...this.store.data.tokens, ...this.store.data.enrollments]) x.groups = without(x.groups);
     this.store.flush();
     return g;
   }

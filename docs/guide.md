@@ -84,7 +84,7 @@ your own certificate or proxy has to know it as well. Passkeys belong to an addr
 
 **Tablets** need nothing special. The QR code decides which organization a tablet belongs to. Every organization uploads the MDM app itself.
 
-**What is separate:** tablets, groups, profiles, apps, files, scripts, workflows, users, roles, API tokens, settings, the log and backups. Each has its own database, in `orgs/<id>` in the
+**What is separate:** tablets, groups, profiles, apps, files, scripts, workflows, users, roles, service accounts, API tokens, settings, the log and backups. Each has its own database, in `orgs/<id>` in the
 data folder, and its own key if the [database is encrypted](#encryption-and-passwords).
 
 **What belongs to the server** is only for the main organization: the addresses, the certificate, the proxy and whether tablets need https. The others see the address and can download the
@@ -93,7 +93,7 @@ certificate, but cannot change anything about it.
 | Per organization, set by the main one | |
 | --- | --- |
 | Storage | For apps, files, measurements and backups together, 10 GB by default. When it is full, uploads and backups fail for that organization only. |
-| Network of the server | Off by default: MQTT, e-mail, webhooks and login providers only work with addresses on the internet. Otherwise an administrator of an organization could look around in your network. Turn it on for an organization that uses, for example, your Home Assistant. |
+| Network of the server | Off by default: MQTT, e-mail, webhooks and login providers only work with addresses on the internet. Otherwise an administrator of an organization could look around in your network. Turn it on for an organization that uses, for example, your MQTT broker. The [integration for Home Assistant](#home-assistant) does not need this, because Home Assistant connects to Tablora. |
 
 On the same MQTT broker, another organization uses topics that start with `tablora-<id>/` instead of `tablora/`. Give each its own user on the broker with only those topics, because
 the broker decides who may read what. The topics for discovery by Home Assistant (`homeassistant/`) are shared.
@@ -211,7 +211,7 @@ Rollouts and workflows go on where they were. An alert can be sent twice.
 - **Users** get permissions per part (control, screen, files, apps, settings, location, usage) and per tablet. Only administrators manage users,
   profiles, new tablets, rollouts and uploads, and only they can erase a tablet.
 - A **role** is a named set of permissions for several users, made under Users > Roles. A user has a role or own permissions, not both. Changing a
-  role applies right away to everyone who has it. Which tablets a user may see is still chosen per user.
+  role applies right away to everyone who has it. [Service accounts](#service-accounts) can have a role too. Which tablets a user may see is still chosen per user.
 - **Assigning a profile:** on the page of the profile, under **Assigned to**, choose tablets, groups, or both. With **Except these tablets** you leave out
   tablets of those groups; the exception counts for every group of the profile, but not for a tablet that you chose itself. A tablet that is added to a
   group later gets the profile by itself, and loses it when it leaves the group. If the result would contradict the other profiles of a tablet, the
@@ -225,7 +225,7 @@ Rollouts and workflows go on where they were. An alert can be sent twice.
   into the group or taken out of it, right away. That is why only administrators change groups. Settings come
   from profiles, which can be assigned to a group. A group can also [fill itself](#groups-that-fill-themselves).
 - **Confirming:** ten minutes after logging in, the server asks for your password again (or a code from your authenticator app, or your passkey) for erasing a tablet,
-  scripts, workflows, profiles, uploading apps, enrollment codes, moving a tablet, backups, users, [API tokens](#api-for-other-systems) and the settings of the server. So an open browser is not enough to do the most harm.
+  scripts, workflows, profiles, uploading apps, enrollment codes, moving a tablet, backups, users, [service accounts](#service-accounts), [API tokens](#api-for-other-systems) and the settings of the server. So an open browser is not enough to do the most harm.
 - **Failed logins** are in the log, and too many of them give an alert. After 8 failures an address has to wait for 5 minutes, and after 20 failures a
   user name for 15 minutes, wherever they come from. Somebody who keeps guessing does not lock you out of a browser in which you logged in before.
 - **Passkeys:** under your user name, **Account**, you can add a passkey, on a phone, a computer or a security key. You then log in with a fingerprint, face or PIN instead of your password
@@ -237,7 +237,7 @@ Rollouts and workflows go on where they were. An alert can be sent twice.
 - **Company logo:** choose an image under **Settings > General**. It is shown at the top of every page and on the login page, so also to people who have not logged in.
   Each organization has its own. If its users log in at the address of the server, the login page shows the logo of the main organization.
 - **Languages:** English, Dutch, German, French and Spanish, chosen per user at the top of the page. The language of alerts and of
-  names in Home Assistant is set under Settings. Texts on the tablet itself follow the language of Android.
+  names in Home Assistant through MQTT is set under Settings; the integration follows the language of Home Assistant. Texts on the tablet itself follow the language of Android.
   The texts are in `server/public/i18n/`; the English text is the key. A new file there needs an entry in `LANGUAGES` in
   `web/src/i18n.js`.
 
@@ -255,7 +255,7 @@ Choose **By rules** on the page of a group. Tablets then join and leave by thems
 - **If profiles contradict each other** on a tablet that joins or leaves, that tablet stays as it was for that group. The Groups page and the log show why, and it is tried again every minute.
 - **Going in and out:** a profile of the group can change what a rule is about, for example by removing the app. After joining 5 times within an hour, the tablet stays out for a while.
 - **Be careful with access and secrets.** The rules rely on what a tablet says about itself, and somebody who controls a tablet can change that, also its name when it is
-  enrolled. The tablet then gets the profiles of the group, with for example wifi passwords, and the users and API tokens with access to the group get access to the tablet. Choose tablets by
+  enrolled. The tablet then gets the profiles of the group, with for example wifi passwords, and the users, service accounts and API tokens with access to the group get access to the tablet. Choose tablets by
   hand where that matters. Users who are not administrators cannot give a tablet a name with which it would change groups. Users who may install apps can influence a rule about an app.
 
 ## Logging in through a provider
@@ -894,10 +894,100 @@ The fields in JSON:
   address. Redirects are not followed.
 - The token is not shown again after saving. The address is visible to administrators. Backups contain both, so encrypt them.
 
+## Home Assistant
+
+There are two ways to connect. Use one of them, or every tablet appears twice.
+
+| | Integration (recommended) | MQTT |
+|---|---|---|
+| Needs | The Tablora integration in Home Assistant | An MQTT broker |
+| Who can control the tablets | Only who has the token of the service account | Everybody who can log in to the broker and write these topics |
+| Permissions | Per service account: what, and which tablets | Per command, for all tablets |
+| In the log | The name of the service account | Mostly nothing |
+| Connection | Always https, with a checked certificate | Encrypted if you turn that on |
+
+**Setting up the integration:**
+
+1. In Tablora, open **Users > Service accounts** and create one, for example `Home Assistant`. Choose its tablets and permissions: *Control* for the screen, brightness, volume, reload,
+   restart, speak and message; *Change settings* for the start page and kiosk mode; *Apps* to update the MDM app. Without permissions Home Assistant can only view.
+2. Create a token on the page of the service account and copy it.
+3. In [HACS](https://hacs.xyz), choose **Custom repositories**, add `https://github.com/Bassiie/Tablora` as an **Integration**, and download Tablora. Without HACS, copy
+   `custom_components/tablora` to the folder `custom_components` of Home Assistant. Restart Home Assistant. This needs Home Assistant 2026.3 or later, and a Tablora server of the same
+   version as the integration or newer.
+4. Choose **Settings > Devices & services > Add integration > Tablora**, and fill in the https address of the server and the token.
+5. With the automatic certificate, Home Assistant shows a fingerprint. Compare it with the one in Tablora under **Settings > Address and certificate**. The token is only sent after
+   you confirm. From then on Home Assistant trusts only this certificate authority for Tablora.
+
+**What you get** for every tablet:
+
+| Permission | Entities |
+|---|---|
+| None | Battery, battery temperature, wifi signal, IP address, charging and the version of the MDM app. Motion, proximity and *Not compliant* if they are on in the profile. |
+| Control | Screen on and off, brightness, volume, reload page, restart, speak and message |
+| Change settings | Kiosk mode and start page |
+| Apps | Installing an update of the MDM app |
+
+For example, an automation that turns on the screen and shows a message when somebody rings. The names follow the name of the tablet, here `Hall`:
+
+```yaml
+triggers:
+  - trigger: state
+    entity_id: binary_sensor.doorbell
+    to: "on"
+actions:
+  - action: switch.turn_on
+    target:
+      entity_id: switch.hall_screen
+  - action: notify.send_message
+    target:
+      entity_id: notify.hall_message
+    data:
+      message: Somebody is at the door
+```
+
+Good to know:
+
+- **Updates:** HACS shows every new release of Tablora, also if only the server or the app changed. Update the server first, and restart Home Assistant after updating the integration.
+- **Coming from MQTT:** turn off MQTT under **Settings > Home Assistant** first; that removes the old devices. The new entities can have other names, so check your automations and dashboards.
+- **Changes come in by themselves.** If the server is off, the tablets are unavailable until it is back. New tablets appear by themselves, and tablets that the account may no longer see disappear.
+- **Other permissions** apply right away. Entities for commands that are not allowed are not made.
+- **The token expires or is revoked:** Home Assistant asks for a new one. For another address or certificate, choose **Reconfigure** in the menu of the integration.
+- **The PIN never goes to Home Assistant** through the live updates. The token itself can read it through the API if the account may change settings.
+- **Speak and message** are `notify` entities: use the action `notify.send_message`. A message appears on top of everything.
+
+**If it does not work:**
+
+| Message | What to do |
+|---|---|
+| The server cannot be reached or refuses | Check the address, and whether the service account is switched on. Home Assistant has to reach the https port, 8443 by default. |
+| The certificate is not for this address | Use the address that is filled in under **Settings > Address and certificate**, or add this one under **Extra names in the certificate**. |
+| The certificate is not valid | It may have expired. Check it under **Settings > Address and certificate**. |
+| The token is unknown, revoked or expired | Create a new one on the page of the service account. After 8 wrong attempts an address has to wait for 5 minutes. |
+| This is a separate API token | Use a token of a service account, not one from **Users > API tokens**. |
+| The version of Tablora is too old | Update the server. |
+| The tablets stay unavailable behind a reverse proxy | The proxy has to allow websockets. |
+
+**Through MQTT:** this needs a broker, such as the Mosquitto add-on, and the MQTT integration in Home Assistant. Turn it on under **Settings > Home Assistant** and test it there. Whoever
+can log in to the broker can control the tablets, so:
+
+- give Tablora its own user on the broker, and let only Tablora and Home Assistant use the topics under `tablora/`;
+- turn on the encrypted connection, usually port 8883;
+- turn off the commands that you do not use.
+
+## Service accounts
+
+A service account is for another system and not for a person. It has no password, is not in the list of users, and cannot log in to the web interface. It only works through its tokens, on the API below.
+
+- **Permissions and tablets** belong to the account and can be changed later; that applies to all its tokens right away. It is never an administrator.
+- **Several tokens:** to replace one without interruption, create a new one, fill it in at the other system, and revoke the old one.
+- **Switching it off** refuses all its tokens, without losing its settings. Deleting it deletes the tokens too.
+- **After restoring a backup** an account that still exists stays as it is now. One that was deleted since comes back switched off and without tokens,
+  and so do all of them on a new server: create new tokens there and switch them on.
+
 ## API for other systems
 
-Another system, such as a script or a planning tool, can use Tablora with an **API token**. Administrators make them under **Users > API tokens**, with a name, permissions or a
-role, all tablets or only some tablets and groups, and how long it is valid. The token is shown once. The server only keeps a hash of it.
+Another system, such as a script or a planning tool, can use Tablora with an **API token**. For a system that stays, a token of a [service account](#service-accounts) is the best choice:
+it can be changed later and have several tokens. Administrators make separate tokens under **Users > API tokens**, with a name, permissions or a role, all tablets or only some tablets and groups, and how long it is valid. The token is shown once. The server only keeps a hash of it.
 
 - **What a token can do:** the same as a user with those permissions, on those tablets. Without permissions it can only view. Everything for administrators is refused, such as users,
   tokens, settings, backups, groups, scripts and erasing a tablet, and so is everything that asks for your password again. Tokens also work if two-factor authentication is mandatory.
@@ -905,7 +995,7 @@ role, all tablets or only some tablets and groups, and how long it is valid. The
 - **Log:** what a token does is there under its name, followed by `(API)`. The list shows when each token was last used.
 - **Wrong or expired tokens** are in the log. After 8 failures an address has to wait for 5 minutes, also with a right token, and you get an alert.
 - **Backup:** after restoring one, only tokens remain that are both in the backup and still valid on the server at that moment, as they are then. On a new server you have to make new ones.
-- **Use https,** and keep the token out of scripts that others can read. Live updates and the remote screen (websocket) do not work with a token, so ask again now and then.
+- **Use https,** and keep the token out of scripts that others can read. The remote screen does not work with a token.
 
 Send the token in the header `Authorization`. With the automatic certificate, download it under **Settings** and add `--cacert tablora-ca.crt`:
 
@@ -936,10 +1026,14 @@ curl -H "$AUTH" "$URL/reports/tablets/csv?language=en" -o tablets.csv
 | | settings | `loadUrl` with `{"url":"..."}`, `unlock` with `{"minutes":10}`, `relock` |
 | | usage | `usage`: asks for the usage of apps, see `GET /devices/<id>/usage` |
 | | apps | `apps.open` and `apps.uninstall` with `{"package":"com.example.app"}` |
-| `PATCH /devices/<id>` | settings | `{"name":"..."}` or `{"profileIds":[...]}`. Only profiles that are already on a tablet of this token. |
+| `PATCH /devices/<id>` | settings | `{"name":"..."}`, `{"config":{"kiosk":true,"url":"..."}}` or `{"profileIds":[...]}`. Only profiles that are already on a tablet of this token. |
 | `GET /reports/<report>` | none, or apps | `tablets`, `availability`, `compliance` or `apps`; add `/csv` for a file. With `days`, `group` and `tablets` you choose what is in it. |
+| `GET /about` | none | `version`, and in `token` the `name` and `permissions` of this token |
 | `GET /overview` | none | `profiles` and `groups` with their `id` and `name`, for the requests above. The rest can change. |
 
+- **Live updates:** open a websocket to `/api/events` with the same header. The first message is `{"type":"devices","devices":[...]}` with all tablets that the token may see. After that come
+  `{"type":"device","device":{...}}` for every change and `{"type":"removed","id":"..."}`. It only sends; commands go through the requests above. If permissions change or the token ends, the
+  connection closes with code 4003: connect again for a new list. There can be 10 connections per service account.
 - **Groups** cannot be changed with a token, because they decide who gets access. Put a profile on the tablet, or use a [group with rules](#groups-that-fill-themselves).
 - **Errors** have a status such as 401 (token), 403 (permission), 404 (unknown tablet, or not for this token), 409 (tablet is offline, for example) or 429 (too many attempts), and
   JSON with the reason in `error`.
