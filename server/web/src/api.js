@@ -90,10 +90,15 @@ const chosen = (url) => {
   return join ? join.id : organizations ? organization.get() : ''; // a link says for which organization it is
 };
 
+let touched = Date.now();
+if (typeof window !== 'undefined') for (const event of ['pointerdown', 'keydown', 'wheel', 'touchmove']) window.addEventListener(event, () => { touched = Date.now(); }, { passive: true, capture: true });
+/** Whether somebody is busy on this page. The server does not count what the page asks by itself as activity. */
+export const isBusy = () => Date.now() - touched < 60_000;
+
 export async function api(method, url, body, headers) {
   const raw = body instanceof Blob;
   const org = chosen(url);
-  const all = { 'X-MDM': '1', ...(org && { 'X-Organization': encodeURIComponent(org) }), ...(body && !raw && { 'Content-Type': 'application/json' }), ...headers };
+  const all = { 'X-MDM': '1', ...(!isBusy() && { 'X-Idle': '1' }), ...(org && { 'X-Organization': encodeURIComponent(org) }), ...(body && !raw && { 'Content-Type': 'application/json' }), ...headers };
   const res = raw ? await upload(method, server(url), body, all) : await fetch(server(url), { method, headers: all, body: body && JSON.stringify(body) });
   const data = await res.json().catch(() => ({}));
   if (res.status === 401 && !url.startsWith('login')) {

@@ -280,6 +280,8 @@ export class Backups {
         this.others?.check(db); // something can have changed while that was written
         const strange = this.others?.keep(db) || [];
         if (this.organization) db.system = Settings.clean(db.system);
+        // Otherwise an older list could lock out everybody who can change it.
+        db.system = { ...db.system, adminNetworks: this.store.data.system?.adminNetworks || [] };
         const move = (n, to) => fs.renameSync(path.join(this.tmp, n), to);
         for (const n of names) if (n.startsWith('apks/')) move(n, path.join(this.store.apkDir, path.basename(n)));
         for (const n of names) if (n.startsWith('files/')) move(n, path.join(this.store.fileDir, path.basename(n)));

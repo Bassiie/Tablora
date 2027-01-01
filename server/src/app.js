@@ -58,6 +58,7 @@ const HTTPS_ONLY = 'This server only accepts tablets over https';
 const FORWARDED = ['x-forwarded-for', 'x-forwarded-proto', 'x-forwarded-host'];
 const INPUTS = new Set(['input.tap', 'input.path', 'input.down', 'input.move', 'input.up', 'input.key', 'input.text']);
 
+const NOT_HERE = 'Administrators cannot log in from this address';
 const SERVER_ONLY = 'Only for users who manage the server';
 /** How a user wants to see the table of tablets: { columns: [names], sort: [name, 'asc' or 'desc'] or null }, or null for the standard. */
 const validGrid = (grid) => {
@@ -138,6 +139,7 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
   const accounts = new Accounts(store, auth);
   const tokens = new Tokens(store, auth, accounts);
   const settings = new Settings(store, organization);
+  auth.limits = () => settings.all.session;
   const outbound = organization && new Outbound(() => organization.local);
   const oidc = new Oidc(auth, settings, outbound);
   const tls = useTls ? new Tls(dataDir, vault) : null;
@@ -195,6 +197,12 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
   tokens.onFail = (token, ip, last) => {
     within(tokenLog, () => (token ? store.audit(tokens.nameOf(token), 'API token has expired', ip) : store.audit('Tablora', 'Unknown API token', ip)));
     if (last) within(tokenAlerts, () => alerts.event('too many attempts with an invalid API token from {ip}', { ip }, undefined, { event: 'login' }));
+  };
+  tokens.onElsewhere = (token, ip) => within(tokenLog, () => store.audit(tokens.nameOf(token), 'API token was refused: it may not be used from this address', ip));
+  /** Administrators can be limited to some addresses. A user of the server also has to follow what counts for the account itself. */
+  const mayFrom = (user, ip) => {
+    const { adminNetworks } = settings.all;
+    return !(user.admin && adminNetworks.length && !inRanges(ip, adminNetworks)) && (!user.central || organization.central.mayFrom(user, ip));
   };
   /** Without a list of addresses any machine that connects to us directly counts as the proxy. */
   const isProxy = (address) => settings.all.trustProxy && (!settings.all.proxies.length || inRanges(address, settings.all.proxies));
@@ -357,6 +365,16 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
   const rememberBrowser = (req, res, user) => {
     if (user.password) res.cookie('mdm_known', auth.knownBrowser(user), { httpOnly: true, sameSite: 'strict', secure: req.secure, maxAge: 365 * 86400_000, path: `${req.base || ''}/api/login` });
   };
+  /** A new login from an address where this user may not be ends right away. Returns whether it may stay. */
+  const admitted = ({ sid }, ip) => {
+    const user = auth.user(sid);
+    if (user && mayFrom(user, ip)) return true;
+    if (user) store.audit(user.username, 'Login refused: administrators cannot log in from this address', ip);
+    auth.sessions.delete(sid);
+    organization?.central.endSession(sid);
+    return false;
+  };
+  const admit = (...args) => { if (!admitted(...args)) throw new HttpError(403, NOT_HERE); };
   const startSession = (req, res, { sid, user, maxAge }) => {
     auth.seen(sid, req.ip, req.headers['user-agent']);
     const options = { httpOnly: true, sameSite: 'strict', secure: req.secure };
@@ -381,6 +399,7 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
     // A user of the organization itself goes first if both have the same name.
     const central = !auth.users.some((u) => u.username === String(given[1]).trim().toLowerCase()) && await organization?.central.login(...given);
     const r = central || await auth.login(...given);
+    admit(r, req.ip);
     loggedIn(r, 'Logged in', req.ip, central);
     startSession(req, res, r);
     res.json({ ok: true });
@@ -389,6 +408,7 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
   app.post('/api/login/passkey', json, (req, res) => {
     const central = organization?.central.passkey(req.ip, req.body?.credential, auth.passkeys.nonces, knownCookie(req));
     const r = central || auth.loginWithPasskey(req.ip, req.body?.credential, undefined, knownCookie(req));
+    admit(r, req.ip);
     loggedIn(r, 'Logged in with a passkey', req.ip, central);
     startSession(req, res, r);
     res.json({ ok: true });
@@ -415,7 +435,9 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
   });
   app.post('/api/login/oidc', (req, res) => startFlow('login', req, res));
   app.get('/api/login/oidc/callback', async (req, res) => {
-    const session = await oidc.finish(req.ip, flowId(req), new URL(req.originalUrl, 'http://x').searchParams);
+    const made = await oidc.finish(req.ip, flowId(req), new URL(req.originalUrl, 'http://x').searchParams);
+    const session = made && admitted(made, req.ip) ? made : null;
+    if (made && !session) oidc.flows.get(flowId(req)).error = { msg: NOT_HERE };
     if (session) startSession(req, res, session);
     kick((c) => !auth.user(c.sid) || c.userId === session?.user.id);
     if (session) changed();
@@ -494,15 +516,17 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
     store.audit(r.user.username, r.reset ? 'Chose a new password with a link' : 'Accepted the invitation', req.ip);
     if (r.reset) notices.tell(r.user, 'Your password was changed with a link.');
     kickEnded();
-    if (r.sid) startSession(req, res, r);
+    const enter = !!r.sid && admitted(r, req.ip);
+    if (enter) startSession(req, res, r);
     changed();
-    res.json({ ok: true, ...(!r.sid && { login: true }) });
+    res.json({ ok: true, ...(!enter && { login: true }) });
   });
   app.use('/api', (req, res, next) => {
     if (req.user) return next(); // an API token
     const sid = auth.sid(req);
     req.user = auth.user(sid);
-    if (req.user) auth.seen(sid, req.ip, req.headers['user-agent']);
+    if (req.user && !mayFrom(req.user, req.ip) && req.path !== '/logout') throw new HttpError(401, NOT_HERE);
+    if (req.user) auth.seen(sid, req.ip, req.headers['user-agent'], req.headers['x-idle'] === '1');
     next(req.user ? undefined : new HttpError(401, 'Not logged in'));
   });
 
@@ -598,6 +622,8 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
     store.flush();
     res.json(auth.view(req.user));
   });
+  // The page sends this now and then while somebody is busy on it, such as with a long form; the request itself is what counts.
+  app.post('/api/me/active', (req, res) => res.json({ ok: true }));
   // Answers only if no confirmation is needed; for the browser to ask before a download or an upload starts.
   app.get('/api/me/recent', recent, (req, res) => res.json({ ok: true }));
   app.post('/api/me/confirm', json, async (req, res) => {
@@ -611,7 +637,7 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
   });
   app.post('/api/me/confirm/options', (req, res) => res.json(auth.passkeys.request(req.headers.origin, req.user)));
   app.post('/api/me/confirm/oidc', (req, res) => startFlow('confirm', req, res));
-  const accountView = (req) => ({ sessions: auth.sessionsOf(req.user, auth.sid(req)), passkeys: auth.passkeys.view(req.user) });
+  const accountView = (req) => ({ ...settings.all.session, sessions: auth.sessionsOf(req.user, auth.sid(req)), passkeys: auth.passkeys.view(req.user) });
   app.get('/api/me/security', (req, res) => res.json(accountView(req)));
   /** Closes the screens that belong to a session that was ended. */
   const kickEnded = () => kick((c) => !auth.user(c.sid));
@@ -742,7 +768,19 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
     store.flush();
     res.json({ ok: true });
   });
-  app.get('/api/audit', adminOnly, (req, res) => res.json(store.log({ limit: LINES, before: Number(req.query.before) || undefined })));
+  /** What somebody looks for in the log. */
+  const logFilter = ({ user, action, text, since, until }) => {
+    const at = (v) => {
+      if (!v) return undefined;
+      if (!Number.isSafeInteger(Number(v))) throw new HttpError(400, 'Invalid request');
+      return Number(v);
+    };
+    const one = (v) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 300) : undefined);
+    return { user: one(user), action: one(action), text: one(text), since: at(since), until: at(until) };
+  };
+  app.get('/api/audit', adminOnly, (req, res) => res.json(store.log({ ...logFilter(req.query), limit: LINES, before: Number(req.query.before) || undefined })));
+  app.get('/api/audit/choices', adminOnly, (req, res) => res.json(store.logChoices()));
+  app.get('/api/audit/csv', adminOnly, (req, res) => sendCsv(req, res, 'log', reports.found(logFilter(req.query))));
   const settingsView = (req) => ({
     ...settings.view(),
     proxySeen: !organization && !req.socket.encrypted && req.headers['x-forwarded-proto'] ? suggestRange(req.socket.remoteAddress) : null,
@@ -763,6 +801,7 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
     if (isProxy(req.socket.remoteAddress) && !req.socket.encrypted && forwardedHttps(req) && next.trustProxy && next.proxies.length && !inRanges(req.socket.remoteAddress, next.proxies)) {
       throw new HttpError(400, 'You opened this page through {address}, which is not in the list of proxies', { params: { address: suggestRange(req.socket.remoteAddress) } });
     }
+    if (patch.adminNetworks?.length && !inRanges(req.ip, patch.adminNetworks)) throw new HttpError(400, 'Your own address {address} is not in the list, so you would lock yourself out', { params: { address: suggestRange(req.ip) } });
     if (patch.httpsOnly && !tls && !next.trustProxy) throw new HttpError(400, 'This server does not use https');
     if (certificate !== undefined) {
       if (!tls) throw new HttpError(400, 'This server does not use https');
@@ -778,7 +817,10 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
     organizations?.serverChanged();
     log(req, 'Changed server settings', Object.keys(req.body || {}).join(', '));
     if (patch.language) devices.emit('reset'); // names in Home Assistant
-    kick((c) => map !== next.location.map || mustSetup(auth.user(c.sid), c.sid)); // open pages fetch the overview again and follow the map
+    kick((c) => { // open pages fetch the overview again and follow the map
+      const user = auth.user(c.sid);
+      return map !== next.location.map || !user || mustSetup(user, c.sid) || !mayFrom(user, c.ip);
+    });
     res.json(settingsView(req));
   });
   app.post('/api/settings/testmail', serverOnly, json, async (req, res) => {
@@ -1471,16 +1513,15 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
   app.get('/api/devices/:id/history', allowed(), (req, res) => res.json(history.get(req.params.id)));
   app.get('/api/devices/:id/metrics', allowed(), (req, res) => res.json(metrics.history(req.params.id, Number(req.query.days ?? 7))));
   app.get('/api/reports/:report', async (req, res) => res.json(await reports.table(req.user, req.params.report, req.query)));
-  app.get('/api/reports/:report/csv', async (req, res) => {
-    const { report } = req.params;
+  app.get('/api/reports/:report/csv', (req, res) => sendCsv(req, res, req.params.report, reports.open(req.user, req.params.report, req.query)));
+  async function sendCsv(req, res, report, opened) {
     const language = LANGUAGES.includes(req.query.language) ? req.query.language : req.user.language;
-    const opened = reports.open(req.user, report, req.query);
     log(req, 'Downloaded report', report);
     res.set('Cache-Control', 'no-store').attachment(`tablora-${report}-${new Date().toISOString().slice(0, 10)}.csv`);
     await pipeline(reports.csv(opened, language), res).catch((e) => {
       if (e.code !== 'ERR_STREAM_PREMATURE_CLOSE') throw e; // the browser cancelled the download
     });
-  });
+  }
   app.get('/api/devices/:id/location', allowed('location'), (req, res) => {
     const [from, to] = [req.query.from, req.query.to].map(Number);
     if (!Number.isFinite(from) || !Number.isFinite(to)) throw new HttpError(400, 'Choose a period');
@@ -1555,7 +1596,7 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
   }
   /** The same for users of the server who work here; `match` is about their own account. */
   function kickCentral(match) {
-    for (const [ws, { sid, central }] of uiClients) if (central && match({ sid, userId: central })) ws.close(4003, 'permissions changed');
+    for (const [ws, { sid, central, ip }] of uiClients) if (central && match({ sid, userId: central, ip })) ws.close(4003, 'permissions changed');
   }
   /** Since two-factor authentication became mandatory. */
   const kickWithoutFactor = () => kick((c) => {
@@ -1568,7 +1609,10 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
     // Not every path that a client can send is a valid address; an error here would stop the server.
     if (!URL.canParse(req.url, 'http://x')) return deny(socket);
     const { pathname } = new URL(req.url, 'http://x');
-    const secure = !!socket.encrypted || (isProxy(socket.remoteAddress) && forwardedHttps(req));
+    const { remoteAddress } = socket;
+    const secure = !!socket.encrypted || (isProxy(remoteAddress) && forwardedHttps(req));
+    // As for other requests: only a proxy may tell the address of the visitor.
+    const ip = !socket.encrypted && isProxy(remoteAddress) ? String(req.headers['x-forwarded-for'] || '').split(',').pop().trim() || remoteAddress : remoteAddress;
     if (pathname === '/device/ws') {
       if (settings.all.httpsOnly && !secure) return deny(socket, '403 Forbidden');
       const id = devices.authenticate(req);
@@ -1577,9 +1621,6 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
     }
     if (pathname === '/api/events') {
       if (!(secure || allowHttp)) return deny(socket, '403 Forbidden');
-      // As for other requests: only a proxy may tell the address of the visitor.
-      const { remoteAddress } = socket;
-      const ip = !socket.encrypted && isProxy(remoteAddress) ? String(req.headers['x-forwarded-for'] || '').split(',').pop().trim() || remoteAddress : remoteAddress;
       let user;
       try {
         user = tokens.check(req.headers.authorization, ip);
@@ -1597,14 +1638,14 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
       } catch { /* no valid Origin */ }
       const sid = auth.sid(req);
       const user = auth.user(sid);
-      if (!sameOrigin || !user || mustSetup(user, sid) || !(secure || allowHttp)) return deny(socket);
-      return wss.handleUpgrade(req, socket, head, (ws) => attachUi(ws, sid, user));
+      if (!sameOrigin || !user || mustSetup(user, sid) || !mayFrom(user, ip) || !(secure || allowHttp)) return deny(socket);
+      return wss.handleUpgrade(req, socket, head, (ws) => attachUi(ws, sid, user, ip));
     }
     deny(socket);
   };
 
-  function attachUi(ws, sid, { id: userId, central }) {
-    uiClients.set(ws, { sid, userId, central });
+  function attachUi(ws, sid, { id: userId, central }, ip) {
+    uiClients.set(ws, { sid, userId, central, ip });
     let watching = null;
     const stop = () => {
       if (watching) devices.screens.unwatch(watching, ws);
@@ -1631,7 +1672,10 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
         else if (m.type === 'watch.seen') watching && devices.screens.seen(watching, ws, m.n);
         else if (m.type === 'watch.again') watching && devices.screens.again(watching, ws);
         else if (m.type === 'watch.images') watching && devices.screens.imagesOnly(watching, ws);
-        else if (watching && INPUTS.has(m.type) && can(user, watching, 'remote')) devices.cast(watching, m.type, m.args);
+        else if (watching && INPUTS.has(m.type) && can(user, watching, 'remote')) {
+          auth.active(sid);
+          devices.cast(watching, m.type, m.args);
+        }
       } catch (e) {
         if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ type: 'error', message: e.template || e.message, params: e.params }));
       }
@@ -1707,5 +1751,5 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
     store.close();
   };
   groups.refresh(); // what became too old while the server was off
-  return { id: organization?.id ?? null, app, upgrade, requests, kickCentral, kickWithoutFactor, close, store, groups, accounts, tokens, events, database, devices, scripts, auth, oidc, invitations, notices, enrollments, settings, mailer, webhook, alerts, backups, tls, queue, rollouts, software, resources, history, metrics, locations, usage, workflows, areas, attestation, homeAssistant, applySettings };
+  return { id: organization?.id ?? null, app, upgrade, requests, kickCentral, kickWithoutFactor, mayFrom, close, store, groups, accounts, tokens, events, database, devices, scripts, auth, oidc, invitations, notices, enrollments, settings, mailer, webhook, alerts, backups, tls, queue, rollouts, software, resources, history, metrics, locations, usage, workflows, areas, attestation, homeAssistant, applySettings };
 }

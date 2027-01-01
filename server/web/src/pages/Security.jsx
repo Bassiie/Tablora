@@ -16,10 +16,13 @@ export function browserName(agent = '') {
   return [browser, system].filter(Boolean).join(', ') || t('Unknown browser');
 }
 
-function Sessions({ list, change }) {
+/** How long a login lasts, in hours. */
+export const lasts = (hours) => (hours % 24 || hours === 24 ? t('{count} hours', { count: hours }) : t('{count} days', { count: hours / 24 }));
+
+function Sessions({ list, hours, idle, change }) {
   return (
     <Section title={t('Logged-in browsers')} action={list.length > 1 && <RunButton size="small" ok={t('All other browsers are logged out')} onRun={() => change('DELETE', 'me/sessions')}>{t('Log out all others')}</RunButton>}>
-      <Dim small>{t('A login ends after 7 days, and when the server restarts. Do you not recognize a browser? Log it out and change your password.')}</Dim>
+      <Dim small>{t('A login ends after {time}, and when the server restarts.', { time: lasts(hours) })} {idle > 0 && t('Without activity it ends after {count} minutes.', { count: idle })} {t('Do you not recognize a browser? Log it out and change your password.')}</Dim>
       <DataTable head={[t('Browser'), t('IP address'), t('Last used'), '']} rows={list.map((s) => ({
         key: s.id,
         cells: [browserName(s.agent), s.ip, s.current ? t('This browser') : when(s.seenAt), s.current ? '' : <IconAction icon={Logout} label={t('Log out')} onRun={() => change('DELETE', `me/sessions/${s.id}`)} />],
@@ -66,7 +69,7 @@ export function Security() {
   return (
     <>
       {me.hasPassword && <PasskeyList list={s.passkeys} change={change} set={setS} />}
-      <Sessions list={s.sessions} change={change} />
+      <Sessions list={s.sessions} hours={s.hours} idle={s.idle} change={change} />
     </>
   );
 }

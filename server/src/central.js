@@ -106,6 +106,9 @@ export class Central {
         return found && this.access(found.user, id) ? this.auth.loginWithPasskey(ip, credential, nonces, known) : null;
       },
       loggedIn: (user, action, ip) => main.store.audit(user.username, action, ip),
+      /** Whether the account itself may be used from this address. */
+      mayFrom: (user, ip) => main.mayFrom(this.auth.get(user.central), ip),
+      endSession: (sid) => this.auth.sessions.delete(sid),
       tell: (...args) => main.notices.tell(...args),
       places: (user) => this.places(this.auth.get(user.central)),
       users: () => this.auth.users.filter((u) => this.access(u, id)).map((u) => ({ id: u.id, username: nameOf(u), ...this.access(u, id), ...(!isOpen(u) && { closed: true }) })),

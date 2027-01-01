@@ -265,9 +265,17 @@ export class Database {
     this.written = next;
   }
 
-  /** Lines of the log, the newest first. `before` is the id of a line. */
-  log({ since = 0, before = Number.MAX_SAFE_INTEGER, limit = -1 } = {}) {
-    return this.prepare('SELECT id, at, user, action, target, params FROM audit WHERE at >= ? AND id < ? ORDER BY id DESC LIMIT ?').all(since, before, limit).map(logLine);
+  /** Lines of the log, the newest first. `before` is the id of a line. `text` is somewhere in what the line is about; `user` and `action` are exact. */
+  log({ since = 0, until = Number.MAX_SAFE_INTEGER, before = Number.MAX_SAFE_INTEGER, limit = -1, user = null, action = null, text = null } = {}) {
+    return this.prepare(`SELECT id, at, user, action, target, params FROM audit WHERE at >= ? AND at <= ? AND id < ? AND (?4 IS NULL OR user = ?4) AND (?5 IS NULL OR action = ?5)
+      AND (?6 IS NULL OR instr(lower(target), lower(?6)) OR instr(lower(user), lower(?6)) OR instr(lower(coalesce(params, '')), lower(?6))) ORDER BY id DESC LIMIT ?7`)
+      .all(since, until, before, user, action, text, limit).map(logLine);
+  }
+
+  /** Who and what is in the log, to choose from. */
+  logChoices() {
+    const list = (column) => this.prepare(`SELECT DISTINCT ${column} AS x FROM audit`).all().map((r) => r.x);
+    return { users: list('user'), actions: list('action') };
   }
 
   remove(device) {

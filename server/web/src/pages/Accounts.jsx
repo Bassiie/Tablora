@@ -6,6 +6,7 @@ import { ByRulesWarning, groupLabel } from '../components/GroupRules.jsx';
 import { Check, Code, DataTable, Dim, Field, Form, IconAction, Note, Page, PageTitle, Pill, Row, Section, Submit } from '../components/ui.jsx';
 import { t, when } from '../i18n.js';
 import { byName, go, groupNames, useDb, useRoute } from '../store.js';
+import { names } from './Connect.jsx';
 import { Permissions, rights } from './Users.jsx';
 
 const validity = () => [...[30, 90, 365].map((n) => [String(n), t('{count} days', { count: n })]), ['never', t('Until it is revoked')]];
@@ -18,7 +19,7 @@ function AccountForm({ a }) {
   const save = async (f) => {
     const r = await api(a ? 'PATCH' : 'POST', a ? `accounts/${a.id}` : 'accounts', {
       name: f.get('account-name'), enabled: f.has('enabled'), ...(role ? { role } : { role: null, permissions: f.getAll('perm') }),
-      devices: all ? 'all' : f.getAll('dev'), groups: all ? [] : f.getAll('group'),
+      devices: all ? 'all' : f.getAll('dev'), groups: all ? [] : f.getAll('group'), networks: names(f.get('networks')),
     });
     await reload();
     go(`#/accounts/${r.id}`); // a new one still needs a token
@@ -33,6 +34,7 @@ function AccountForm({ a }) {
             <PageTitle>{a ? a.name : t('New service account')}</PageTitle>
             <Field label={t('Name')} name="account-name" defaultValue={a?.name} required autoComplete="off" htmlInput={{ maxLength: 60 }} help={t('For example the system that uses it. The log shows this name.')} />
             <Check label={t('Switched on')} name="enabled" defaultChecked={v.enabled} help={t('When it is off, all its tokens are refused.')} />
+            <Field label={t('Only from these addresses (optional)')} name="networks" defaultValue={a?.networks?.join(', ')} placeholder="192.168.1.20" autoComplete="off" help={t('Addresses or ranges, such as 192.168.1.0/24, separated by commas. Empty is from everywhere.')} />
             <FormControl component="fieldset">
               <FormLabel component="legend">{t('Permissions')}</FormLabel>
               {db.roles.length > 0 && <Field label={t('Role')} value={role} onChange={(e) => setRole(e.target.value)} options={[['', t('Own permissions')], ...byName(db.roles).map((r) => [r.id, `${r.name} (${rights(r.permissions)})`])]} sx={{ my: 1 }} />}

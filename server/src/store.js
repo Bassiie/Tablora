@@ -146,6 +146,11 @@ export class Store {
     return this.database.log(query);
   }
 
+  logChoices() {
+    if (this.lines.length) this.flush();
+    return this.database.logChoices();
+  }
+
   /** Removes lines of the log from before this time. */
   trim(before) {
     this.database.prepare('DELETE FROM audit WHERE at < ?').run(before);

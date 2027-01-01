@@ -1,4 +1,4 @@
-import { CONFIRM, api, organization, reload } from './api.js';
+import { CONFIRM, api, isBusy, organization, reload } from './api.js';
 import { base, server } from './base.js';
 import { LANGUAGES, setLanguage, t } from './i18n.js';
 import { getState, setDb, setState, toast } from './store.js';
@@ -142,6 +142,8 @@ export async function toProvider(from) {
 
 /** Decides what to show first: the setup of a new server, the login page or the app. */
 export async function boot() {
+  // Otherwise somebody who only types or reads for a while would be logged out.
+  setInterval(() => { if (getState().db && isBusy()) api('POST', 'me/active').catch(() => {}); }, 60_000);
   const known = localStorage.getItem('language');
   await setLanguage(Object.hasOwn(LANGUAGES, known) ? known : 'en');
   const { needed, allowed, organizations = false, logo = null } = await api('GET', 'setup').catch(() => ({}));

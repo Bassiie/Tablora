@@ -13,7 +13,7 @@ function Provider({ me, name }) {
   const unlink = async () => { await api('DELETE', 'me/oidc'); await reload(); };
   return (
     <Section title={t('Log in with {name}', { name: name || 'OpenID Connect' })}>
-      <Dim small>{me.provider ? t('Linked with {account}. A login through the provider ends after 12 hours.', { account: me.provider }) : t('Link your account at the provider, and you can log in with it. The provider then also takes care of two-factor authentication.')}</Dim>
+      <Dim small>{me.provider ? t('Linked with {account}. A login through the provider ends after 12 hours at most.', { account: me.provider }) : t('Link your account at the provider, and you can log in with it. The provider then also takes care of two-factor authentication.')}</Dim>
       <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
         {name && <RunButton onRun={() => toProvider('me/oidc')}>{me.provider ? t('Link another account') : t('Link account')}</RunButton>}
         {me.provider && me.hasPassword && <RunButton danger confirm={t('Remove the link? You then log in with your password again.')} onRun={unlink}>{t('Remove link')}</RunButton>}
