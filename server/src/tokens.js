@@ -49,6 +49,7 @@ export class Tokens {
     if (this.list.length >= MAX) throw new HttpError(409, 'There can be at most {max} API tokens', { params: { max: MAX } });
     // Only these fields: a token is never an administrator.
     const access = account ? { account: account.id, devices: [], groups: [] } : this.auth.fields({ role, permissions, devices, groups });
+    if (access.permissions?.includes('manage')) throw new HttpError(400, 'Only a user can manage tablets, profiles and groups');
     const token = PREFIX + randomToken(32);
     const t = {
       id: randomToken(6), name: clean, hash: sha256(token), permissions: [], ...access,

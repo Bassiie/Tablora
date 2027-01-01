@@ -64,6 +64,7 @@ export const PERMISSIONS = {
   config: 'Change settings, including the PIN, and run diagnostics',
   location: 'See where tablets are and were',
   usage: 'See the data usage and screen time of apps',
+  manage: 'Manage tablets, profiles and groups, and change settings',
 };
 
 /** Takes 64 MB and part of a second, so guessing the passwords from a stolen database is slow. */
@@ -107,8 +108,16 @@ async function verify(password, stored, owner) {
 const SETUP_CHARS = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
 const newSetupCode = () => Array.from({ length: 9 }, (_, i) => (i === 4 ? '-' : SETUP_CHARS[crypto.randomInt(SETUP_CHARS.length)])).join('');
 
-/** What a user may do, apart from administrators: the role decides if there is one. A role that no longer exists grants nothing. */
-export const permissionsOf = (user, roles) => (user.role ? roles.find((r) => r.id === user.role)?.permissions || [] : user.permissions);
+/**
+ * What a user may do, apart from administrators: the role decides if there is one. A role that no longer exists grants nothing.
+ * Managing reaches every tablet through profiles and groups, so it only counts for a person with access to all tablets, and never for an API token.
+ * Profiles contain the PIN, so it includes changing settings.
+ */
+export function permissionsOf(user, roles) {
+  const granted = user.role ? roles.find((r) => r.id === user.role)?.permissions || [] : user.permissions;
+  if (!granted.includes('manage')) return granted;
+  return user.devices === 'all' && !user.token ? [...new Set([...granted, 'config'])] : granted.filter((p) => p !== 'manage');
+}
 
 export class Auth {
   /** `organization` is only there for another organization than the main one; see Organizations. */
@@ -408,6 +417,8 @@ export class Auth {
       if (next.name.length > 60) throw new HttpError(400, 'The name can be at most 60 characters');
       if (this.roles.some((x) => x !== r && x.name.toLowerCase() === next.name.toLowerCase())) throw new HttpError(409, 'This name already exists');
     }
+    const limited = next.permissions.includes('manage') ? this.users.filter((u) => !u.admin && u.role === r.id && u.devices !== 'all') : [];
+    if (limited.length) throw new HttpError(409, 'Managing tablets needs access to all tablets. These users do not have that: {names}', { params: { names: limited.map((u) => u.username).join(', ') } });
     Object.assign(r, next);
     if (!id) this.roles.push(r);
     this.store.flush();
@@ -446,10 +457,17 @@ export class Auth {
     return out;
   }
 
+  /** Otherwise the permission would silently do nothing; see permissionsOf. */
+  checkManager(user) {
+    const granted = user.role ? this.getRole(user.role).permissions : user.permissions;
+    if (!user.admin && user.devices !== 'all' && granted.includes('manage')) throw new HttpError(400, 'Managing tablets needs access to all tablets');
+  }
+
   async create(body) {
     const username = String(body.username || '').trim().toLowerCase();
     if (!/^[a-z0-9._-]{2,40}$/.test(username)) throw new HttpError(400, 'User name: 2 to 40 letters, digits, dots or dashes');
     const user = { id: randomToken(9), username, admin: false, permissions: [], devices: [], groups: [], ...this.fields(body), password: await this.newPassword(body.password) };
+    this.checkManager(user);
     if (this.users.some((u) => u.username === username)) throw new HttpError(409, 'This user name already exists');
     this.users.push(user);
     this.store.flush();
@@ -470,6 +488,7 @@ export class Auth {
     const user = this.get(id);
     const patch = this.fields(body);
     const password = body.password ? await this.newPassword(body.password) : null;
+    this.checkManager({ ...user, ...patch });
     if (patch.admin === false) this.guardLastAdmin(user);
     // Administrators must be able to log in when the provider does not work.
     if (patch.admin && !user.password && !password) throw new HttpError(409, 'Give this user a password first. Administrators have to be able to log in without the provider');

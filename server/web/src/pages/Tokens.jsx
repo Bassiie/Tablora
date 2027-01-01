@@ -33,7 +33,7 @@ function TokenForm({ onCreated }) {
             <FormControl component="fieldset">
               <FormLabel component="legend">{t('Permissions')}</FormLabel>
               {db.roles.length > 0 && <Field label={t('Role')} value={role} onChange={(e) => setRole(e.target.value)} options={[['', t('Own permissions')], ...byName(db.roles).map((r) => [r.id, `${r.name} (${rights(r.permissions)})`])]} sx={{ my: 1 }} />}
-              {!role && <Permissions all={db.permissions} chosen={[]} />}
+              {!role && <Permissions api all={db.permissions} chosen={[]} />}
               <Dim small>{t('Without permissions a token can only view. What is for administrators is never possible with a token.')}</Dim>
             </FormControl>
             <FormControl component="fieldset">
@@ -66,7 +66,7 @@ export function Tokens() {
   const [, sel] = useRoute();
   const [made, setMade] = useState(null); // only here, until the page is left
   if (sel === 'new') return <TokenForm onCreated={setMade} />;
-  const may = (x) => (x.role ? `${db.roles.find((r) => r.id === x.role)?.name}: ${rights(db.roles.find((r) => r.id === x.role)?.permissions || [])}` : rights(x.permissions));
+  const may = (x) => (x.role ? `${db.roles.find((r) => r.id === x.role)?.name}: ${rights(db.roles.find((r) => r.id === x.role)?.permissions.filter((p) => p !== 'manage') || [])}` : rights(x.permissions));
   const tablets = (x) => (x.devices === 'all' ? t('All') : [x.groups.length && t('Groups: {names}', { names: groupNames(db, x.groups) }), ...db.devices.filter((d) => x.devices.includes(d.id)).map((d) => d.name)].filter(Boolean).join(', ') || t('None'));
   return (
     <Page>

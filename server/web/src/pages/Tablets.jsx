@@ -55,8 +55,8 @@ export function Tablets() {
   if (!all.length) {
     return (
       <Section title={t('No tablets')}>
-        <Typography>{db.me.admin ? t('Create a QR code to set up a tablet after a factory reset.') : t('Ask an administrator to give you access to a tablet.')}</Typography>
-        {db.me.admin && <Box><Button variant="contained" href="#/add">{t('Add tablet')}</Button></Box>}
+        <Typography>{may(db, 'manage') ? t('Create a QR code to set up a tablet after a factory reset.') : t('Ask an administrator to give you access to a tablet.')}</Typography>
+        {may(db, 'manage') && <Box><Button variant="contained" href="#/add">{t('Add tablet')}</Button></Box>}
       </Section>
     );
   }
@@ -70,10 +70,10 @@ export function Tablets() {
     ...(may(db, 'apps') && newestApps(db.releases, db.agentPackage).length ? [['install', t('Install app')]] : []),
     ...(may(db, 'apps') ? [['uninstall', t('Uninstall app')]] : []),
     ...(may(db, 'files') ? [['file', t('Send file')]] : []),
-    ...(db.scripts?.length ? [['script', t('Run script')]] : []),
+    ...(db.me.admin && db.scripts.length ? [['script', t('Run script')]] : []),
     ...(may(db, 'config') ? [['rename', t('Rename')]] : []),
     ...(may(db, 'config') ? [...db.profiles.map((p) => [`add:${p.id}`, t('Add profile: {name}', { name: p.name })]), ...db.profiles.map((p) => [`drop:${p.id}`, t('Remove profile: {name}', { name: p.name })])] : []),
-    ...(db.me.admin ? [['join', msg('Add to group: {name}')], ['leave', msg('Remove from group: {name}')]].flatMap(([k, text]) => byName(db.groups.filter((g) => !g.rules)).map((g) => [`${k}:${g.id}`, t(text, { name: g.name })])) : []),
+    ...(may(db, 'manage') ? [['join', msg('Add to group: {name}')], ['leave', msg('Remove from group: {name}')]].flatMap(([k, text]) => byName(db.groups.filter((g) => !g.rules)).map((g) => [`${k}:${g.id}`, t(text, { name: g.name })])) : []),
   ];
   const choose = bulk.length > 0;
   const chosen = bulk.find(([k]) => k === action) || bulk[0];
@@ -109,7 +109,7 @@ export function Tablets() {
   );
   return (
     <Page>
-      <PageTitle action={db.me.admin && <Button variant="contained" startIcon={<Add />} href="#/add">{t('Add tablet')}</Button>}>{t('Tablets')}</PageTitle>
+      <PageTitle action={may(db, 'manage') && <Button variant="contained" startIcon={<Add />} href="#/add">{t('Add tablet')}</Button>}>{t('Tablets')}</PageTitle>
       <Views tablets={inGroup} view={view} onChange={setView} />
       <TabletGrid apiRef={table} tablets={ds} selection={selection} onSelect={choose ? setSelection : undefined}
         start={db.groups.length > 0 && <Field label={t('Group')} hideLabel value={group} onChange={(e) => setWanted(e.target.value)} options={[['', t('All groups')], ...byName(db.groups).map((g) => [g.id, g.name]), ['none', t('Without a group')]]} sx={{ width: 200, maxWidth: '100%' }} />}

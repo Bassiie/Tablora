@@ -68,7 +68,7 @@ test('scripts: administrators manage and run them, nobody else', async (t) => {
   assert.equal((await api('POST', `devices/${d.id}/script`, {})).status, 400);
 
   // Every permission together is still not enough.
-  await api('POST', 'roles', { name: 'All', permissions: Object.keys(PERMISSIONS) });
+  await api('POST', 'roles', { name: 'All', permissions: Object.keys(PERMISSIONS).filter((p) => p !== 'manage') });
   const role = s.auth.roles.find((r) => r.name === 'All').id;
   assert.equal((await api('POST', 'users', { username: 'helper', password: 'secret-12345', role })).status, 200);
   const helper = s.as('helper');

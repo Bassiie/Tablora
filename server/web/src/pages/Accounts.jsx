@@ -36,7 +36,7 @@ function AccountForm({ a }) {
             <FormControl component="fieldset">
               <FormLabel component="legend">{t('Permissions')}</FormLabel>
               {db.roles.length > 0 && <Field label={t('Role')} value={role} onChange={(e) => setRole(e.target.value)} options={[['', t('Own permissions')], ...byName(db.roles).map((r) => [r.id, `${r.name} (${rights(r.permissions)})`])]} sx={{ my: 1 }} />}
-              <Box sx={hide(role)}><Permissions all={db.permissions} chosen={v.permissions} /></Box>
+              <Box sx={hide(role)}><Permissions api all={db.permissions} chosen={v.permissions} /></Box>
               <Dim small>{t('Without permissions it can only view. For Home Assistant: Control for the screen, sound and messages, Change settings for the start page and kiosk mode, and Apps to update the MDM app.')}</Dim>
             </FormControl>
             <FormControl component="fieldset">
@@ -105,7 +105,7 @@ export function Accounts() {
   if (sel === 'new') return <AccountForm key="new" />;
   if (a) return <Page><AccountForm key={a.id} a={a} /><AccountTokens key={`${a.id} tokens`} a={a} /></Page>;
   const role = (x) => db.roles.find((r) => r.id === x.role);
-  const may = (x) => (x.role ? `${role(x)?.name}: ${rights(role(x)?.permissions || [])}` : rights(x.permissions));
+  const may = (x) => (x.role ? `${role(x)?.name}: ${rights((role(x)?.permissions || []).filter((p) => p !== 'manage'))}` : rights(x.permissions));
   const tablets = (x) => (x.devices === 'all' ? t('All') : [x.groups.length && t('Groups: {names}', { names: groupNames(db, x.groups) }), ...db.devices.filter((d) => x.devices.includes(d.id)).map((d) => d.name)].filter(Boolean).join(', ') || t('None'));
   return (
     <Page>

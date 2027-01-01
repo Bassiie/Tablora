@@ -2337,5 +2337,14 @@
  "No service accounts yet.": "Nog geen serviceaccounts.",
  "Fingerprint of this certificate (SHA-256): {fingerprint}": "Vingerafdruk van dit certificaat (SHA-256): {fingerprint}",
  "More secure, and without a broker: the Tablora integration for Home Assistant, with a service account. The guide explains how. Do not use both, or every tablet appears twice.": "Veiliger, en zonder broker: de Tablora-integratie voor Home Assistant, met een serviceaccount. In de handleiding staat hoe. Gebruik ze niet allebei, want dan verschijnt elke tablet dubbel.",
- "Connect to Home Assistant through MQTT": "Verbinden met Home Assistant via MQTT"
+ "Connect to Home Assistant through MQTT": "Verbinden met Home Assistant via MQTT",
+ "Manage tablets, profiles and groups, and change settings": "Tablets, profielen en groepen beheren, en instellingen wijzigen",
+ "Tablet management": "Tabletbeheer",
+ "Managing tablets needs access to all tablets": "Voor tabletbeheer is toegang tot alle tablets nodig",
+ "Managing tablets needs access to all tablets. These users do not have that: {names}": "Voor tabletbeheer is toegang tot alle tablets nodig. Deze gebruikers hebben die niet: {names}",
+ "Only a user can manage tablets, profiles and groups": "Alleen een gebruiker kan tablets, profielen en groepen beheren",
+ "Only administrators can change the scripts of a profile": "Alleen beheerders kunnen de scripts van een profiel wijzigen",
+ "A factory reset is waiting for this tablet. Only administrators can delete it now": "Voor deze tablet staat een fabrieksreset klaar. Alleen beheerders kunnen hem nu verwijderen",
+ "Delete the group {name}? The tablets stay, but users lose the access that they have through it.": "De groep {name} verwijderen? De tablets blijven, maar gebruikers verliezen de toegang die ze via de groep hebben.",
+ "Managing tablets, profiles and groups only works with access to all tablets, and not for API tokens and service accounts. It does not include users, server settings, backups, scripts and the factory reset.": "Tablets, profielen en groepen beheren werkt alleen met toegang tot alle tablets, en niet voor API-tokens en serviceaccounts. Gebruikers, instellingen van de server, back-ups, scripts en de fabrieksreset horen er niet bij."
 }

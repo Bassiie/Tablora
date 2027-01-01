@@ -468,6 +468,10 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
     next();
   };
   const adminOnly = (req, res, next) => next(req.user.admin ? undefined : new HttpError(403, 'Administrators only'));
+  /** Administrators, and users who manage tablets, profiles and groups. */
+  const manages = (user) => auth.has(user, 'manage');
+  const managerOnly = (req, res, next) => next(manages(req.user) ? undefined : new HttpError(403, 'You do not have permission for this'));
+  groups.manages = manages;
   /** A tablet that is not assigned gives the same answer as an unknown one. */
   const allow = (req, permission) => {
     const { id } = req.params;
@@ -580,13 +584,13 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
     res.json({ ok: true });
   });
   /** The profiles on the tablets of this user. Others can hold PINs and settings of tablets that are none of their business. */
-  const knownProfiles = (user) => new Set(user.admin ? store.data.profiles.map((p) => p.id)
+  const knownProfiles = (user) => new Set(manages(user) ? store.data.profiles.map((p) => p.id)
     : Object.values(store.data.devices).filter((d) => can(user, d.id)).flatMap((d) => devices.profileIds(d)));
-  /** To whom a profile is assigned mentions other groups and tablets, so only administrators see that. */
+  /** To whom a profile is assigned mentions other groups and tablets, so only who manages them sees that. */
   const profileView = (user, p) => {
     if (!auth.has(user, 'config')) return { id: p.id, name: p.name };
     const { groups: inGroups = [], except = [], ...v } = Resources.view(p);
-    return user.admin ? { ...v, groups: inGroups, except } : v;
+    return manages(user) ? { ...v, groups: inGroups, except } : v;
   };
   app.get('/api/overview', ({ user }, res) => {
     const { admin } = user;
@@ -596,7 +600,7 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
       devices: Object.keys(store.data.devices).filter((id) => can(user, id)).map((id) => deviceView(user, id)),
       profiles: store.data.profiles.filter((p) => known.has(p.id)).map((p) => profileView(user, p)),
       groups: groups.visible(user),
-      releases: auth.has(user, 'apps') ? store.data.releases.map((r) => (r.parts ? { ...r, parts: r.parts.length } : r)) : [],
+      releases: auth.has(user, 'apps') || manages(user) ? store.data.releases.map((r) => (r.parts ? { ...r, parts: r.parts.length } : r)) : [],
       images: auth.has(user, 'config') ? resources.images() : [],
       schema: SCHEMA,
       permissions: PERMISSIONS,
@@ -609,7 +613,9 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
       map: settings.all.location.map,
       provider: oidc.name,
       ...(admin && store.data.setup && { setup: true }),
-      ...(admin && { users: auth.users.map((u) => auth.view(u)), roles: auth.roles, tokens: tokens.view(), accounts: accounts.list.map((a) => ({ ...a, tokens: tokens.view(a.id) })), enrollments: enrollments.views(), rollouts: store.data.rollouts, workflows: workflows.view(), areas: areas.list, files: store.data.files, scripts: scripts.list, sources: Object.entries(SOURCES).map(([key, { msg, unit = '', kind }]) => ({ key, msg, unit, kind })) }),
+      // To choose from in a profile. What is in a script is only for administrators.
+      ...(manages(user) && { enrollments: enrollments.views(), files: store.data.files, scripts: admin ? scripts.list : scripts.list.map(({ id, name }) => ({ id, name })) }),
+      ...(admin && { users: auth.users.map((u) => auth.view(u)), roles: auth.roles, tokens: tokens.view(), accounts: accounts.list.map((a) => ({ ...a, tokens: tokens.view(a.id) })), rollouts: store.data.rollouts, workflows: workflows.view(), areas: areas.list, sources: Object.entries(SOURCES).map(([key, { msg, unit = '', kind }]) => ({ key, msg, unit, kind })) }),
     });
   });
 
@@ -880,34 +886,42 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
     log(req, 'Created API token', `${a.name}: ${t.name}`);
     res.json(t);
   });
-  app.post('/api/enrollments', adminOnly, recent, json, async (req, res) => {
+  app.post('/api/enrollments', managerOnly, recent, json, async (req, res) => {
     if (settings.all.httpsOnly && !/^https:/i.test(req.body?.server)) throw new HttpError(400, HTTPS_ONLY);
     const e = await enrollments.create(req.body || {}, req.user.username);
     log(req, 'Created enrollment code', e.name);
     res.json(e);
   });
-  app.get('/api/enrollments/:id', adminOnly, recent, async (req, res) => res.json(await enrollments.show(req.params.id)));
-  app.delete('/api/enrollments/:id', adminOnly, (req, res) => {
+  app.get('/api/enrollments/:id', managerOnly, recent, async (req, res) => res.json(await enrollments.show(req.params.id)));
+  app.delete('/api/enrollments/:id', managerOnly, (req, res) => {
     enrollments.remove(req.params.id);
     log(req, 'Withdrew enrollment code');
     res.json({ ok: true });
   });
-  app.post('/api/profiles', adminOnly, recent, json, (req, res) => {
+  /** A script has the rights of the app, so only administrators decide which ones run. Others can change the rest of such a profile. */
+  const checkScripts = (req, old = []) => {
+    const wanted = req.body?.scripts;
+    const text = (list) => JSON.stringify(list.map((x) => [x?.scriptId, x?.when]));
+    if (!req.user.admin && wanted !== undefined && !(Array.isArray(wanted) && text(wanted) === text(old))) throw new HttpError(403, 'Only administrators can change the scripts of a profile');
+  };
+  app.post('/api/profiles', managerOnly, recent, json, (req, res) => {
+    checkScripts(req);
     const p = devices.saveProfile(null, req.body || {});
     log(req, 'Created profile', p.name);
     res.json(Resources.view(p));
   });
-  app.patch('/api/profiles/:id', adminOnly, recent, json, (req, res) => {
+  app.patch('/api/profiles/:id', managerOnly, recent, json, (req, res) => {
+    checkScripts(req, devices.profile(req.params.id).scripts);
     const p = devices.saveProfile(req.params.id, req.body || {});
     log(req, 'Changed profile', p.name);
     res.json(Resources.view(p));
   });
-  app.put('/api/profiles/order', adminOnly, json, (req, res) => {
+  app.put('/api/profiles/order', managerOnly, json, (req, res) => {
     devices.orderProfiles(req.body?.ids);
     log(req, 'Changed the order of the profiles');
     res.json({ ok: true });
   });
-  app.delete('/api/profiles/:id', adminOnly, (req, res) => {
+  app.delete('/api/profiles/:id', managerOnly, (req, res) => {
     workflows.checkUnused({ profile: req.params.id });
     log(req, 'Deleted profile', devices.removeProfile(req.params.id).name);
     res.json({ ok: true });
@@ -929,7 +943,7 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
   };
   groups.around = regroup;
   /** Which tablets fit rules that are not saved yet. */
-  app.get('/api/groups/preview', adminOnly, (req, res) => {
+  app.get('/api/groups/preview', managerOnly, (req, res) => {
     let rules;
     try {
       rules = JSON.parse(req.query.rules);
@@ -938,17 +952,17 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
     }
     res.json({ devices: groups.preview(rules || {}) });
   });
-  app.post('/api/groups', adminOnly, json, (req, res) => {
+  app.post('/api/groups', managerOnly, json, (req, res) => {
     const g = regroup(() => groups.save(null, req.body || {}));
     log(req, 'Created group', g.name);
     res.json(g);
   });
-  app.patch('/api/groups/:id', adminOnly, json, (req, res) => {
+  app.patch('/api/groups/:id', managerOnly, json, (req, res) => {
     const g = regroup(() => groups.save(req.params.id, req.body || {}));
     log(req, 'Changed group', g.name);
     res.json(g);
   });
-  app.delete('/api/groups/:id', adminOnly, (req, res) => {
+  app.delete('/api/groups/:id', managerOnly, (req, res) => {
     workflows.checkUnused({ group: req.params.id });
     areas.checkUnused(req.params.id);
     metrics.checkUnused({ group: req.params.id });
@@ -1025,8 +1039,8 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
   // ---------- tablets ----------
   app.get('/api/devices', ({ user }, res) => res.json(Object.keys(store.data.devices).filter((id) => can(user, id)).map((id) => deviceView(user, id))));
   app.get('/api/devices/:id', allowed(), (req, res) => res.json(deviceView(req.user, req.params.id)));
-  /** Only administrators, because a group can give users access to the tablet. */
-  app.put('/api/devices/:id/groups', adminOnly, json, (req, res) => {
+  /** Not for everybody who may change settings, because a group can give users access to the tablet. */
+  app.put('/api/devices/:id/groups', managerOnly, json, (req, res) => {
     const d = devices.get(req.params.id);
     regroup(() => groups.assign(d.id, req.body?.groups));
     log(req, 'Changed groups of tablet', [d.name, ...d.groups.map((g) => groups.get(g).name)].join(', '));
@@ -1044,10 +1058,11 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
     log(req, 'Changed settings', d.name);
     res.json(deviceView(req.user, d.id));
   });
-  app.delete('/api/devices/:id', adminOnly, (req, res) => {
+  app.delete('/api/devices/:id', managerOnly, (req, res) => {
     const d = devices.get(req.params.id);
     // Without its enrollment the tablet would never hear that it may unlock.
     if (d.lost) throw new HttpError(409, 'End lost mode first');
+    if (!req.user.admin && queue.list(d.id).some((q) => q.action === 'wipe')) throw new HttpError(403, 'A factory reset is waiting for this tablet. Only administrators can delete it now');
     log(req, 'Deleted tablet', d.name);
     devices.remove(req.params.id);
     res.json({ ok: true });

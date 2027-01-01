@@ -4,7 +4,7 @@ import ArrowDownward from '@mui/icons-material/ArrowDownward';
 import ArrowUpward from '@mui/icons-material/ArrowUpward';
 import Close from '@mui/icons-material/Close';
 import { t } from '../i18n.js';
-import { byName, groupNames, useDb } from '../store.js';
+import { byName, groupNames, may, useDb } from '../store.js';
 import { Dim, Field, IconAction, LABEL } from './ui.jsx';
 
 /** Ordered list of profiles, highest priority first. `d` is the tablet, if there is one: it can get more profiles through its groups. */
@@ -32,7 +32,7 @@ export function ProfilePicker({ ids, onChange, d }) {
           const name = db.profiles.find((p) => p.id === id)?.name || '';
           return (
             <ListItem key={id} data-id={id} divider disableGutters>
-              <ListItemText primary={db.me.admin ? <Link href={`#/profiles/${id}`}>{name}</Link> : name} />
+              <ListItemText primary={may(db, 'manage') ? <Link href={`#/profiles/${id}`}>{name}</Link> : name} />
               <IconAction icon={ArrowUpward} label={t('Move {name} up', { name })} disabled={!i} onClick={() => move(id, -1)} />
               <IconAction icon={ArrowDownward} label={t('Move {name} down', { name })} disabled={i === ids.length - 1} onClick={() => move(id, 1)} />
               <IconAction icon={Close} label={t('Remove {name}', { name })} disabled={ids.length === 1 && db.profiles.some((p) => p.id === 'default')} onClick={() => onChange(ids.filter((x) => x !== id))} />
@@ -41,7 +41,7 @@ export function ProfilePicker({ ids, onChange, d }) {
         })}
         {through.map((p) => (
           <ListItem key={p.id} divider disableGutters>
-            <ListItemText primary={db.me.admin ? <Link href={`#/profiles/${p.id}`}>{p.name}</Link> : p.name} secondary={via(p)} />
+            <ListItemText primary={may(db, 'manage') ? <Link href={`#/profiles/${p.id}`}>{p.name}</Link> : p.name} secondary={via(p)} />
           </ListItem>
         ))}
       </List>

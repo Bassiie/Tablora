@@ -21,6 +21,7 @@ export class Groups {
   constructor(store, devices) {
     Object.assign(this, { store, devices, blocked: new Map(), joins: new Map() }); // both per `${tablet} ${group}`
     this.around = (change) => change(); // the app closes screens that lose access
+    this.manages = (user) => user.admin; // the app knows who else may manage groups
     devices.on('described', (id) => this.refresh([id]));
     devices.on('removed', (id) => { for (const m of [this.blocked, this.joins]) for (const k of m.keys()) if (k.startsWith(`${id} `)) m.delete(k); });
   }
@@ -37,7 +38,7 @@ export class Groups {
 
   /** Whoever does not see all tablets only gets to know the groups that they have access to. */
   visible(user) {
-    if (user.admin) return this.list.map((g) => (g.rules ? { ...g, blocked: this.problems(g) } : g));
+    if (this.manages(user)) return this.list.map((g) => (g.rules ? { ...g, blocked: this.problems(g) } : g));
     return this.list.filter((g) => user.devices === 'all' || user.groups?.includes(g.id)).map(({ id, name }) => ({ id, name }));
   }
 
@@ -57,9 +58,9 @@ export class Groups {
     return Object.values(this.store.data.devices).filter((d) => d.groups.includes(g.id) !== fits(g.rules, d)).flatMap((d) => this.blocked.get(`${d.id} ${g.id}`) || []);
   }
 
-  /** Only administrators decide who is in a group, so others cannot do that with a name either. */
+  /** Only who manages groups decides who is in a group, so others cannot do that with a name either. */
   checkRename(user, d, name) {
-    if (!user.admin && this.wanted(d).join() !== this.wanted({ ...d, name: String(name || '').trim().slice(0, 60) }).join()) throw new HttpError(403, 'With this name the tablet would change groups. Only administrators can do that');
+    if (!this.manages(user) && this.wanted(d).join() !== this.wanted({ ...d, name: String(name || '').trim().slice(0, 60) }).join()) throw new HttpError(403, 'With this name the tablet would change groups. Only administrators can do that');
   }
 
   /**
