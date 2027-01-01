@@ -59,6 +59,7 @@ export class Oidc {
     Object.assign(this, { auth, settings, store: auth.store, starts: new Limiter(60, 5) });
     this.flows = new Map(); // value of the cookie -> { purpose, at, and state, nonce, verifier, userId, sid until the answer comes; then error }
     this.fetch = outbound ? (...args) => outbound.fetch(...args) : (...args) => fetch(...args);
+    this.onLink = () => {}; // (user) after an account was linked
     auth.mustUseProvider = (user) => this.required(user);
     this.apply();
   }
@@ -282,6 +283,7 @@ export class Oidc {
     this.endSessions((s) => s.userId === user.id, flow.sid);
     this.store.audit(user.username, 'Linked an account at the provider', user.oidc.name);
     this.store.flush();
+    this.onLink(user);
     return null;
   }
 
@@ -300,6 +302,7 @@ export class Oidc {
       all = { ...(await client.fetchUserInfo(config, tokens.access_token, claims.sub)), ...claims };
     }
     let user = this.find(claims); // something can have changed in the meantime
+    if (user) this.auth.checkOpen(user);
     if (user?.password) return user;
     const rights = this.rights(all);
     if (!rights) {

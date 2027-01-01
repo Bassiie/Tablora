@@ -7,6 +7,7 @@ import { HttpError } from './errors.js';
 import { checkGroups } from './groups.js';
 import { isEmail } from './mail.js';
 import { Passkeys } from './passkeys.js';
+import { isWeak } from './passwords.js';
 import { checkTotp, newSecret } from './totp.js';
 
 const scrypt = promisify(crypto.scrypt);
@@ -120,6 +121,20 @@ export function permissionsOf(user, roles) {
   return user.devices === 'all' && !user.token ? [...new Set([...granted, 'config'])] : granted.filter((p) => p !== 'manage');
 }
 
+/** Whether somebody may log in at all: not blocked, and the last day of the access has not passed. */
+export const isOpen = (user) => !user.blocked && !(user.until && user.until <= Date.now());
+/** Somebody who can still log in when everybody else is gone. */
+const stays = (user) => !!user.password && !user.blocked && !user.until;
+
+/** For restoring a backup: who was blocked since, or got a last day, stays so. */
+export function keepClosed(db, current) {
+  for (const u of Array.isArray(db.users) ? db.users : []) {
+    const now = u && current.users.find((x) => x.id === u.id);
+    if (now) Object.assign(u, { blocked: now.blocked, until: now.until });
+  }
+  if (db.users?.length && !db.users.some((u) => u?.admin && u.password && isOpen(u))) throw new HttpError(409, 'All administrators in this backup are blocked now. First give one of them access again');
+}
+
 export class Auth {
   /** `organization` is only there for another organization than the main one; see Organizations. */
   constructor(store, organization = null) {
@@ -183,7 +198,7 @@ export class Auth {
     const user = this.users.find((u) => u.username === username);
     if (user) {
       Object.assign(user, { password, admin: true, ...(!this.organization && { server: true }) });
-      delete user.invite;
+      for (const k of ['invite', 'reset', 'blocked', 'until']) delete user[k];
       delete user.totp; // also the way back when the phone is lost
       delete user.passkeys;
       delete user.oidc;
@@ -230,8 +245,8 @@ export class Auth {
     return this.once(() => this.create({ username, password, admin: true, devices: 'all', server: true }));
   }
 
-  view({ password, totp, passkeys = [], oidc, invite, ...u }) {
-    return { ...u, hasPassword: !!password, ...(!password && !oidc && { invited: invite?.until || null }), ...(oidc && { provider: oidc.name }), permissions: permissionsOf(u, this.roles), twofa: !!totp, passkeys: [...new Set(passkeys.map((p) => p.site))] };
+  view({ password, totp, passkeys = [], oidc, invite, reset, ...u }) {
+    return { ...u, hasPassword: !!password, ...(reset?.until > Date.now() && { resetUntil: reset.until }), ...(!password && !oidc && { invited: invite?.until || null }), ...(oidc && { provider: oidc.name }), permissions: permissionsOf(u, this.roles), twofa: !!totp, passkeys: [...new Set(passkeys.map((p) => p.site))] };
   }
 
   /**
@@ -255,7 +270,7 @@ export class Auth {
     };
     const { ok, better } = await verify(String(password ?? '').slice(0, 200), user?.password || this.dummy, this.organization?.id);
     if (!user || !ok) throw refuse('Incorrect user name or password');
-    this.checkLocal(user);
+    this.checkLocal(user, ip, last);
     if (user.totp) {
       if (!code) throw new HttpError(401, 'Enter the code from your authenticator app', { needCode: true });
       if (!this.checkCode(user, code)) throw refuse('The code is incorrect or was already used', { needCode: true });
@@ -279,12 +294,19 @@ export class Auth {
       this.onFail(this.passkeys.find(credential?.id)?.user, ip, last);
       throw e;
     }
-    this.checkLocal(user);
+    this.checkLocal(user, ip, last);
     this.byAddress.clear(ip);
     return this.session(user);
   }
 
-  checkLocal(user) {
+  /** Only for who proved to be this user: others do not get to know that the account exists. */
+  checkOpen(user) {
+    if (!isOpen(user)) throw Object.assign(new HttpError(403, 'This account is closed. Ask an administrator'), { user });
+  }
+
+  checkLocal(user, ip, last) {
+    if (!isOpen(user)) this.onFail(user, ip, last);
+    this.checkOpen(user);
     if (this.mustUseProvider(user)) throw new HttpError(403, 'You can only log in through the provider');
   }
 
@@ -292,6 +314,8 @@ export class Auth {
   session(user, { provider, maxAge = SESSION_MS, provenAt = Date.now() } = {}) {
     const sid = randomToken(32);
     const now = Date.now();
+    user.loginAt = now;
+    this.store.save?.();
     this.sessions.set(sid, { userId: user.id, exp: now + maxAge, provenAt, id: randomToken(9), at: now, seenAt: now, provider });
     return { sid, user, maxAge };
   }
@@ -402,21 +426,26 @@ export class Auth {
       this.sessions.delete(sid);
       return null;
     }
-    return this.users.find((u) => u.id === s.userId) || null;
+    const user = this.users.find((u) => u.id === s.userId);
+    if (user && isOpen(user)) return user;
+    this.sessions.delete(sid);
+    return null;
   }
 
   endSessions(userId, keep) {
     for (const [sid, s] of this.sessions) if (s.userId === userId && sid !== keep) this.sessions.delete(sid);
   }
 
-  async newPassword(pw) {
+  async newPassword(pw, username) {
     if (typeof pw !== 'string' || pw.length < 8 || pw.length > 200) throw new HttpError(400, 'Choose a password of at least 8 characters');
+    if (isWeak(pw, username)) throw new HttpError(400, 'This password is too easy to guess. Choose another one');
     return hash(pw, undefined, this.organization?.id);
   }
 
   async changeOwn(user, sid, current, next) {
     await this.confirm(user, current, 'The current password is incorrect');
-    user.password = await this.newPassword(next);
+    user.password = await this.newPassword(next, user.username);
+    delete user.reset;
     this.endSessions(user.id, sid);
     this.store.flush();
   }
@@ -495,6 +524,20 @@ export class Auth {
     if (user.server && !user.admin) throw new HttpError(400, 'Only an administrator can manage the server');
   }
 
+  /** Who may not log in now, or not after a certain moment. `old` is how it was. */
+  closing({ blocked, until }, old) {
+    const out = {};
+    if (blocked !== undefined) {
+      if (typeof blocked !== 'boolean') throw new HttpError(400, 'Invalid request');
+      out.blocked = blocked || undefined;
+    }
+    if (until !== undefined) {
+      if (until !== null && until !== old?.until && !(Number.isSafeInteger(until) && until > Date.now() && until < 8.64e15)) throw new HttpError(400, 'Choose a last day in the future');
+      out.until = until || undefined;
+    }
+    return out;
+  }
+
   /** The address for an invitation; '' takes it away. `required` is a setting of the administrators. */
   email(value, old, required) {
     const email = String(value ?? old?.email ?? '').trim();
@@ -508,7 +551,7 @@ export class Auth {
   async create(body, { invited = false, emailRequired = false, central } = {}) {
     const username = String(body.username || '').trim().toLowerCase();
     if (!/^[a-z0-9._-]{2,40}$/.test(username)) throw new HttpError(400, 'User name: 2 to 40 letters, digits, dots or dashes');
-    const user = { id: randomToken(9), username, admin: false, permissions: [], devices: [], groups: [], ...this.fields(body), email: this.email(body.email, null, emailRequired), ...(!invited && { password: await this.newPassword(body.password) }) };
+    const user = { id: randomToken(9), username, admin: false, permissions: [], devices: [], groups: [], ...this.fields(body), ...this.closing(body), email: this.email(body.email, null, emailRequired), ...(!invited && { password: await this.newPassword(body.password, username) }) };
     Object.assign(user, central?.(user));
     this.checkManager(user);
     this.checkServer(user);
@@ -525,37 +568,36 @@ export class Auth {
   }
 
   guardLastAdmin(user) {
-    // Somebody who was invited but has no password yet cannot log in.
-    if (user.admin && !this.users.some((u) => u !== user && u.admin && u.password)) throw new HttpError(409, 'At least one administrator must remain');
+    // Somebody who was invited but has no password yet cannot log in, and neither can who is blocked.
+    if (user.admin && !this.users.some((u) => u !== user && u.admin && stays(u))) throw new HttpError(409, 'At least one administrator must remain');
     this.guardLastServer(user);
   }
 
   guardLastServer(user) {
-    if (this.isServer(user) && !this.users.some((u) => u !== user && this.isServer(u) && u.password)) throw new HttpError(409, 'At least one user must be able to manage the server');
+    if (this.isServer(user) && !this.users.some((u) => u !== user && this.isServer(u) && stays(u))) throw new HttpError(409, 'At least one user must be able to manage the server');
   }
 
   async update(id, body, { emailRequired = false, central } = {}) {
-    this.get(id);
-    const password = body.password ? await this.newPassword(body.password) : null;
+    const password = body.password ? await this.newPassword(body.password, this.get(id).username) : this.get(id) && null;
     // Nothing may wait from here on: what is checked has to be what is changed.
     const user = this.get(id);
-    const patch = { ...this.fields(body), email: this.email(body.email, user, emailRequired), ...central?.(user) };
+    const patch = { ...this.fields(body), ...this.closing(body, user), email: this.email(body.email, user, emailRequired), ...central?.(user) };
     if (patch.admin === false && !patch.server) patch.server = undefined;
     this.checkServer({ ...user, ...patch });
     this.checkManager({ ...user, ...patch });
-    if (patch.admin === false) this.guardLastAdmin(user);
+    if (patch.admin === false || patch.blocked || patch.until) this.guardLastAdmin(user);
     else if ('server' in patch && !patch.server) this.guardLastServer(user);
     // Administrators must be able to log in when the provider does not work.
     if (patch.admin && !user.password && !password && !user.invite) throw new HttpError(409, 'Give this user a password first. Administrators have to be able to log in without the provider');
     if (body.unlink === true) this.unlink(user, null, password || user.password);
     // The link went to the old address, or is not needed any more.
-    if (password || patch.email !== user.email) delete user.invite;
+    if (password || patch.email !== user.email) for (const k of ['invite', 'reset']) delete user[k];
     Object.assign(user, patch, password && { password });
     if (body.reset2fa === true) {
       delete user.totp;
       delete user.passkeys;
     }
-    if (password || body.reset2fa === true) this.endSessions(id);
+    if (password || body.reset2fa === true || !isOpen(user)) this.endSessions(id);
     this.store.flush();
     return user;
   }

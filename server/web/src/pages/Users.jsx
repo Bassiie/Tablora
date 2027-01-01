@@ -2,10 +2,11 @@ import { useState } from 'react';
 import { Box, Button, FormControl, FormGroup, FormLabel, Link, Typography } from '@mui/material';
 import Delete from '@mui/icons-material/Delete';
 import LinkOff from '@mui/icons-material/LinkOff';
+import Logout from '@mui/icons-material/Logout';
 import { api, reload } from '../api.js';
 import { ByRulesWarning, groupLabel } from '../components/GroupRules.jsx';
 import { Check, Code, DataTable, Dim, Field, Form, IconAction, Note, Page, PageTitle, Row, RunButton, Section, Submit } from '../components/ui.jsx';
-import { msg, t, when } from '../i18n.js';
+import { msg, onDate, t, when } from '../i18n.js';
 import { byLabel, byName, go, groupNames, sortBy, useDb, useRoute } from '../store.js';
 
 const SHORT = { control: msg('Control'), remote: msg('Screen'), files: msg('Files'), apps: msg('Apps'), config: msg('Settings'), location: msg('Location'), usage: msg('Usage'), manage: msg('Tablet management') };
@@ -46,11 +47,11 @@ function RoleForm({ r }) {
 
 /** What came of an invitation: the link, if it still has to be passed on. */
 function Invited({ made, onClose }) {
-  const { username, invitation: { link, mailed, until, error } } = made;
+  const { username, invitation: { link, mailed, until, error, reset } } = made;
   return (
     <Note severity={error ? 'warning' : 'success'} onClose={onClose}>
-      {error && <div>{t('The invitation was not sent.')} {error}</div>}
-      {mailed ? t('The invitation for {name} was sent to {email}. The link in it works once, until {time}.', { name: username, email: mailed, time: when(until) })
+      {error && <div>{reset ? t('The link was not sent.') : t('The invitation was not sent.')} {error}</div>}
+      {mailed && reset ? t('The link for {name} was sent to {email}. It works once, until {time}.', { name: username, email: mailed, time: when(until) }) : mailed ? t('The invitation for {name} was sent to {email}. The link in it works once, until {time}.', { name: username, email: mailed, time: when(until) })
         : t('Send this link to {name}. It works once, until {time}, and is not shown again. Whoever has it can use it.', { name: username, time: when(until) })}
       {link && <Code sx={{ mt: 1 }}>{link}</Code>}
     </Note>
@@ -73,6 +74,31 @@ function Invitation({ u, onMade }) {
   );
 }
 
+/** For a user who can log in already. */
+function Login({ u, onMade }) {
+  const db = useDb();
+  const send = (how) => async () => { onMade(await api('POST', `users/${u.id}/reset`, { how })); await reload(); go('#/users'); };
+  const remove = (what) => async () => { await api('DELETE', `users/${u.id}/${what}`); await reload(); };
+  const open = !u.blocked && !(u.until <= Date.now());
+  return (
+    <Section title={t('Log in')}>
+      <Typography>{u.loginAt ? t('Last logged in: {time}.', { time: when(u.loginAt) }) : t('Has not logged in since this is kept.')} {u.sessions > 0 && t('Logged in now in {count} browser(s).', { count: u.sessions })}</Typography>
+      {u.hasPassword && open && <Dim small>{t('With a link the user chooses a new password, and nobody else gets to know it. It works once, for a day. The old password works until then, and two-factor authentication stays on.')}</Dim>}
+      {u.resetUntil && <Typography>{t('There is an open link for a new password, until {time}.', { time: when(u.resetUntil) })}</Typography>}
+      <Row>
+        {u.hasPassword && open && db.inviting.mail && u.email && <RunButton onRun={send('mail')}>{t('Send a link for a new password by e-mail')}</RunButton>}
+        {u.hasPassword && open && <RunButton onRun={send('link')}>{t('Create a link for a new password')}</RunButton>}
+        {u.resetUntil && <RunButton danger startIcon={<LinkOff />} ok={t('Withdrawn')} onRun={remove('reset')}>{t('Withdraw')}</RunButton>}
+        {u.sessions > 0 && <RunButton danger startIcon={<Logout />} ok={t('Logged out everywhere')} onRun={remove('sessions')}>{t('Log out everywhere')}</RunButton>}
+      </Row>
+    </Section>
+  );
+}
+
+/** For a date field, in the time zone of the browser. */
+const toField = (at) => (at ? new Date(at - new Date(at).getTimezoneOffset() * 60_000).toISOString().slice(0, 10) : '');
+const endOfDay = (text) => (text ? new Date(`${text}T23:59:59.999`).getTime() : null);
+
 /** What a user may do in another organization: always with all its tablets, because this server does not show what is in it. */
 function Access({ o, access }) {
   const db = useDb();
@@ -92,6 +118,7 @@ const accessOf = (db, f) => Object.fromEntries(db.others.map(({ id }) => {
 function UserForm({ u, onMade }) {
   const db = useDb();
   const ways = [...(db.inviting.mail ? [['mail', t('The user chooses one, through an invitation by e-mail')]] : []), ['link', t('The user chooses one, through a link that you pass on')], ['password', t('I choose one now')]];
+  const self = u?.id === db.me.id;
   const [how, setHow] = useState(u ? 'password' : ways[0][0]);
   const v = u || { admin: false, permissions: ['control'], devices: 'all', groups: [] };
   const [admin, setAdmin] = useState(v.admin);
@@ -101,7 +128,7 @@ function UserForm({ u, onMade }) {
   const save = async (f) => {
     const made = await api(u ? 'PATCH' : 'POST', u ? `users/${u.id}` : 'users', {
       email: f.get('email'), ...(how !== 'password' && { invite: how }),
-      admin,
+      admin, ...(!self && { ...(u && { blocked: f.has('blocked') }), ...(f.get('until') !== toField(u?.until) && { until: endOfDay(f.get('until')) }) }),
       // Without tablets here there is nothing to choose; what a user had before stays.
       ...(!db.manageOnly ? { ...(role ? { role } : { role: null, permissions: f.getAll('perm') }), devices: all ? 'all' : f.getAll('dev'), groups: all ? [] : f.getAll('group') } : !u && { permissions: [], devices: [] }),
       ...(db.me.server && { server: admin && server, organizations: accessOf(db, f) }),
@@ -126,6 +153,8 @@ function UserForm({ u, onMade }) {
             {u?.provider && !u.hasPassword && <Note>{t('Logs in as {account} at the provider and has no password. The role and tablets follow the rules under Settings at every login. With a password, what you choose here applies.', { account: u.provider })}</Note>}
             {u?.provider && <Check name="unlink" label={t('Remove the link with {account} at the provider', { account: u.provider })} />}
             {(u?.twofa || u?.passkeys.length > 0) && <Check name="reset2fa" label={t('Turn off two-factor authentication and remove the passkeys (phone lost)')} />}
+            {!self && <Field label={t('Last day of access (optional)')} name="until" type="date" defaultValue={toField(u?.until)} help={t('After this day the user cannot log in any more. Nothing is deleted.')} />}
+            {u && !self && <Check name="blocked" label={t('Blocked: cannot log in, and is logged out everywhere')} defaultChecked={!!u.blocked} />}
             <Check label={db.manageOnly ? t('Administrator: may manage users here') : t('Administrator: may do everything, including users, profiles and new tablets')} checked={admin} onChange={(e) => setAdmin(e.target.checked)} />
             {db.me.server && admin && <Check label={t('Manages the server: settings, backups, other organizations and who has access to them')} checked={server} onChange={(e) => setServer(e.target.checked)} />}
             <FormControl component="fieldset" sx={hide(admin || db.manageOnly)}>
@@ -170,7 +199,8 @@ export function Users() {
   const role = (id) => db.roles.find((r) => r.id === id);
   // Somebody who manages the server, or works in other organizations, is only for who manages the server.
   const guarded = (x) => !db.organization && !db.me.server && (x.server || x.organizations);
-  if (sel && (sel === 'new' || (u && !guarded(u)))) return <Page><UserForm key={sel} u={u} onMade={setMade} />{u && u.invited !== undefined && <Invitation u={u} onMade={setMade} />}</Page>;
+  if (sel && (sel === 'new' || (u && !guarded(u)))) return <Page><UserForm key={sel} u={u} onMade={setMade} />{u && u.invited !== undefined && <Invitation u={u} onMade={setMade} />}{u && u.invited === undefined && u.id !== db.me.id && <Login u={u} onMade={setMade} />}</Page>;
+  const state = (x) => (x.blocked ? t('Blocked') : !x.until ? '' : x.until <= Date.now() ? t('Access ended on {date}', { date: onDate(x.until) }) : t('Access until {date}', { date: onDate(x.until) }));
   const may = (x) => (x.server ? t('Everything, and the server') : x.admin ? t('Everything') : db.manageOnly ? '-' : x.role ? `${role(x.role)?.name}: ${rights(x.permissions)}` : rights(x.permissions));
   const tablets = (x) => (x.admin || x.devices === 'all' ? t('All') : [x.groups?.length && t('Groups: {names}', { names: groupNames(db, x.groups) }), ...db.devices.filter((d) => x.devices.includes(d.id)).map((d) => d.name)].filter(Boolean).join(', ') || t('None'));
   return (
@@ -178,16 +208,16 @@ export function Users() {
       <PageTitle action={<Button variant="contained" href="#/users/new">{t('New user')}</Button>}>{t('Users')}</PageTitle>
       {made && <Invited made={made} onClose={() => setMade(null)} />}
       <Section>
-        <DataTable head={[t('Name'), t('Permissions'), ...(db.manageOnly ? [] : [t('Tablets')]), '']} rows={sortBy(db.users, (x) => x.username).map((x) => ({
+        <DataTable head={[t('Name'), t('Permissions'), ...(db.manageOnly ? [] : [t('Tablets')]), t('Last logged in'), '']} rows={sortBy(db.users, (x) => x.username).map((x) => ({
           key: x.id,
-          cells: [<>{guarded(x) ? x.username : <Link href={`#/users/${x.id}`}>{x.username}</Link>}{x.email && <Dim small>{x.email}</Dim>}{x.invited !== undefined && <Dim small>{x.invited > Date.now() ? t('Invited') : t('Cannot log in yet: no open invitation')}</Dim>}{x.organizations && db.others && <Dim small>{t('Also in: {names}', { names: byName(db.others.filter((o) => x.organizations[o.id])).map((o) => o.name).join(', ') })}</Dim>}</>, may(x), ...(db.manageOnly ? [] : [tablets(x)]),
+          cells: [<>{guarded(x) ? x.username : <Link href={`#/users/${x.id}`}>{x.username}</Link>}{x.email && <Dim small>{x.email}</Dim>}{state(x) && <Typography variant="body2" color={x.blocked || x.until <= Date.now() ? 'error' : 'textSecondary'}>{state(x)}</Typography>}{x.hasPassword && !x.twofa && !x.passkeys.length && <Dim small>{t('No two-factor authentication')}</Dim>}{x.invited !== undefined && <Dim small>{x.invited > Date.now() ? t('Invited') : t('Cannot log in yet: no open invitation')}</Dim>}{x.organizations && db.others && <Dim small>{t('Also in: {names}', { names: byName(db.others.filter((o) => x.organizations[o.id])).map((o) => o.name).join(', ') })}</Dim>}</>, may(x), ...(db.manageOnly ? [] : [tablets(x)]), x.loginAt ? when(x.loginAt) : '-',
             x.id !== db.me.id && !guarded(x) && <IconAction icon={Delete} danger label={t('Delete')} confirm={t('Delete this user?')} onRun={async () => { await api('DELETE', `users/${x.id}`); await reload(); }} />],
         }))} />
       </Section>
       {db.central?.length > 0 && (
         <Section title={t('Users of the server')}>
           <Dim>{t('The administrators of the server gave these users access to this organization. Only they can change that.')}</Dim>
-          <DataTable head={[t('Name'), t('Permissions')]} rows={sortBy(db.central, (x) => x.username).map((x) => ({ key: x.id, cells: [x.username, may(x)] }))} />
+          <DataTable head={[t('Name'), t('Permissions')]} rows={sortBy(db.central, (x) => x.username).map((x) => ({ key: x.id, cells: [<>{x.username}{x.closed && <Typography variant="body2" color="error">{t('Blocked')}</Typography>}</>, may(x)] }))} />
         </Section>
       )}
     </Page>

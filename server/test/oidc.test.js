@@ -115,7 +115,7 @@ test('link an account and log in with it', async (t) => {
   const s = await start(t);
   const { provider } = s;
   const b = s.browser();
-  assert.deepEqual((await b('GET', 'login/oidc')).body, { name: 'Home' });
+  assert.deepEqual((await b('GET', 'login/oidc')).body, { name: 'Home', forgot: false });
   const no = await b.flow();
   assert.equal(no.purpose, 'login');
   assert.match(no.error.msg, /is not linked to a user yet/);
@@ -270,7 +270,7 @@ test('starting: only on the address of the server, and only if it is on', async 
 
   s.settings.save({ oidc: { enabled: false } });
   assert.equal((await b('POST', 'login/oidc')).status, 404);
-  assert.deepEqual((await b('GET', 'login/oidc')).body, { name: null });
+  assert.deepEqual((await b('GET', 'login/oidc')).body, { name: null, forgot: false });
 });
 
 test('failures count as failed logins', async (t) => {

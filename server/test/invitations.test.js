@@ -77,9 +77,9 @@ test('invitation: without a mail server, with a link that works once', async (t)
   assert.deepEqual((await anna('POST', 'login/invite/check', { code })).body, { username: 'anna' });
   assert.equal((await anna('POST', 'login/invite', { code, password: 'short' })).status, 400);
   // At the same moment: only one of them chooses the password.
-  const both = await Promise.all([anna('POST', 'login/invite', { code, password: 'password-1', language: 'nl' }), s.browser()('POST', 'login/invite', { code, password: 'password-2' })]);
+  const both = await Promise.all([anna('POST', 'login/invite', { code, password: 'tablet-pass-1', language: 'nl' }), s.browser()('POST', 'login/invite', { code, password: 'tablet-pass-2' })]);
   assert.deepEqual(both.map((r) => r.status).sort(), [200, 403]);
-  const won = both[0].status === 200 ? 'password-1' : 'password-2';
+  const won = both[0].status === 200 ? 'tablet-pass-1' : 'tablet-pass-2';
   assert.equal((await s.browser()('POST', 'login', { username: 'anna', password: won })).status, 200);
   assert.equal((await anna('POST', 'login/invite/check', { code })).status, 403, 'used');
   const user = s.auth.users.find((u) => u.username === 'anna');
@@ -108,7 +108,7 @@ test('invitation: ends when it is replaced, withdrawn, expired, or when the user
   const c = await make('third');
   s.auth.get(c.id).invite.until = Date.now() - 1;
   const d = await make('fourth');
-  await s.api('PATCH', `users/${d.id}`, { password: 'password-1' });
+  await s.api('PATCH', `users/${d.id}`, { password: 'tablet-pass-1' });
   const e = await make('fifth');
   await s.api('DELETE', `users/${e.id}`);
   for (const x of [b, c, d, e]) assert.equal(await works(x.code), false);
@@ -126,7 +126,7 @@ test('invitation: an administrator without a password is not the one that must r
   assert.equal((await s.api('PATCH', `users/${me.id}`, { admin: false })).status, 409);
   assert.equal((await s.api('PATCH', `users/${body.id}`, { admin: true, email: '' })).status, 200);
   const boss = s.browser();
-  assert.equal((await boss('POST', 'login/invite', { code: parts(body.invitation.link)[1], password: 'password-1' })).status, 200);
+  assert.equal((await boss('POST', 'login/invite', { code: parts(body.invitation.link)[1], password: 'tablet-pass-1' })).status, 200);
   assert.equal((await boss('GET', 'settings')).status, 200);
   assert.equal((await boss('PATCH', `users/${me.id}`, { admin: false })).status, 200);
 });
@@ -143,7 +143,7 @@ test('invitation: by e-mail', async (t) => {
   assert.ok(!mail.mails[0].includes('alerts@test.nl'));
   assert.match(mail.mails[0], /Subject: Je account voor Tablora/);
   const link = /https:\/\/tablora\.example\.com\/#\/welcome\/0\/[\w-]+/.exec(mail.mails[0])[0];
-  assert.equal((await s.browser()('POST', 'login/invite', { code: parts(link)[1], password: 'password-1' })).status, 200);
+  assert.equal((await s.browser()('POST', 'login/invite', { code: parts(link)[1], password: 'tablet-pass-1' })).status, 200);
 
   mail.reject = true;
   const failed = (await s.api('POST', 'users', { username: 'bert', invite: 'mail', email: 'bert@test.nl' })).body.invitation;
@@ -153,11 +153,11 @@ test('invitation: by e-mail', async (t) => {
 
 test('e-mail address: required if the administrator wants that', async (t) => {
   const s = await start(t);
-  const plain = (await s.api('POST', 'users', { username: 'old', password: 'password-1' })).body;
+  const plain = (await s.api('POST', 'users', { username: 'old', password: 'tablet-pass-1' })).body;
   assert.equal((await s.api('PATCH', 'settings', { requireEmail: true })).status, 200);
-  assert.equal((await s.api('POST', 'users', { username: 'new', password: 'password-1' })).status, 400);
-  assert.equal((await s.api('POST', 'users', { username: 'new', password: 'password-1', email: 'new@test.nl' })).status, 200);
-  assert.equal((await s.api('POST', 'users', { username: 'same', password: 'password-1', email: 'NEW@test.nl' })).status, 409);
+  assert.equal((await s.api('POST', 'users', { username: 'new', password: 'tablet-pass-1' })).status, 400);
+  assert.equal((await s.api('POST', 'users', { username: 'new', password: 'tablet-pass-1', email: 'new@test.nl' })).status, 200);
+  assert.equal((await s.api('POST', 'users', { username: 'same', password: 'tablet-pass-1', email: 'NEW@test.nl' })).status, 409);
   assert.equal((await s.api('PATCH', `users/${plain.id}`, { permissions: [] })).status, 400);
   assert.equal((await s.api('PATCH', `users/${plain.id}`, { permissions: [], email: 'old@test.nl' })).status, 200);
   assert.equal((await s.browser()('POST', 'login', { username: 'admin', password: 'secret123' })).status, 200, 'without one you can still log in');
@@ -168,7 +168,7 @@ test('invitation: for the right organization, and not after restoring a backup',
   const org = (await s.api('POST', 'organizations', { name: 'North', code: 'north' })).body;
   const first = org.hash.split('/').at(-1);
   const north = s.browser(org.id);
-  assert.equal((await north('POST', 'setup', { username: 'chief', password: 'password-1', code: first })).status, 200);
+  assert.equal((await north('POST', 'setup', { username: 'chief', password: 'tablet-pass-1', code: first })).status, 200);
   const made = (await north('POST', 'users', { username: 'anna', invite: 'link' })).body;
   const [id, code] = parts(made.invitation.link);
   assert.equal(id, org.id);

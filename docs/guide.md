@@ -244,6 +244,15 @@ Rollouts and workflows go on where they were. An alert can be sent twice.
   - *You choose one now.*
   - A link works once, for 3 days. Until the user has chosen a password, nobody can log in with that account. On the page of the user you can make a new link, which ends the old one, or withdraw it.
     Another e-mail address also ends it. After restoring a backup no link from before works, so make new ones.
+- **Blocking a user:** on the page of the user, with **Blocked**. It works right away in every browser and organization, and keeps the permissions for later. With **Last day of access** it happens
+  by itself after that day. You cannot block yourself, and one administrator without a last day always remains. An older backup does not undo it.
+- **A new password:** on the page of a user you can make a link with which the user chooses a new password, sent by e-mail or passed on by you. It works once, for a day, and the old password keeps
+  working until then. Two-factor authentication stays on. On the same page you see when somebody logged in last, and **Log out everywhere** ends all logins, for example after losing a laptop.
+- **Forgot password** on the login page is off by default. Turn it on under **Settings > General**; it needs the mail server and the address of this server. The link works for an hour. The page never says
+  whether an account exists. Whoever can read the mailbox of a user can choose a new password this way, so combine it with two-factor authentication, which is still asked.
+- **Messages about the account:** with a mail server, users with an e-mail address get a message when their password or address changes, two-factor authentication is turned off, or a passkey or an account at
+  the provider is added. After a change of the address it goes to the old one.
+- **Passwords** have at least 8 characters. Those that many people use, or that are mostly the user name, are refused when somebody chooses a new one. Existing passwords keep working.
 - **E-mail address:** optional for every user. Under **Settings > General** you can require it, for new users and for others as soon as you change them. Users without one can still log in.
 - A **role** is a named set of permissions for several users, made under Users > Roles. A user has a role or own permissions, not both. Changing a
   role applies right away to everyone who has it. [Service accounts](#service-accounts) can have a role too. Which tablets a user may see is still chosen per user.
