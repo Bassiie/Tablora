@@ -12,6 +12,7 @@ import { Auth, Limiter, NO_INVITE, PERMISSIONS, permissionsOf } from './auth.js'
 import { AGENT_PACKAGE, Devices } from './devices.js';
 import { Enrollments } from './enrollment.js';
 import { Invitations } from './invitations.js';
+import { Notices } from './notices.js';
 import { HttpError } from './errors.js';
 import { Accounts } from './accounts.js';
 import { Events } from './events.js';
@@ -148,6 +149,8 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
   const devices = new Devices(store, enrollments, others.taken);
   const mailer = new Mailer(store, settings, mailDelay, outbound);
   const invitations = new Invitations(store, settings, auth, mailer, organization);
+  const notices = new Notices(settings, mailer);
+  oidc.onLink = (user) => notices.tell(user, 'An account at the provider was linked: {name}.', { name: user.oidc.name });
   const webhook = new Webhook(store, settings, mailDelay, outbound);
   const alerts = new Alerts(store, devices, [mailer, webhook], settings);
   started.push(alerts);
@@ -328,15 +331,22 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
   });
   /** Somebody filled in an organization that is not there. The answers are those of one where this user is unknown, so nobody finds out which there are. */
   const nobody = express.Router();
-  nobody.get('/login/oidc', (req, res) => res.json({ name: null }));
+  /** Each has its own count of attempts, as one that exists. */
+  const unknown = (req) => String(req.headers['x-organization'] || req.base?.slice(3) || req.headers.host || '').toLowerCase().replace(/[^\w.-]/g, '').slice(0, 40);
+  const forgotten = new Limiter(5, 15);
+  nobody.get('/login/oidc', (req, res) => res.json({ name: null, forgot: !!req.chosen }));
   nobody.get('/setup', (req, res) => res.json({ needed: false }));
   nobody.post('/login', json, async (req) => {
-    const name = String(req.headers['x-organization'] || req.headers.host || '').toLowerCase().replace(/[^\w.-]/g, '').slice(0, 40);
+    const name = unknown(req);
     await auth.login(`${req.ip} ${name}`, `\0${name}`, req.body?.password);
   });
   nobody.post('/login/oidc', () => { throw new HttpError(404, 'Logging in through a provider is off'); });
   nobody.post('/login/passkey/options', (req, res) => res.json(auth.passkeys.request(req.headers.origin)));
   nobody.post('/login/passkey', (req) => void auth.loginWithPasskey(req.ip, null));
+  nobody.post('/login/forgot', (req, res) => {
+    forgotten.hit(`${req.ip} ${unknown(req)}`);
+    res.json({ ok: true });
+  });
   nobody.use(() => { throw new HttpError(403, NO_INVITE); });
   app.use('/api', (req, res, next) => {
     if (!/^\/(login|setup)(\/|$)/i.test(req.path)) return next();
@@ -373,7 +383,20 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
     const { id, url, maxAge } = await oidc.start(purpose, { ip: req.ip, origin: req.headers.origin, user: req.user, sid: auth.sid(req) });
     res.cookie(FLOW, id, { ...flowOptions, maxAge }).json({ url });
   };
-  app.get('/api/login/oidc', (req, res) => res.json({ name: oidc.name }));
+  // For an organization that was typed in `forgot` is always true, as for one that is not there.
+  app.get('/api/login/oidc', (req, res) => res.json({ name: oidc.name, forgot: !!req.chosen || invitations.canForget }));
+  // The answer is always the same, and comes before anything is looked up.
+  app.post('/api/login/forgot', json, (req, res) => {
+    forgotten.hit(`${req.ip} `);
+    const name = req.body?.name;
+    res.json({ ok: true });
+    setImmediate(() => {
+      const wanted = String(name ?? '').trim().toLowerCase();
+      const own = auth.users.some((u) => u.username === wanted || u.email?.toLowerCase() === wanted);
+      if (organization && !own) organization.central.forgot(req.ip, wanted);
+      else invitations.forgot(req.ip, wanted);
+    });
+  });
   app.post('/api/login/oidc', (req, res) => startFlow('login', req, res));
   app.get('/api/login/oidc/callback', async (req, res) => {
     const session = await oidc.finish(req.ip, flowId(req), new URL(req.originalUrl, 'http://x').searchParams);
@@ -445,17 +468,19 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
   });
   // Somebody who was invited chooses a password; see Invitations.
   app.post('/api/login/invite/check', json, (req, res) => {
-    const { username } = invitations.find(req.ip, req.body?.code);
-    res.json({ username, ...(organization && { name: organization.name, organization: organization.code }) });
+    const { username, password } = invitations.find(req.ip, req.body?.code);
+    res.json({ username, ...(password && { reset: true }), ...(organization && { name: organization.name, organization: organization.code }) });
   });
   app.post('/api/login/invite', json, async (req, res) => {
     const { code, password, language } = req.body || {};
     if (language !== undefined && !LANGUAGES.includes(language)) throw new HttpError(400, 'Unknown language');
     const r = await invitations.accept(req.ip, { code, password, language });
-    store.audit(r.user.username, 'Accepted the invitation', req.ip);
-    startSession(req, res, r);
+    store.audit(r.user.username, r.reset ? 'Chose a new password with a link' : 'Accepted the invitation', req.ip);
+    if (r.reset) notices.tell(r.user, 'Your password was changed with a link.');
+    kickEnded();
+    if (r.sid) startSession(req, res, r);
     changed();
-    res.json({ ok: true });
+    res.json({ ok: true, ...(!r.sid && { login: true }) });
   });
   app.use('/api', (req, res, next) => {
     if (req.user) return next(); // an API token
@@ -577,7 +602,9 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
   });
   app.post('/api/me/passkeys/options', recent, (req, res) => res.json(auth.passkeys.creation(req.headers.origin, req.user)));
   app.post('/api/me/passkeys', recent, json, (req, res) => {
-    log(req, 'Added a passkey', auth.passkeys.add(req.headers.origin, req.user, req.body).name);
+    const { name } = auth.passkeys.add(req.headers.origin, req.user, req.body);
+    log(req, 'Added a passkey', name);
+    notices.tell(req.user, 'A passkey was added: {name}.', { name });
     res.json(accountView(req));
   });
   app.delete('/api/me/passkeys/:id', recent, (req, res) => {
@@ -594,6 +621,8 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
   app.post('/api/me/password', json, async (req, res) => {
     await auth.changeOwn(req.user, auth.sid(req), req.body?.current, req.body?.next);
     log(req, 'Changed own password');
+    kickEnded();
+    notices.tell(req.user, 'Your password was changed.');
     res.json({ ok: true });
   });
   app.post('/api/me/2fa/begin', json, async (req, res) => {
@@ -608,6 +637,7 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
   app.post('/api/me/2fa/stop', json, async (req, res) => {
     await auth.stop2fa(req.user, req.body?.password, req.body?.code);
     log(req, 'Turned off two-factor authentication');
+    notices.tell(req.user, 'Two-factor authentication was turned off.');
     res.json({ ok: true });
   });
   /** The profiles on the tablets of this user. Others can hold PINs and settings of tablets that are none of their business. */
@@ -654,7 +684,7 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
       // To choose from in a profile. What is in a script is only for administrators.
       ...(manages(user) && { enrollments: enrollments.views(), files: store.data.files, scripts: admin ? scripts.list : scripts.list.map(({ id, name }) => ({ id, name })) }),
       ...(admin && { inviting: { mail: settings.all.smtp.enabled, required: settings.all.requireEmail } }),
-      ...(admin && { users: auth.users.map((u) => auth.view(u)), roles: auth.roles, tokens: tokens.view(), accounts: accounts.list.map((a) => ({ ...a, tokens: tokens.view(a.id) })), rollouts: store.data.rollouts, workflows: workflows.view(), areas: areas.list, sources: Object.entries(SOURCES).map(([key, { msg, unit = '', kind }]) => ({ key, msg, unit, kind })) }),
+      ...(admin && { users: auth.users.map((u) => ({ ...auth.view(u), sessions: auth.sessionsOf(u).length })), roles: auth.roles, tokens: tokens.view(), accounts: accounts.list.map((a) => ({ ...a, tokens: tokens.view(a.id) })), rollouts: store.data.rollouts, workflows: workflows.view(), areas: areas.list, sources: Object.entries(SOURCES).map(([key, { msg, unit = '', kind }]) => ({ key, msg, unit, kind })) }),
     });
   });
 
@@ -913,10 +943,36 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
     log(req, 'Withdrew the invitation', u.username);
     res.json({ ok: true });
   });
+  app.post('/api/users/:id/reset', adminOnly, recent, json, async (req, res) => {
+    const u = auth.get(req.params.id);
+    guarded(req, u);
+    const sent = await invitations.reset(u, req.body?.how, browserAddress(req));
+    log(req, 'Created a link to choose a new password', u.username);
+    res.json({ username: u.username, invitation: { ...sent, reset: true } });
+  });
+  app.delete('/api/users/:id/reset', adminOnly, (req, res) => {
+    const u = auth.get(req.params.id);
+    guarded(req, u);
+    invitations.withdraw(u, 'reset');
+    log(req, 'Withdrew the link to choose a new password', u.username);
+    res.json({ ok: true });
+  });
+  app.delete('/api/users/:id/sessions', adminOnly, recent, (req, res) => {
+    const u = auth.get(req.params.id);
+    guarded(req, u);
+    auth.endSessions(u.id, u.id === req.user.id ? auth.sid(req) : undefined);
+    kickEnded();
+    log(req, 'Logged out a user everywhere', u.username);
+    res.json({ ok: true });
+  });
   app.patch('/api/users/:id', adminOnly, recent, json, async (req, res) => {
     const seen = {};
+    const { blocked, until } = req.body || {};
+    if (req.params.id === req.user.id && (blocked || until)) throw new HttpError(400, 'You cannot block yourself');
+    const before = { ...auth.get(req.params.id) };
     const u = await auth.update(req.params.id, req.body || {}, { emailRequired: settings.all.requireEmail, central: centralOf(req, seen) });
-    log(req, 'Changed user', u.username);
+    log(req, !!u.blocked === !!before.blocked ? 'Changed user' : u.blocked ? 'Blocked user' : 'Unblocked user', u.username);
+    notices.changed(u, before);
     organizations?.central.report(req.user, u, seen.before, u.organizations);
     kick((c) => c.userId === u.id);
     res.json(auth.view(u));
@@ -1599,5 +1655,5 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
     store.close();
   };
   groups.refresh(); // what became too old while the server was off
-  return { id: organization?.id ?? null, app, upgrade, requests, kickCentral, close, store, groups, accounts, tokens, events, database, devices, scripts, auth, oidc, enrollments, settings, mailer, webhook, alerts, backups, tls, queue, rollouts, software, resources, history, metrics, locations, usage, workflows, areas, attestation, homeAssistant, applySettings };
+  return { id: organization?.id ?? null, app, upgrade, requests, kickCentral, close, store, groups, accounts, tokens, events, database, devices, scripts, auth, oidc, invitations, enrollments, settings, mailer, webhook, alerts, backups, tls, queue, rollouts, software, resources, history, metrics, locations, usage, workflows, areas, attestation, homeAssistant, applySettings };
 }

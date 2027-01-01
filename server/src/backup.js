@@ -13,6 +13,7 @@ import { keepWorkflows } from './workflows.js';
 import { keepAreas } from './areas.js';
 import { keepAccounts } from './accounts.js';
 import { keepTokens } from './tokens.js';
+import { keepClosed } from './auth.js';
 import { keepAccess } from './central.js';
 import { dropInvites } from './invitations.js';
 import { Settings } from './settings.js';
@@ -274,6 +275,7 @@ export class Backups {
       try {
         const { db, names, measured } = await this.unpack(file, passphrase);
         this.others?.check(db);
+        keepClosed(db, this.store.data);
         const safety = empty ? null : await this.write('before-restore');
         this.others?.check(db); // something can have changed while that was written
         const strange = this.others?.keep(db) || [];
@@ -291,6 +293,7 @@ export class Backups {
         keepAreas(db, this.store.data);
         keepAccounts(db, this.store.data);
         dropInvites(db);
+        keepClosed(db, this.store.data); // something can have changed while the other backup was written
         if (!this.organization) keepAccess(db, this.store.data);
         const revoked = keepTokens(db, this.store.data);
         this.store.replace(db);

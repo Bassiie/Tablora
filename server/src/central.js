@@ -1,4 +1,4 @@
-import { PERMISSIONS } from './auth.js';
+import { PERMISSIONS, isOpen } from './auth.js';
 import { HttpError } from './errors.js';
 import { pathOf } from './organizations.js';
 
@@ -58,7 +58,9 @@ export class Central {
       passkey: (ip, credential, nonces) => (this.auth.passkeys.find(credential?.id)?.user.organizations?.[id] ? this.auth.loginWithPasskey(ip, credential, nonces) : null),
       loggedIn: (user, action, ip) => main.store.audit(user.username, action, ip),
       places: (user) => this.places(this.auth.get(user.central)),
-      users: () => this.auth.users.filter((u) => u.organizations?.[id]).map((u) => ({ id: u.id, username: nameOf(u), ...u.organizations[id] })),
+      users: () => this.auth.users.filter((u) => u.organizations?.[id]).map((u) => ({ id: u.id, username: nameOf(u), ...u.organizations[id], ...(!isOpen(u) && { closed: true }) })),
+      /** Somebody at the address of the organization forgot the password; see Invitations. */
+      forgot: (ip, name) => main.invitations.forgot(ip, name, (u) => !!u.organizations?.[id]),
       get require2fa() { return main.settings.all.require2fa; },
       get provider() { return main.oidc.name; },
     };
@@ -113,6 +115,6 @@ export class Central {
   /** How many users of the server can work in an organization, and whether one of them is an administrator who can log in. */
   count(id) {
     const users = this.auth.users.filter((u) => u.organizations?.[id]);
-    return { central: users.length, managed: users.some((u) => u.organizations[id].admin && (u.password || u.oidc)) };
+    return { central: users.length, managed: users.some((u) => u.organizations[id].admin && isOpen(u) && (u.password || u.oidc)) };
   }
 }

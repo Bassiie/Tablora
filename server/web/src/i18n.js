@@ -20,6 +20,8 @@ export const msg = (text) => text;
 
 const locale = () => { const { language } = getState(); return language === 'en' ? 'en-GB' : language; };
 export const when = (at) => (at ? new Date(at).toLocaleString(locale(), { dateStyle: 'short', timeStyle: 'short' }) : t('never'));
+/** Only the date, with the year. */
+export const onDate = (at) => new Date(at).toLocaleDateString(locale(), { dateStyle: 'medium' });
 export const day = (at) => new Date(at).toLocaleDateString(locale(), { weekday: 'short', day: 'numeric' });
 export const clock = (at) => new Date(at).toLocaleTimeString(locale(), { timeStyle: 'short' });
 export const date = (at) => new Date(at).toLocaleDateString(locale(), { day: 'numeric', month: 'numeric' });

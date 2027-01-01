@@ -134,8 +134,8 @@ test('reports: only what the user may see elsewhere', async () => {
   const down = await group('Downstairs', [mine]);
   const secret = await group('Secret', [mine, other]);
   s.store.data.releases.push({ id: 'r', package: 'com.example', versionCode: 5, versionName: '5.0' });
-  await admin.api('POST', 'users', { username: 'child', password: 'password1', permissions: [], devices: [], groups: [down] });
-  const child = await s.login('child', 'password1');
+  await admin.api('POST', 'users', { username: 'child', password: 'tablet-pass-1', permissions: [], devices: [], groups: [down] });
+  const child = await s.login('child', 'tablet-pass-1');
   const user = s.auth.users.at(-1);
 
   for (const r of ['tablets', 'availability', 'compliance']) {

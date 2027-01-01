@@ -62,23 +62,42 @@ ${m.id && url ? `<div style="padding-top:10px">${anchor(`${url}/#/device/${m.id}
   });
 }
 
-/** With the link for a new user to choose a password. Returns { subject, text, html, attachments }. `organization` is empty for the main one. */
-export function inviteMail({ language, logo, link, username, organization, until }) {
+/** A message to one user about the account. `lines` are sentences with their parameters. Returns { subject, text, html, attachments }. */
+function accountMail({ language, logo, title, lines, link, label, ignore }) {
   const plain = (text, params) => translate(language, text, params);
   const t = (text, params) => escape(plain(text, params));
-  const title = 'Your account for Tablora';
-  const lines = [
+  const body = `<tr><td style="padding:0 24px 8px;${FONT};font-size:15px;line-height:22px;color:#1d2623;word-break:break-word">${lines.map((x) => `<p style="margin:0 0 12px">${t(...x)}</p>`).join('')}</td></tr>`;
+  return {
+    subject: plain(title), text: `${[...lines.map((x) => plain(...x)), ...(link ? [link] : []), plain(ignore)].join('\n\n')}\n`,
+    ...frame({ language, title: t(title), color: GREEN, own: company(logo), preview: t(...lines.at(-2)), totals: '', body, button: link && button(link, t(label)), note: t(ignore) }),
+  };
+}
+
+/** With the link for a new user to choose a password. `organization` is empty for the main one. */
+export const inviteMail = ({ username, organization, until, ...rest }) => accountMail({
+  ...rest, title: 'Your account for Tablora', label: 'Choose a password', ignore: 'If you did not expect this message, you do not have to do anything.',
+  lines: [
     ...(organization ? [['This is for the organization {name}.', { name: organization }]] : []),
     ['An administrator made an account for you. Your user name is {name}.', { name: username }],
     ['Choose a password with this link. It works once, until {time}.', { time: until }],
-  ];
-  const ignore = 'If you did not expect this message, you do not have to do anything.';
-  const body = `<tr><td style="padding:0 24px 8px;${FONT};font-size:15px;line-height:22px;color:#1d2623;word-break:break-word">${lines.map((x) => `<p style="margin:0 0 12px">${t(...x)}</p>`).join('')}</td></tr>`;
-  return {
-    subject: plain(title), text: `${[...lines.map((x) => plain(...x)), link, plain(ignore)].join('\n\n')}\n`,
-    ...frame({ language, title: t(title), color: GREEN, own: company(logo), preview: t(...lines.at(-2)), totals: '', body, button: button(link, t('Choose a password')), note: t(ignore) }),
-  };
-}
+  ],
+});
+
+/** The same for somebody who already has a password. */
+export const resetMail = ({ username, organization, until, ...rest }) => accountMail({
+  ...rest, title: 'A new password for Tablora', label: 'Choose a password', ignore: 'If you did not ask for this, you do not have to do anything. Your password stays the same.',
+  lines: [
+    ...(organization ? [['This is for the organization {name}.', { name: organization }]] : []),
+    ['You can choose a new password. Your user name is {name}.', { name: username }],
+    ['Choose a password with this link. It works once, until {time}.', { time: until }],
+  ],
+});
+
+/** About a change of the account; `text` says which. */
+export const noticeMail = ({ username, text, params, url, time, ...rest }) => accountMail({
+  ...rest, title: 'Your account for Tablora was changed', link: url, label: 'Open Tablora', ignore: 'Was this not you, and did you not expect it? Then ask an administrator for help right away.',
+  lines: [[text, params], ['User name: {name}. Time: {time}.', { name: username, time }]],
+});
 
 const anchor = (href, text, style) => `<a href="${escape(href)}" style="${style}">${text}</a>`;
 const button = (href, text) => anchor(href, text, `display:inline-block;padding:10px 20px;border-radius:6px;background:${GREEN};color:#ffffff;${FONT};font-size:14px;line-height:20px;font-weight:600;text-decoration:none`);

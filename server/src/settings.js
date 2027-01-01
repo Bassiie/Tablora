@@ -10,7 +10,7 @@ import { isMultiTenant } from './oidc.js';
 import { sha256 } from './store.js';
 
 const DEFAULTS = {
-  language: 'en', logo: '', httpsUrl: '', httpUrl: '', names: [], require2fa: false, requireEmail: false, trustProxy: false, proxies: [], httpsOnly: false,
+  language: 'en', logo: '', httpsUrl: '', httpUrl: '', names: [], require2fa: false, requireEmail: false, forgot: false, trustProxy: false, proxies: [], httpsOnly: false,
   mqtt: { enabled: false, host: '', port: 1883, tls: false, insecure: false, user: '', password: '', commands: Object.keys(COMMANDS) },
   smtp: { enabled: false, host: '', port: 587, security: 'starttls', insecure: false, user: '', password: '', from: '', to: [], recovery: true, skip: [] },
   webhook: { enabled: false, url: '', format: 'json', token: '', insecure: false, recovery: true, skip: [] },
@@ -47,6 +47,7 @@ const RULES = {
   names: [(v) => Array.isArray(v) && v.length <= 20 && v.every((x) => typeof x === 'string' && (net.isIP(x) || /^[a-z0-9]([a-z0-9.-]{0,250}[a-z0-9])?$/i.test(x))), 'Extra names'],
   require2fa: [bool, 'Two-factor authentication required'],
   requireEmail: [bool, 'E-mail address required'],
+  forgot: [bool, 'Forgot password on the login page'],
   trustProxy: [bool, 'Behind a reverse proxy'],
   proxies: [(v) => Array.isArray(v) && v.length <= 20 && v.every((x) => typeof x === 'string' && isRange(x)), 'Address of the proxy'],
   httpsOnly: [bool, 'Tablets over https only'],
@@ -166,6 +167,9 @@ export class Settings {
       if (!this.store.data.roles.some((x) => x.id === r.role)) throw new HttpError(400, 'Role not found');
       checkGroups(this.store, r.groups);
     }
+    if (patch.forgot && !next.smtp.enabled) throw new HttpError(400, 'Set up e-mail under Settings > Alerts first');
+    // The link never uses the address of a request: whoever sends that chooses what is in it.
+    if (patch.forgot && !next.httpsUrl && !next.httpUrl) throw new HttpError(400, 'Fill in the address of this server first');
     if (next.webhook.enabled && !next.webhook.url) throw new HttpError(400, 'Fill in the address of the webhook');
     if (next.mqtt.enabled && !next.mqtt.host) throw new HttpError(400, 'Fill in the address of the MQTT broker');
     if (next.smtp.enabled && !(next.smtp.host && next.smtp.from && next.smtp.to.length)) throw new HttpError(400, 'Fill in the server, the sender and at least one recipient');

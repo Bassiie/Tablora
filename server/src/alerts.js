@@ -65,8 +65,7 @@ class Channel {
     this.timer.unref();
   }
 
-  time(at) {
-    const { language } = this.settings.all;
+  time(at, language = this.settings.all.language) {
     return new Date(at).toLocaleString(language === 'en' ? 'en-GB' : language, { dateStyle: 'short', timeStyle: 'short' });
   }
 
