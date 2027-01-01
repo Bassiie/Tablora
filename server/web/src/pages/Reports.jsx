@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Box, Button } from '@mui/material';
 import Download from '@mui/icons-material/Download';
 import { api, run } from '../api.js';
+import { server } from '../base.js';
 import { Check, DataTable, Dim, Field, Fields, Page, PageTitle, Row, Section } from '../components/ui.jsx';
 import { t, when } from '../i18n.js';
 import { byLabel, byName, may, useDb, useStore } from '../store.js';
@@ -65,7 +66,7 @@ export function Reports() {
   const empty = raw && !chosen.length;
   return (
     <Page>
-      <PageTitle action={<Button variant="contained" startIcon={<Download />} disabled={empty} href={`/api/reports/${report}/csv?${query}&language=${language}`} download>{t('Download CSV')}</Button>}>{t('Reports')}</PageTitle>
+      <PageTitle action={<Button variant="contained" startIcon={<Download />} disabled={empty} href={server(`reports/${report}/csv?${query}&language=${language}`)} download>{t('Download CSV')}</Button>}>{t('Reports')}</PageTitle>
       <Section>
         <Fields>
           <Field label={t('Report')} value={report} onChange={(e) => setWanted(e.target.value)} options={byLabel(reports)} />

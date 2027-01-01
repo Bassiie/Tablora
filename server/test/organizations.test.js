@@ -134,7 +134,7 @@ test('making one: a link for the first administrator, that works once', async (t
   assert.equal((await s.browser({ organization: id })('POST', 'setup', { ...me, code: next })).status, 403);
   assert.equal((await s.admin('POST', `organizations/${id}/invite`)).status, 409);
   const o = (await join('GET', 'overview')).body;
-  assert.deepEqual([o.me.username, o.me.admin, o.organization, o.setup, o.organizations], ['boss', true, { name: 'North' }, true, undefined]);
+  assert.deepEqual([o.me.username, o.me.admin, o.organization, o.setup, o.organizations], ['boss', true, { name: 'North', path: '/o/north' }, true, undefined]);
   assert.equal((await s.browser()('POST', 'setup/finish')).status, 401);
   await join('POST', 'setup/finish', undefined, { 'X-Organization': '' });
   assert.equal((await join('GET', 'overview')).body.setup, undefined, 'by the session');
@@ -340,7 +340,7 @@ test('an own name for an organization', async (t) => {
   const at = s.browser({ host });
   assert.equal((await at('POST', 'login', { username: 'admin', password: PASSWORD })).status, 401);
   assert.equal((await at('POST', 'login', { username: 'admin', password: `${PASSWORD}-north` })).status, 200, 'without filling in a name');
-  assert.deepEqual((await at('GET', 'overview')).body.organization, { name: 'The north' });
+  assert.deepEqual((await at('GET', 'overview')).body.organization, { name: 'The north', path: '' });
   assert.deepEqual((await at('GET', 'setup')).body, { needed: false });
   // Sessions and names of others mean nothing here.
   for (const api of [s.admin, b.api]) assert.equal((await s.raw('GET', '/api/overview', { headers: { host, cookie: api.cookie } })).status, 401);
@@ -364,16 +364,24 @@ test('passkeys and logging in through a provider end up in the right organizatio
   const id = 'passkey-of-north-1234';
   const added = await a.api('POST', 'me/passkeys', { credential: { id, response: { clientDataJSON: client('webauthn.create', made.challenge).toString('base64url'), authenticatorData: flags.toString('base64url'), publicKey: keys.publicKey.export({ format: 'der', type: 'spki' }).toString('base64url') } } }, { origin });
   assert.equal(added.status, 200, added.text);
-  const login = async (from, to) => {
+  const login = async (from, to, key = id) => {
     const { challenge } = (await s.browser({ organization: from })('POST', 'login/passkey/options', undefined, { origin })).body;
     const c = client('webauthn.get', challenge);
     const signature = crypto.sign('sha256', Buffer.concat([flags, crypto.createHash('sha256').update(c).digest()]), keys.privateKey).toString('base64url');
     const browser = s.browser({ organization: to });
-    const r = await browser('POST', 'login/passkey', { credential: { id, response: { clientDataJSON: c.toString('base64url'), authenticatorData: flags.toString('base64url'), signature } } });
+    const r = await browser('POST', 'login/passkey', { credential: { id: key, response: { clientDataJSON: c.toString('base64url'), authenticatorData: flags.toString('base64url'), signature } } });
     return [r.status, r.status === 200 ? (await browser('GET', 'overview')).body.organization?.name : null];
   };
   assert.deepEqual(await login('north', 'north'), [200, 'The north']);
   for (const [from, to] of [['south', 'south'], ['north', 'south'], ['south', 'north'], ['', ''], ['', 'north'], ['west', 'west']]) assert.deepEqual(await login(from, to), [400, null], `${from} ${to}`);
+
+  // An account of the server: only where it has access, and with a request of that same organization.
+  const key = 'passkey-of-the-server', [user] = s.auth.users;
+  user.passkeys = [{ ...a.app.auth.users[0].passkeys[0], id: key }];
+  user.organizations = { [a.id]: { admin: true, permissions: [] } };
+  assert.deepEqual(await login('north', 'north', key), [200, undefined]);
+  for (const [from, to] of [['south', 'south'], ['south', 'north'], ['', 'north'], ['north', '']]) assert.deepEqual(await login(from, to, key), [400, null], `${from} ${to}`);
+  user.passkeys = [];
 
   // The provider: the cookie of the browser that started decides, not what somebody fills in.
   const flow = (app, value) => app.oidc.flows.set(value, { purpose: 'login', at: Date.now(), state: `state-${value}` });

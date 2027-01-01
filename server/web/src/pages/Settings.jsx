@@ -7,6 +7,7 @@ import WebhookIcon from '@mui/icons-material/WebhookOutlined';
 import Restore from '@mui/icons-material/SettingsBackupRestore';
 import { NOTICES, watches } from '../alerts.js';
 import { api, confirmFirst, reload, useRun } from '../api.js';
+import { server } from '../base.js';
 import { Check, DataTable, Dim, Field, Fields, FileButton, Form, IconAction, Note, Page, PageTitle, Pill, Row, RunButton, Section, Submit } from '../components/ui.jsx';
 import { LANGUAGES, msg, size, t, when } from '../i18n.js';
 import { CompanyLogo } from '../components/Logo.jsx';
@@ -309,7 +310,7 @@ function BackupList({ s, refresh }) {
           key: x.name,
           cells: [when(x.at), kind(x.name), size(x.size),
             <>
-              <IconAction icon={Download} label={t('Download')} onRun={async () => { await confirmFirst(); window.location.assign(`/api/backups/${enc(x.name)}`); }} />
+              <IconAction icon={Download} label={t('Download')} onRun={async () => { await confirmFirst(); window.location.assign(server(`backups/${enc(x.name)}`)); }} />
               <IconAction icon={Restore} label={t('Restore')} disabled={busy} onClick={() => restore((passphrase) => api('POST', `backups/${enc(x.name)}/restore`, { passphrase }))} />
               <IconAction icon={Delete} danger label={t('Delete')} confirm={t('Delete this backup?')} onRun={async () => { await api('DELETE', `backups/${enc(x.name)}`); await refresh(); }} />
             </>],

@@ -42,7 +42,7 @@ import { LANGUAGES, translate } from './i18n.js';
 import { COMMANDS, HomeAssistant, baseOf, testMqtt } from './mqtt.js';
 import { forwardedHttps, fromLocalNetwork, inRanges, suggestRange } from './network.js';
 import { FLOW, Oidc, flowId } from './oidc.js';
-import { Organizations } from './organizations.js';
+import { Organizations, pathOf } from './organizations.js';
 import { Outbound } from './outbound.js';
 import { Tokens } from './tokens.js';
 import { Vault } from './vault.js';
@@ -237,7 +237,7 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
     const host = req.hostname?.includes(':') && !req.hostname.startsWith('[') ? `[${req.hostname}]` : req.hostname;
     res.redirect(302, `https://${host}:${httpsPort}${req.originalUrl}`);
   });
-  app.use(webui(() => settings.all.location.map));
+  app.use(webui(() => settings.all.location.map, organizations && (() => [settings, ...[...organizations.running.values()].map((a) => a.settings)].some((s) => s.all.location.map))));
   const json = express.json({ limit: '256kb' });
   // The setup wizard still gets the app over http (see enrollment.js); it checks the signature.
   app.use('/device', (req, res, next) => next(settings.all.httpsOnly && !req.secure ? new HttpError(403, HTTPS_ONLY) : undefined));
@@ -347,18 +347,23 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
     auth.seen(sid, req.ip, req.headers['user-agent']);
     const options = { httpOnly: true, sameSite: 'strict', secure: req.secure };
     res.cookie('mdm_sid', sid, { ...options, maxAge });
-    if (user.password) res.cookie('mdm_known', auth.knownBrowser(user), { ...options, maxAge: 365 * 86400_000, path: '/api/login' });
+    if (user.password) res.cookie('mdm_known', auth.knownBrowser(user), { ...options, maxAge: 365 * 86400_000, path: `${req.base || ''}/api/login` });
   };
+  const loggedIn = ({ user }, action, ip, central) => (central ? organization.central.loggedIn(user, action, ip) : store.audit(user.username, action, ip));
   app.post('/api/login', json, async (req, res) => {
-    const r = await auth.login(req.ip, req.body?.username, req.body?.password, req.body?.code, /(?:^|;\s*)mdm_known=([\w.-]+)/.exec(req.headers.cookie || '')?.[1]);
-    store.audit(r.user.username, 'Logged in', req.ip);
+    const given = [req.ip, req.body?.username, req.body?.password, req.body?.code, /(?:^|;\s*)mdm_known=([\w.-]+)/.exec(req.headers.cookie || '')?.[1]];
+    // A user of the organization itself goes first if both have the same name.
+    const central = !auth.users.some((u) => u.username === String(given[1]).trim().toLowerCase()) && await organization?.central.login(...given);
+    const r = central || await auth.login(...given);
+    loggedIn(r, 'Logged in', req.ip, central);
     startSession(req, res, r);
     res.json({ ok: true });
   });
   app.post('/api/login/passkey/options', (req, res) => res.json(auth.passkeys.request(req.headers.origin)));
   app.post('/api/login/passkey', json, (req, res) => {
-    const r = auth.loginWithPasskey(req.ip, req.body?.credential);
-    store.audit(r.user.username, 'Logged in with a passkey', req.ip);
+    const central = organization?.central.passkey(req.ip, req.body?.credential, auth.passkeys.nonces);
+    const r = central || auth.loginWithPasskey(req.ip, req.body?.credential);
+    loggedIn(r, 'Logged in with a passkey', req.ip, central);
     startSession(req, res, r);
     res.json({ ok: true });
   });
@@ -614,7 +619,15 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
     const { groups: inGroups = [], except = [], ...v } = Resources.view(p);
     return manages(user) ? { ...v, groups: inGroups, except } : v;
   };
-  app.get('/api/overview', ({ user }, res) => {
+  /** At an own address of an organization the others cannot be reached. */
+  const placesOf = (user, atHost) => {
+    if (user.token || atHost) return [];
+    if (user.central) return organization.central.places(user);
+    return organizations ? organizations.central.places(user) : [];
+  };
+  app.get('/api/overview', (req, res) => {
+    const { user } = req;
+    const atHost = !!organization?.host && req.hostname === organization.host;
     const { admin } = user;
     const known = knownProfiles(user);
     res.json({
@@ -629,7 +642,8 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
       metrics: metrics.view(admin),
       agentPackage: AGENT_PACKAGE,
       httpsUrl: settings.all.httpsUrl,
-      ...(organization && { organization: { name: organization.name } }),
+      ...(organization && { organization: { name: organization.name, path: atHost ? '' : pathOf(organization) } }),
+      places: placesOf(user, atHost),
       ...(organizations && auth.isServer(user) && { organizations: organizations.list.length, others: organizations.list.map(({ id, name }) => ({ id, name })) }),
       ...(organization && admin && { central: organization.central.users() }),
       logo: settings.logoId,

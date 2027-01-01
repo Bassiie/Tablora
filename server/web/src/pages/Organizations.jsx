@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Button, Typography } from '@mui/material';
+import { Button, Link, Typography } from '@mui/material';
 import Edit from '@mui/icons-material/Edit';
 import LinkIcon from '@mui/icons-material/Link';
 import Pause from '@mui/icons-material/Pause';
@@ -7,7 +7,7 @@ import PlayArrow from '@mui/icons-material/PlayArrow';
 import { api, reload } from '../api.js';
 import { Check, Code, DataTable, Dim, Field, Fields, Form, IconAction, Note, Page, PageTitle, Row, Section, Submit } from '../components/ui.jsx';
 import { size, t, when } from '../i18n.js';
-import { byName, go, setState, toast, useRoute } from '../store.js';
+import { byName, go, setState, toast, useDb, useRoute } from '../store.js';
 
 const state = (x) => (x.state === 'failed' ? t('Cannot be opened: {reason}', { reason: x.error }) : x.state === 'suspended' ? t('Suspended') : x.waiting && !x.managed ? (x.inviteUntil > Date.now() ? t('Waits for its first administrator') : t('The link has expired')) : t('In use'));
 
@@ -23,7 +23,7 @@ function OrganizationForm({ x, save }) {
             <PageTitle>{x ? x.name : t('New organization')}</PageTitle>
             <Fields>
               <Field label={t('Name')} name="org-name" defaultValue={x?.name} required autoComplete="off" htmlInput={{ maxLength: 60 }} />
-              <Field label={t('Short name')} name="short" defaultValue={x?.code} required autoComplete="off" htmlInput={{ autoCapitalize: 'none', minLength: 3, maxLength: 40 }} help={t('What its users fill in when they log in. Letters, digits and dashes.')} />
+              <Field label={t('Short name')} name="short" defaultValue={x?.code} required autoComplete="off" htmlInput={{ autoCapitalize: 'none', minLength: 3, maxLength: 40 }} help={t('Letters, digits and dashes. It is in the address of the organization: {address}', { address: `${window.location.origin}/o/${x?.code || 'north'}/` })} />
               <Field label={t('Own address (optional)')} name="host" defaultValue={x?.host} autoComplete="off" placeholder="north.example.com" help={t('A name in DNS that also leads to this server. Whoever opens it does not have to fill in the short name.')} />
               <Field label={t('Storage (GB)')} name="quota" type="number" defaultValue={x ? x.quota ?? '' : 10} htmlInput={{ min: 1, max: 100000 }} help={t('For apps, files, measurements and backups together. Empty is without a limit.')} />
             </Fields>
@@ -62,6 +62,7 @@ function Remove({ x, refresh }) {
 /** Only for the administrators of the server itself: the other organizations on it. */
 export function Organizations() {
   const [, sel] = useRoute();
+  const { places } = useDb(); // where this user may work as well
   const [list, setList] = useState(null);
   const [error, setError] = useState('');
   const [made, setMade] = useState(null); // only here, until the page is left
@@ -88,7 +89,7 @@ export function Organizations() {
         {list.length ? (
           <DataTable head={[t('Name'), t('Short name'), t('State'), t('Tablets'), t('Users'), t('Storage'), t('Last backup'), '']} rows={byName(list).map((o) => ({
             key: o.id,
-            cells: [o.name, [o.code, o.host].filter(Boolean).join(', '), state(o), t('{count}, {online} online', { count: o.tablets, online: o.online }), (o.users ?? 0) + o.central || (o.users ?? '-'), o.quota === null ? size(o.used) : t('{used} of {max} GB', { used: size(o.used), max: o.quota }), when(o.backupAt),
+            cells: [places.some((p) => p.path === `/o/${o.code}`) ? <Link href={`/o/${o.code}/`}>{o.name}</Link> : o.name, [o.code, o.host].filter(Boolean).join(', '), state(o), t('{count}, {online} online', { count: o.tablets, online: o.online }), (o.users ?? 0) + o.central || (o.users ?? '-'), o.quota === null ? size(o.used) : t('{used} of {max} GB', { used: size(o.used), max: o.quota }), when(o.backupAt),
               <>
                 {o.waiting && <IconAction icon={LinkIcon} label={t('New link for the first administrator')} onRun={async () => { setMade(await api('POST', `organizations/${o.id}/invite`)); await refresh(); }} />}
                 <IconAction icon={Edit} label={t('Edit')} href={`#/organizations/${o.id}`} />

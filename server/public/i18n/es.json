@@ -2263,7 +2263,6 @@
  "This organization may not connect to addresses in the network of the server": "Esta organización no puede conectarse a direcciones de la red del servidor",
  "Type the name of the organization to confirm": "Escriba el nombre de la organización para confirmar",
  "Waits for its first administrator": "Espera a su primer administrador",
- "What its users fill in when they log in. Letters, digits and dashes.": "Lo que escriben sus usuarios al iniciar sesión. Letras, cifras y guiones.",
  "{count}, {online} online": "{count}, {online} en línea",
  "{used} of {max} GB": "{used} de {max} GB",
  "Another server is in use. This one keeps a copy of the data and can take over.": "Otro servidor está en uso. Este mantiene una copia de los datos y puede tomar el relevo.",
@@ -2398,5 +2397,9 @@
  "Also in: {names}": "También en: {names}",
  "Users of the server": "Usuarios del servidor",
  "The administrators of the server gave these users access to this organization. Only they can change that.": "Los administradores del servidor dieron a estos usuarios acceso a esta organización. Solo ellos pueden cambiarlo.",
- "Each organization has its own tablets, users, settings and backups on this server, and sees nothing of the others. You see how much there is in it, but not what. To let a user of this server work in one, open that user under Users.": "Cada organización tiene sus propias tabletas, usuarios, ajustes y copias de seguridad en este servidor y no ve nada de las demás. Ves cuánto hay, pero no qué. Para que un usuario de este servidor trabaje en una, ábrelo en Usuarios."
+ "Each organization has its own tablets, users, settings and backups on this server, and sees nothing of the others. You see how much there is in it, but not what. To let a user of this server work in one, open that user under Users.": "Cada organización tiene sus propias tabletas, usuarios, ajustes y copias de seguridad en este servidor y no ve nada de las demás. Ves cuánto hay, pero no qué. Para que un usuario de este servidor trabaje en una, ábrelo en Usuarios.",
+ "Main organization": "Organización principal",
+ "Choose an organization": "Elige una organización",
+ "Log in to another organization": "Iniciar sesión en otra organización",
+ "Letters, digits and dashes. It is in the address of the organization: {address}": "Letras, cifras y guiones. Está en la dirección de la organización: {address}"
 }

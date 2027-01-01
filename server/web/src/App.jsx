@@ -18,6 +18,7 @@ const Device = page(() => import('./pages/device/Device.jsx'), 'Device');
 const Groups = page(() => import('./pages/Groups.jsx'), 'Groups');
 const Metrics = page(() => import('./pages/Metrics.jsx'), 'Metrics');
 const Organizations = page(() => import('./pages/Organizations.jsx'), 'Organizations');
+const Places = page(() => import('./pages/Places.jsx'), 'Places');
 const Profiles = page(() => import('./pages/Profiles.jsx'), 'Profiles');
 const ProfileFiles = page(() => import('./pages/Releases.jsx'), 'ProfileFiles');
 const Releases = page(() => import('./pages/Releases.jsx'), 'Releases');
@@ -53,7 +54,8 @@ function Page() {
     last.current = name;
     reload().catch(() => {});
   }, [name]);
-  const Shown = PAGES[name] || (name === 'organizations' && db.organizations !== undefined && Organizations) || (name === 'settings' && maySet(db) && Settings) || (name === 'apps' && may(db, 'apps') && Releases) || (may(db, 'manage') && MANAGER_PAGES[name]) || (db.me.admin && ADMIN_PAGES[name]) || Tablets;
+  const elsewhere = !db.organization && db.places.length > 0 && db.places.every((p) => p.path);
+  const Shown = PAGES[name] || (name === 'organizations' && db.organizations !== undefined && Organizations) || (name === 'settings' && maySet(db) && Settings) || (name === 'apps' && may(db, 'apps') && Releases) || (may(db, 'manage') && MANAGER_PAGES[name]) || (db.me.admin && ADMIN_PAGES[name]) || (elsewhere ? Places : Tablets);
   return <Suspense fallback={<Loading />}><Shown /></Suspense>;
 }
 

@@ -73,17 +73,17 @@ export class Passkeys {
   }
 
   /** Checks what the browser and the device say about this moment. Returns the raw data that was signed. */
-  statement(r, type, scope, site) {
+  statement(r, type, scope, site, nonces = this.nonces) {
     const client = bytes(r?.clientDataJSON), device = bytes(r?.authenticatorData);
     let said = {};
     try {
       said = JSON.parse(client.toString('utf8')) || {};
     } catch { /* refused below */ }
     const nonce = bytes(said.challenge).toString();
-    const ok = said.type === type && siteName(said.origin) === site && said.crossOrigin !== true && this.nonces.valid(scope, nonce)
+    const ok = said.type === type && siteName(said.origin) === site && said.crossOrigin !== true && nonces.valid(scope, nonce)
       && device.length >= 37 && device.subarray(0, 32).toString('hex') === sha256(site) && (device[32] & PRESENT) && (device[32] & VERIFIED);
     if (!ok) throw new HttpError(400, REFUSED);
-    this.nonces.spend(nonce);
+    nonces.spend(nonce);
     return { client, device, count: device.readUInt32BE(33) };
   }
 
@@ -115,12 +115,12 @@ export class Passkeys {
     return null;
   }
 
-  /** Whose passkey this is. With `user` only a passkey of that user counts. */
-  verify(credential, user) {
+  /** Whose passkey this is. With `user` only a passkey of that user counts. `nonces` are those of the organization where somebody logs in. */
+  verify(credential, user, nonces) {
     const found = this.find(credential?.id);
     if (!found || (user && found.user !== user)) throw new HttpError(400, REFUSED);
     const { passkey } = found;
-    const { client, device, count } = this.statement(credential.response, 'webauthn.get', user ? `confirm ${user.id}` : 'login', passkey.site);
+    const { client, device, count } = this.statement(credential.response, 'webauthn.get', user ? `confirm ${user.id}` : 'login', passkey.site, nonces);
     const key = crypto.createPublicKey({ key: Buffer.from(passkey.key, 'base64'), format: 'der', type: 'spki' });
     const signed = Buffer.concat([device, crypto.createHash('sha256').update(client).digest()]);
     let ok = false;
