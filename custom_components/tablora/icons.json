@@ -1,0 +1,10 @@
+{
+  "entity": {
+    "button": { "reload": { "default": "mdi:refresh" } },
+    "notify": { "message": { "default": "mdi:message-text" }, "speak": { "default": "mdi:bullhorn" } },
+    "number": { "brightness": { "default": "mdi:brightness-6" }, "volume": { "default": "mdi:volume-high" } },
+    "sensor": { "ip": { "default": "mdi:ip-network" } },
+    "switch": { "kiosk": { "default": "mdi:lock" }, "screen": { "default": "mdi:tablet" } },
+    "text": { "url": { "default": "mdi:web" } }
+  }
+}

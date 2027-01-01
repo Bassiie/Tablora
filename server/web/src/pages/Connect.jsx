@@ -60,6 +60,7 @@ export function ServerPanel({ s, done, skip, label }) {
               </Fields>
               <Dim small>{t('Your browser shows a warning until you install this certificate with the trusted root certificate authorities of your PC or phone. Tablets do not need this.')}</Dim>
               {s.tls?.ca && <Box><Button href="/api/settings/ca.crt">{t('Download certificate')}</Button></Box>}
+              {s.tls?.fingerprint && <Dim small sx={{ overflowWrap: 'anywhere' }}>{t('Fingerprint of this certificate (SHA-256): {fingerprint}', { fingerprint: s.tls.fingerprint })}</Dim>}
             </>
           )}
           {to === 'upload' && (
@@ -131,7 +132,8 @@ export function HomeAssistantPanel({ s, done, skip, label }) {
         {(busy) => (
           <Page>
             <Dim small>{t('Every tablet appears in Home Assistant as a device by itself. This needs an MQTT broker, for example the Mosquitto add-on, and the MQTT integration in Home Assistant.')}</Dim>
-            <Check label={t('Connect to Home Assistant')} checked={on} onChange={(e) => setOn(e.target.checked)} />
+            {!skip && <Note>{t('More secure, and without a broker: the Tablora integration for Home Assistant, with a service account. The guide explains how. Do not use both, or every tablet appears twice.')}</Note>}
+            <Check label={t('Connect to Home Assistant through MQTT')} checked={on} onChange={(e) => setOn(e.target.checked)} />
             <Page sx={hide(!on)}>
               <Fields>
                 <Field label={t('Address of the MQTT broker')} name="host" defaultValue={m.host} required={on} placeholder="192.168.1.20" autoComplete="off" htmlInput={{ maxLength: 253, autoCapitalize: 'none' }} help={t('Usually the IP address of Home Assistant. Names ending in .local do not work from Docker.')} />

@@ -20,10 +20,13 @@ export function keepTokens(db, current) {
   return old.filter((t) => !now(t)).map((t) => String(t?.name));
 }
 
-/** Tokens with which other systems use the API: { id, name, hash, permissions or role, devices, groups, expiresAt, createdAt, createdBy, usedAt }. */
+/**
+ * Tokens with which other systems use the API: { id, name, hash, permissions or role, devices, groups, expiresAt, createdAt, createdBy, usedAt }.
+ * A token of a service account also has its id in `account`. Then that account decides everything, and the token itself may do nothing.
+ */
 export class Tokens {
-  constructor(store, auth) {
-    Object.assign(this, { store, auth });
+  constructor(store, auth, accounts) {
+    Object.assign(this, { store, auth, accounts });
     this.onFail = () => {}; // (token, ip, last): an attempt with an expired token, or an unknown one; `last` as in Auth
   }
 
@@ -31,20 +34,21 @@ export class Tokens {
     return this.store.data.tokens;
   }
 
-  view() {
-    return this.list.map(({ hash, ...t }) => ({ ...t, expired: expired(t) }));
+  /** Those of one service account, or without it those that stand on their own. */
+  view(account) {
+    return this.list.filter((t) => t.account === account).map(({ hash, ...t }) => ({ ...t, expired: expired(t) }));
   }
 
   /** The only moment that the token itself is known. `days` is how long it is valid; null is forever. */
-  create({ name, days, role, permissions, devices = [], groups = [] }, by) {
+  create({ name, days, role, permissions, devices = [], groups = [] }, by, account) {
     const clean = String(name ?? '').replace(/\s+/g, ' ').trim();
     if (!clean) throw new HttpError(400, 'The name cannot be empty');
     if (clean.length > 60) throw new HttpError(400, 'The name can be at most 60 characters');
-    if (this.list.some((t) => t.name.toLowerCase() === clean.toLowerCase())) throw new HttpError(409, 'This name already exists');
+    if (this.list.some((t) => t.account === account?.id && t.name.toLowerCase() === clean.toLowerCase())) throw new HttpError(409, 'This name already exists');
     if (days !== null && !(Number.isInteger(days) && days >= 1 && days <= 3650)) throw new HttpError(400, 'Choose how long the token is valid, from 1 to 3650 days');
     if (this.list.length >= MAX) throw new HttpError(409, 'There can be at most {max} API tokens', { params: { max: MAX } });
     // Only these fields: a token is never an administrator.
-    const access = this.auth.fields({ role, permissions, devices, groups });
+    const access = account ? { account: account.id, devices: [], groups: [] } : this.auth.fields({ role, permissions, devices, groups });
     const token = PREFIX + randomToken(32);
     const t = {
       id: randomToken(6), name: clean, hash: sha256(token), permissions: [], ...access,
@@ -63,29 +67,58 @@ export class Tokens {
     return t;
   }
 
+  /** What a token may do, in the form of a user. Looked up every time, so a change applies right away. Null if it does not work any more. */
+  identity(t) {
+    if (!t || expired(t)) return null;
+    const a = t.account ? this.accounts.list.find((x) => x.id === t.account) : t;
+    if (!a || (t.account && !a.enabled)) return null;
+    // A user name cannot have brackets, so in the log nobody can take a token for a user.
+    return {
+      id: t.account ? `account ${a.id}` : `token ${t.id}`, tokenId: t.id, username: `${a.name} (API)`, token: true, admin: false,
+      role: a.role, permissions: a.permissions, devices: a.devices, groups: a.groups, language: 'en',
+    };
+  }
+
+  byId(id) {
+    return this.identity(this.list.find((t) => t.id === id));
+  }
+
+  /** The name for the log, with that of the service account. */
+  nameOf(t) {
+    const a = t.account && this.accounts.list.find((x) => x.id === t.account);
+    return a ? `${a.name}: ${t.name}` : t.name;
+  }
+
   /**
    * The token of this request in the form of a user, or null if it has none. A proxy can add an Authorization header of its own, so only what
    * looks like our token counts. A wrong one is refused, also if there is a session as well.
    */
   user(req) {
-    const [, sent] = /^Bearer +(tablora_.*)$/i.exec(req.headers.authorization || '') || [];
+    const user = this.check(req.headers.authorization, req.ip);
+    if (user && !PATHS.test(req.path)) throw new HttpError(403, 'Not possible with an API token');
+    return user;
+  }
+
+  check(header, ip) {
+    const [, sent] = /^Bearer +(tablora_.*)$/i.exec(header || '') || [];
     if (!sent) return null;
-    const key = `token ${req.ip}`;
+    const key = `token ${ip}`;
     const last = this.auth.byAddress.hit(key);
     const hash = sha256(sent);
     let t = null;
     for (const x of this.list) if (safeEqual(x.hash, hash)) t = x; // always all of them, so the time tells nothing
     if (!t || expired(t)) {
-      this.onFail(t, req.ip, last);
+      this.onFail(t, ip, last);
       throw t ? new HttpError(401, 'This API token has expired') : new HttpError(401, 'Unknown API token');
     }
     this.auth.byAddress.clear(key);
-    if (!PATHS.test(req.path)) throw new HttpError(403, 'Not possible with an API token');
+    const user = this.identity(t);
+    // The token is right, so this is no attempt to guess one.
+    if (!user) throw new HttpError(403, 'This service account is switched off');
     if (Date.now() - (t.usedAt || 0) > 60_000) {
       t.usedAt = Date.now();
       this.store.save();
     }
-    // A user name cannot have brackets, so in the log nobody can take a token for a user.
-    return { id: `token ${t.id}`, username: `${t.name} (API)`, token: true, admin: false, role: t.role, permissions: t.permissions, devices: t.devices, groups: t.groups, language: 'en' };
+    return user;
   }
 }

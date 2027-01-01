@@ -54,9 +54,9 @@ One server in Docker, one app on the tablets, no cloud and no accounts elsewhere
 
 - **Workflows:** let something happen by itself, such as a message when the battery is almost empty or another profile at night.
 - **Areas:** start a workflow when a tablet enters or leaves a place, such as a building.
-- **Home Assistant:** every tablet appears by itself as a device, through MQTT.
+- **Home Assistant:** every tablet appears by itself as a device, with the Tablora integration or through MQTT.
 - **Users:** roles and permissions per tablet or group, passkeys, two-factor authentication and encrypted backups. Log in with OpenID Connect if you like, such as Entra ID or Keycloak.
-- **API tokens:** let other systems read and control tablets, with only the permissions that they need.
+- **Service accounts and API tokens:** let other systems read and control tablets, with only the permissions that they need. They cannot log in to the web UI.
 - **Several organizations on one server:** each with its own tablets, users, settings and backups.
 - **Two servers, if you like:** a second one follows the first and can take over, by hand or by itself.
 - **Languages:** English, Dutch, German, French and Spanish.
@@ -73,7 +73,7 @@ One server in Docker, one app on the tablets, no cloud and no accounts elsewhere
 - Tablets with Android 13 or newer (14 for the black screen) that you may **reset to factory settings**. Android only gives an app full control during setup.
 - To build the app: [Android Studio](https://developer.android.com/studio) and Windows with PowerShell. On Linux or macOS you can build
   with Gradle directly.
-- For Home Assistant: an MQTT broker, such as the Mosquitto add-on.
+- For Home Assistant: version 2026.3 or later for the integration, or an MQTT broker such as the Mosquitto add-on.
 
 ## Quick start
 
@@ -136,7 +136,7 @@ Android only accepts updates that are signed with the same key, so you create yo
 
 ```powershell
 .\scripts\create-key.ps1
-.\scripts\build.ps1 -VersionCode 1 -VersionName 0.9.7
+.\scripts\build.ps1 -VersionCode 1 -VersionName 0.9.8
 ```
 
 **Keep a copy of `android/release.jks` and `android/keystore.properties` somewhere safe, and never publish them.** Without this key you
@@ -150,7 +150,7 @@ Upload `dist/tablora.apk` in the web UI under **Updates & apps > Apps**. For eve
 cd android
 keytool -genkeypair -keystore release.jks -storetype PKCS12 -alias tablora -keyalg RSA -keysize 4096 -validity 10000
 printf 'storeFile=release.jks\nstorePassword=YOUR_PASSWORD\nkeyAlias=tablora\n' > keystore.properties
-ANDROID_HOME=~/Android/Sdk ./gradlew assembleRelease -PversionCode=1 -PversionName=0.9.7
+ANDROID_HOME=~/Android/Sdk ./gradlew assembleRelease -PversionCode=1 -PversionName=0.9.8
 ```
 
 The APK ends up in `app/build/outputs/apk/release/`. This route has not been tested yet.
@@ -169,8 +169,15 @@ checkbox for quotes around the network name.
 
 ## Home Assistant
 
-Turn on the connection in the setup or under **Settings > Home Assistant**, and test it there. You get battery, charging, wifi signal, screen on/off,
-brightness, volume, start page, kiosk mode, reload, restart, speak, message, motion, proximity, compliance and app updates.
+Every tablet becomes a device. There are two ways; use one of them:
+
+- **The Tablora integration (recommended):** no broker needed, and a **service account** decides what Home Assistant may do.
+  1. In Tablora, create a service account under **Users > Service accounts**, and a token for it.
+  2. In [HACS](https://hacs.xyz), add `https://github.com/Bassiie/Tablora` as a custom repository of the type *Integration*, download Tablora and restart Home Assistant.
+  3. Add the integration **Tablora** in Home Assistant, with the https address of the server and the token.
+- **MQTT:** turn it on in the setup or under **Settings > Home Assistant**, and test it there.
+
+The [guide](docs/guide.md#home-assistant) has all the steps, an example and help if it does not work. You get battery, charging, wifi signal, screen on/off, brightness, volume, start page, kiosk mode, reload, restart, speak, message, motion, proximity, compliance and app updates.
 
 ## Documentation
 
@@ -194,6 +201,7 @@ The [guide](docs/guide.md) covers every feature in detail, and also certificates
   [guide](docs/guide.md#encryption-and-passwords) tells what that does and does not cover.
 - If you fill in wifi details for a QR code, the password is readable in that code. The server keeps it until the code is used up,
   expired or withdrawn, so that administrators can open the QR code again.
+- For Home Assistant the integration with a service account is the safest: it has its own permissions, cannot log in to the web interface, and is in the log by name.
 - MQTT bypasses the user accounts: whoever can log in to the broker can control the tablets. So use a password there, and choose under
   **Settings > Home Assistant** what it may do.
 
@@ -217,8 +225,9 @@ Found a vulnerability? Please report it privately to the maintainer instead of o
 | Folder | Contents |
 |---|---|
 | `android/` | Kotlin app (Device Owner): kiosk, browser, remote control, files, updates |
-| `server/` | Node server with MQTT and SQLite as database |
+| `server/` | Node server with an API, MQTT and SQLite as database |
 | `server/web/` | Web UI, made with React and [Material UI](https://mui.com/material-ui/) and built with Vite |
+| `custom_components/` | Integration for Home Assistant; its tests are in `tests/integration/` |
 | `scripts/` | Create a key, build the app, set up a tablet over USB |
 
 ```
@@ -232,11 +241,22 @@ npm start      # https://localhost:8443, data in server/data
 The app has tests as well: `./gradlew :app:testDebugUnitTest :app:lintDebug` in `android/`. GitHub runs all of this for every pull request, and
 Dependabot proposes updates of the packages.
 
+The tests of the Home Assistant integration start a real server, so run `npm install` and `npm run build` in `server/` first. They need Linux, macOS or WSL, and Python 3.14:
+
+```
+python3 -m venv .venv
+.venv/bin/pip install -r tests/integration/requirements.txt
+.venv/bin/python -m pytest -c tests/integration/pyproject.toml --rootdir . tests/integration
+```
+
+GitHub also checks the integration with the tools of Home Assistant (hassfest) and HACS.
+
 To work on the web UI, keep the server running and start `npm run dev` in a second terminal. That page updates by itself after every change
 and passes requests on to the server; set `TABLORA_URL` if that is not `https://localhost:8443`.
 
-A tag such as `v0.9.0` on `main`, equal to the version in `server/package.json`, makes GitHub test, build and publish the image
+A tag such as `v0.9.0` on `main`, equal to the version in `server/package.json` and in `custom_components/tablora/manifest.json`, makes GitHub test, build and publish the image
 `ghcr.io/bassiie/tablora`. Changes on `develop` are tested and built, but not published.
+HACS only offers versions that have a release on GitHub, so also make a release of the tag.
 
 Texts of the web UI are in `server/public/i18n/`, with the English text as key; the tests check that no translation is missing. Texts of
 the app are in `android/app/src/main/res/values*/`.

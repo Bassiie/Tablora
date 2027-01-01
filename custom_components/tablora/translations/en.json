@@ -1,0 +1,115 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to Tablora",
+        "description": "Every tablet that the service account may see becomes a device.",
+        "data": {
+          "url": "Address",
+          "token": "Token"
+        },
+        "data_description": {
+          "url": "The https address of Tablora, for example https://192.168.1.10:8443",
+          "token": "Create a service account in Tablora under Users > Service accounts, and a token for it."
+        }
+      },
+      "reconfigure": {
+        "title": "Change the connection",
+        "description": "Fill in the address, and the token or a new one.",
+        "data": {
+          "url": "Address",
+          "token": "Token"
+        },
+        "data_description": {
+          "url": "The https address of Tablora, for example https://192.168.1.10:8443",
+          "token": "Create a service account in Tablora under Users > Service accounts, and a token for it."
+        }
+      },
+      "certificate": {
+        "title": "Is this your server?",
+        "description": "The server made its own certificate. Compare this fingerprint with the one in Tablora under **Settings > Address and certificate**:\n\n`{fingerprint}`\n\nOnly continue if they are exactly the same. Otherwise somebody may be reading along. The token has not been sent yet."
+      },
+      "reauth_confirm": {
+        "title": "The token does not work any more",
+        "description": "Create a new token for the service account on {url} and fill it in here.",
+        "data": {
+          "token": "Token"
+        }
+      }
+    },
+    "error": {
+      "invalid_url": "Fill in an address that starts with https://",
+      "invalid_auth": "This token is unknown, revoked or expired",
+      "cannot_connect": "The server cannot be reached or refuses. Is the service account switched on?",
+      "certificate_name": "The certificate is not for this address. Use the address from the settings of Tablora, or add this one there to the names in the certificate.",
+      "certificate_invalid": "The certificate is not valid. It may have expired.",
+      "too_old": "This version of Tablora is too old. Update the server first.",
+      "no_service_account": "This is a separate API token. Use a token of a service account."
+    },
+    "abort": {
+      "already_configured": "This service account is already in use",
+      "reauth_successful": "The connection was changed",
+      "reconfigure_successful": "The connection was changed"
+    }
+  },
+  "entity": {
+    "sensor": {
+      "battery_temperature": {
+        "name": "Battery temperature"
+      },
+      "wifi_signal": {
+        "name": "Wifi signal"
+      },
+      "ip": {
+        "name": "IP address"
+      }
+    },
+    "binary_sensor": {
+      "near": {
+        "name": "Proximity"
+      },
+      "problem": {
+        "name": "Not compliant"
+      }
+    },
+    "switch": {
+      "screen": {
+        "name": "Screen"
+      },
+      "kiosk": {
+        "name": "Kiosk mode"
+      }
+    },
+    "number": {
+      "brightness": {
+        "name": "Brightness"
+      },
+      "volume": {
+        "name": "Volume"
+      }
+    },
+    "button": {
+      "reload": {
+        "name": "Reload page"
+      }
+    },
+    "notify": {
+      "speak": {
+        "name": "Speak"
+      },
+      "message": {
+        "name": "Message"
+      }
+    },
+    "text": {
+      "url": {
+        "name": "Start page"
+      }
+    },
+    "update": {
+      "update": {
+        "name": "MDM app"
+      }
+    }
+  }
+}
