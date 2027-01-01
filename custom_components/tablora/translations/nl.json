@@ -1,0 +1,115 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Verbinden met Tablora",
+        "description": "Elke tablet die het serviceaccount mag zien, wordt een apparaat.",
+        "data": {
+          "url": "Adres",
+          "token": "Token"
+        },
+        "data_description": {
+          "url": "Het https-adres van Tablora, bijvoorbeeld https://192.168.1.10:8443",
+          "token": "Maak in Tablora een serviceaccount onder Gebruikers > Serviceaccounts, en daarvoor een token."
+        }
+      },
+      "reconfigure": {
+        "title": "Verbinding wijzigen",
+        "description": "Vul het adres in, en het token of een nieuw token.",
+        "data": {
+          "url": "Adres",
+          "token": "Token"
+        },
+        "data_description": {
+          "url": "Het https-adres van Tablora, bijvoorbeeld https://192.168.1.10:8443",
+          "token": "Maak in Tablora een serviceaccount onder Gebruikers > Serviceaccounts, en daarvoor een token."
+        }
+      },
+      "certificate": {
+        "title": "Is dit je server?",
+        "description": "De server heeft zelf een certificaat gemaakt. Vergelijk deze vingerafdruk met die in Tablora onder **Instellingen > Adres en certificaat**:\n\n`{fingerprint}`\n\nGa alleen verder als ze precies gelijk zijn. Anders leest er mogelijk iemand mee. Het token is nog niet verstuurd."
+      },
+      "reauth_confirm": {
+        "title": "Het token werkt niet meer",
+        "description": "Maak op {url} een nieuw token voor het serviceaccount en vul het hier in.",
+        "data": {
+          "token": "Token"
+        }
+      }
+    },
+    "error": {
+      "invalid_url": "Vul een adres in dat begint met https://",
+      "invalid_auth": "Dit token is onbekend, ingetrokken of verlopen",
+      "cannot_connect": "De server is niet bereikbaar of weigert. Staat het serviceaccount aan?",
+      "certificate_name": "Het certificaat is niet voor dit adres. Gebruik het adres uit de instellingen van Tablora, of voeg dit daar toe aan de namen in het certificaat.",
+      "certificate_invalid": "Het certificaat is niet geldig. Misschien is het verlopen.",
+      "too_old": "Deze versie van Tablora is te oud. Werk eerst de server bij.",
+      "no_service_account": "Dit is een los API-token. Gebruik een token van een serviceaccount."
+    },
+    "abort": {
+      "already_configured": "Dit serviceaccount is al in gebruik",
+      "reauth_successful": "De verbinding is gewijzigd",
+      "reconfigure_successful": "De verbinding is gewijzigd"
+    }
+  },
+  "entity": {
+    "sensor": {
+      "battery_temperature": {
+        "name": "Batterijtemperatuur"
+      },
+      "wifi_signal": {
+        "name": "Wifi-signaal"
+      },
+      "ip": {
+        "name": "IP-adres"
+      }
+    },
+    "binary_sensor": {
+      "near": {
+        "name": "Nabijheid"
+      },
+      "problem": {
+        "name": "Voldoet niet"
+      }
+    },
+    "switch": {
+      "screen": {
+        "name": "Scherm"
+      },
+      "kiosk": {
+        "name": "Kioskmodus"
+      }
+    },
+    "number": {
+      "brightness": {
+        "name": "Helderheid"
+      },
+      "volume": {
+        "name": "Volume"
+      }
+    },
+    "button": {
+      "reload": {
+        "name": "Pagina herladen"
+      }
+    },
+    "notify": {
+      "speak": {
+        "name": "Spreken"
+      },
+      "message": {
+        "name": "Bericht"
+      }
+    },
+    "text": {
+      "url": {
+        "name": "Startpagina"
+      }
+    },
+    "update": {
+      "update": {
+        "name": "MDM-app"
+      }
+    }
+  }
+}

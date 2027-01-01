@@ -54,7 +54,7 @@ One server in Docker, one app on the tablets, no cloud and no accounts elsewhere
 
 - **Workflows:** let something happen by itself, such as a message when the battery is almost empty or another profile at night.
 - **Areas:** start a workflow when a tablet enters or leaves a place, such as a building.
-- **Home Assistant:** every tablet appears by itself as a device, through MQTT.
+- **Home Assistant:** every tablet appears by itself as a device, with the Tablora integration or through MQTT.
 - **Users:** roles and permissions per tablet or group, passkeys, two-factor authentication and encrypted backups. Log in with OpenID Connect if you like, such as Entra ID or Keycloak.
 - **API tokens:** let other systems read and control tablets, with only the permissions that they need.
 - **Several organizations on one server:** each with its own tablets, users, settings and backups.
@@ -73,7 +73,7 @@ One server in Docker, one app on the tablets, no cloud and no accounts elsewhere
 - Tablets with Android 13 or newer (14 for the black screen) that you may **reset to factory settings**. Android only gives an app full control during setup.
 - To build the app: [Android Studio](https://developer.android.com/studio) and Windows with PowerShell. On Linux or macOS you can build
   with Gradle directly.
-- For Home Assistant: an MQTT broker, such as the Mosquitto add-on.
+- For Home Assistant: version 2026.3 or later for the integration, or an MQTT broker such as the Mosquitto add-on.
 
 ## Quick start
 
@@ -169,7 +169,8 @@ checkbox for quotes around the network name.
 
 ## Home Assistant
 
-Turn on the connection in the setup or under **Settings > Home Assistant**, and test it there. You get battery, charging, wifi signal, screen on/off,
+Install the integration with [HACS](https://hacs.xyz) (custom repository `https://github.com/Bassiie/Tablora`) and give it a token of a **service account**; the
+[guide](docs/guide.md#home-assistant) has the steps. Or use MQTT: turn it on in the setup or under **Settings > Home Assistant**, and test it there. You get battery, charging, wifi signal, screen on/off,
 brightness, volume, start page, kiosk mode, reload, restart, speak, message, motion, proximity, compliance and app updates.
 
 ## Documentation
@@ -194,6 +195,7 @@ The [guide](docs/guide.md) covers every feature in detail, and also certificates
   [guide](docs/guide.md#encryption-and-passwords) tells what that does and does not cover.
 - If you fill in wifi details for a QR code, the password is readable in that code. The server keeps it until the code is used up,
   expired or withdrawn, so that administrators can open the QR code again.
+- For Home Assistant the integration with a service account is the safest: it has its own permissions, cannot log in to the web interface, and is in the log by name.
 - MQTT bypasses the user accounts: whoever can log in to the broker can control the tablets. So use a password there, and choose under
   **Settings > Home Assistant** what it may do.
 
@@ -219,6 +221,7 @@ Found a vulnerability? Please report it privately to the maintainer instead of o
 | `android/` | Kotlin app (Device Owner): kiosk, browser, remote control, files, updates |
 | `server/` | Node server with MQTT and SQLite as database |
 | `server/web/` | Web UI, made with React and [Material UI](https://mui.com/material-ui/) and built with Vite |
+| `custom_components/` | Integration for Home Assistant; its tests are in `tests/integration/` |
 | `scripts/` | Create a key, build the app, set up a tablet over USB |
 
 ```

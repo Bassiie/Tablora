@@ -16,3 +16,4 @@ dist/
 backups/
 docker-compose.override.yml
 *.secret
+__pycache__/

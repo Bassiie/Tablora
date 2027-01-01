@@ -894,9 +894,50 @@ The fields in JSON:
   address. Redirects are not followed.
 - The token is not shown again after saving. The address is visible to administrators. Backups contain both, so encrypt them.
 
+## Home Assistant
+
+There are two ways to connect. Use one of them, or every tablet appears twice.
+
+| | Integration (recommended) | MQTT |
+|---|---|---|
+| Needs | The Tablora integration in Home Assistant | An MQTT broker |
+| Who can control the tablets | Only who has the token of the service account | Everybody who can log in to the broker and write these topics |
+| Permissions | Per service account: what, and which tablets | Per command, for all tablets |
+| In the log | The name of the service account | Mostly nothing |
+| Connection | Always https, with a checked certificate | Encrypted if you turn that on |
+
+**Setting up the integration:**
+
+1. In Tablora, open **Users > Service accounts** and create one, for example `Home Assistant`. Choose its tablets and permissions: *Control* for the screen, brightness, volume, reload,
+   restart, speak and message; *Change settings* for the start page and kiosk mode; *Apps* to update the MDM app. Without permissions Home Assistant can only view.
+2. Create a token on the page of the service account and copy it.
+3. In [HACS](https://hacs.xyz), choose **Custom repositories**, add `https://github.com/Bassiie/Tablora` as an **Integration**, and download Tablora. Without HACS, copy
+   `custom_components/tablora` to the folder `custom_components` of Home Assistant. Restart Home Assistant.
+4. Choose **Settings > Devices & services > Add integration > Tablora**, and fill in the https address of the server and the token.
+5. With the automatic certificate, Home Assistant shows a fingerprint. Compare it with the one in Tablora under **Settings > Address and certificate**. The token is only sent after
+   you confirm. From then on Home Assistant trusts only this certificate authority for Tablora.
+
+Good to know:
+
+- **Coming from MQTT:** turn off MQTT under **Settings > Home Assistant** first; that removes the old devices. The new entities can have other names, so check your automations and dashboards.
+- **Changes come in by themselves.** If the server is off, the tablets are unavailable until it is back. New tablets appear by themselves, and tablets that the account may no longer see disappear.
+- **Other permissions** apply right away. Entities for commands that are not allowed are not made.
+- **The token expires or is revoked:** Home Assistant asks for a new one. For another address or certificate, choose **Reconfigure** in the menu of the integration.
+- **The PIN never goes to Home Assistant** through the live updates. The token itself can read it through the API if the account may change settings.
+- **Speak and message** are `notify` entities: use the action `notify.send_message`. A message appears on top of everything.
+
+## Service accounts
+
+A service account is for another system and not for a person. It has no password, is not in the list of users, and cannot log in to the web interface. It only works through its tokens, on the API below.
+
+- **Permissions and tablets** belong to the account and can be changed later; that applies to all its tokens right away. It is never an administrator.
+- **Several tokens:** to replace one without interruption, create a new one, fill it in at the other system, and revoke the old one.
+- **Switching it off** refuses all its tokens, without losing its settings. Deleting it deletes the tokens too.
+- **After restoring a backup** an account that still exists stays as it is now. One that was deleted since comes back switched off and without tokens.
+
 ## API for other systems
 
-Another system, such as a script or a planning tool, can use Tablora with an **API token**. Administrators make them under **Users > API tokens**, with a name, permissions or a
+Another system, such as a script or a planning tool, can use Tablora with an **API token**. For a system that stays, a token of a [service account](#service-accounts) is the best choice. Administrators make separate tokens under **Users > API tokens**, with a name, permissions or a
 role, all tablets or only some tablets and groups, and how long it is valid. The token is shown once. The server only keeps a hash of it.
 
 - **What a token can do:** the same as a user with those permissions, on those tablets. Without permissions it can only view. Everything for administrators is refused, such as users,
@@ -905,7 +946,7 @@ role, all tablets or only some tablets and groups, and how long it is valid. The
 - **Log:** what a token does is there under its name, followed by `(API)`. The list shows when each token was last used.
 - **Wrong or expired tokens** are in the log. After 8 failures an address has to wait for 5 minutes, also with a right token, and you get an alert.
 - **Backup:** after restoring one, only tokens remain that are both in the backup and still valid on the server at that moment, as they are then. On a new server you have to make new ones.
-- **Use https,** and keep the token out of scripts that others can read. Live updates and the remote screen (websocket) do not work with a token, so ask again now and then.
+- **Use https,** and keep the token out of scripts that others can read. The remote screen does not work with a token.
 
 Send the token in the header `Authorization`. With the automatic certificate, download it under **Settings** and add `--cacert tablora-ca.crt`:
 
@@ -936,10 +977,14 @@ curl -H "$AUTH" "$URL/reports/tablets/csv?language=en" -o tablets.csv
 | | settings | `loadUrl` with `{"url":"..."}`, `unlock` with `{"minutes":10}`, `relock` |
 | | usage | `usage`: asks for the usage of apps, see `GET /devices/<id>/usage` |
 | | apps | `apps.open` and `apps.uninstall` with `{"package":"com.example.app"}` |
-| `PATCH /devices/<id>` | settings | `{"name":"..."}` or `{"profileIds":[...]}`. Only profiles that are already on a tablet of this token. |
+| `PATCH /devices/<id>` | settings | `{"name":"..."}`, `{"config":{"kiosk":true,"url":"..."}}` or `{"profileIds":[...]}`. Only profiles that are already on a tablet of this token. |
 | `GET /reports/<report>` | none, or apps | `tablets`, `availability`, `compliance` or `apps`; add `/csv` for a file. With `days`, `group` and `tablets` you choose what is in it. |
+| `GET /about` | none | `version`, and in `token` the `name` and `permissions` of this token |
 | `GET /overview` | none | `profiles` and `groups` with their `id` and `name`, for the requests above. The rest can change. |
 
+- **Live updates:** open a websocket to `/api/events` with the same header. The first message is `{"type":"devices","devices":[...]}` with all tablets that the token may see. After that come
+  `{"type":"device","device":{...}}` for every change and `{"type":"removed","id":"..."}`. It only sends; commands go through the requests above. If permissions change or the token ends, the
+  connection closes with code 4003: connect again for a new list. There can be 10 connections per service account.
 - **Groups** cannot be changed with a token, because they decide who gets access. Put a profile on the tablet, or use a [group with rules](#groups-that-fill-themselves).
 - **Errors** have a status such as 401 (token), 403 (permission), 404 (unknown tablet, or not for this token), 409 (tablet is offline, for example) or 429 (too many attempts), and
   JSON with the reason in `error`.
