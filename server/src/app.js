@@ -10,6 +10,7 @@ import { WebSocketServer } from 'ws';
 import { Store, randomToken } from './store.js';
 import { Auth, Limiter, NO_INVITE, PERMISSIONS, permissionsOf } from './auth.js';
 import { AGENT_PACKAGE, Devices } from './devices.js';
+import { writer } from './disk.js';
 import { Enrollments } from './enrollment.js';
 import { Invitations } from './invitations.js';
 import { Notices } from './notices.js';
@@ -997,7 +998,7 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
   async function receiveBackup(req, dir, use) {
     const file = backups.uploadPath(dir);
     try {
-      await pipeline(req, measured(req, 2), fs.createWriteStream(file, { mode: 0o600 }));
+      await pipeline(req, measured(req, 2), await writer(file, 0o600));
       await use(file, headerText(req, 'x-passphrase'));
     } finally {
       fs.rmSync(file, { force: true });
@@ -1463,7 +1464,7 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
         size += chunk.length;
         yield chunk;
       }
-    }, fs.createWriteStream(file));
+    }, await writer(file));
     return { size, sha256: hash.digest('hex') };
   };
   /** Stores an app. `write` puts it in a file and returns its size and hash; `check` can refuse it, or return false to do nothing with it. */

@@ -1,8 +1,8 @@
 import crypto from 'node:crypto';
-import fs from 'node:fs';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { AGENT_PACKAGE } from './devices.js';
+import { writer } from './disk.js';
 import { HttpError } from './errors.js';
 import { PRIVATE } from './outbound.js';
 import { randomToken } from './store.js';
@@ -353,7 +353,7 @@ export class AppSources {
       let sha256;
       const room = this.disk?.meter();
       const self = this;
-      await pipeline(Readable.from((async function* () { sha256 = yield* self.exact(body, what, room); })()), fs.createWriteStream(file));
+      await pipeline(Readable.from((async function* () { sha256 = yield* self.exact(body, what, room); })()), await writer(file));
       return { size: what.size, sha256 };
     }, (r) => {
       if (!this.list.includes(s)) throw new HttpError(404, 'Source not found');

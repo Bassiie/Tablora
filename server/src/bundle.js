@@ -5,6 +5,7 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import yauzl from 'yauzl';
 import { readApk } from './apk.js';
+import { writer } from './disk.js';
 import { HttpError } from './errors.js';
 
 const MAX_ENTRIES = 5000;
@@ -70,6 +71,7 @@ export function chooseVariant(toc, sdk = SDK) {
 async function extract(zip, entry, target, room) {
   const hash = crypto.createHash('sha256');
   let crc = 0;
+  const out = await writer(target); // before the source, which can fail as soon as it is open
   await pipeline(await zip.openReadStreamPromise(entry), async function* (src) {
     for await (const chunk of src) {
       room(chunk.length);
@@ -77,7 +79,7 @@ async function extract(zip, entry, target, room) {
       crc = zlib.crc32(chunk, crc);
       yield chunk;
     }
-  }, fs.createWriteStream(target));
+  }, out);
   if (crc !== entry.crc32) throw new Error('crc');
   return { size: entry.uncompressedSize, sha256: hash.digest('hex') };
 }
@@ -158,7 +160,7 @@ export async function readRelease(file, tmp, room = () => {}) {
     const ordered = [base, ...parts.filter((p) => p !== base)];
     const joined = temp();
     room(total);
-    await pipeline(Readable.from((async function* () { for (const p of ordered) yield* fs.createReadStream(p.path); })()), fs.createWriteStream(joined));
+    await pipeline(Readable.from((async function* () { for (const p of ordered) yield* fs.createReadStream(p.path); })()), await writer(joined));
     fs.renameSync(joined, file);
     let offset = 0;
     const { sha256, ...rest } = release;
