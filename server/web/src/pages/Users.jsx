@@ -14,7 +14,7 @@ const MANAGE = msg('Managing tablets, profiles and groups only works with access
 
 export const rights = (list) => (list.length ? sortBy(list.map((p) => t(SHORT[p])), (x) => x).join(', ') : t('View only'));
 /** `api`: for another system, which cannot manage tablets, profiles and groups. */
-export const Permissions = ({ all, chosen, api: system }) => <FormGroup>{byLabel(Object.entries(all).filter(([k]) => !system || k !== 'manage').map(([k, l]) => [k, t(l)])).map(([k, l]) => <Check key={k} name="perm" value={k} label={l} defaultChecked={chosen.includes(k)} />)}</FormGroup>;
+export const Permissions = ({ all, chosen, api: system, name = 'perm' }) => <FormGroup>{byLabel(Object.entries(all).filter(([k]) => !system || k !== 'manage').map(([k, l]) => [k, t(l)])).map(([k, l]) => <Check key={k} name={name} value={k} label={l} defaultChecked={chosen.includes(k)} />)}</FormGroup>;
 
 function RoleForm({ r }) {
   const db = useDb();
@@ -73,18 +73,36 @@ function Invitation({ u, onMade }) {
   );
 }
 
+/** What a user may do in another organization: always with all its tablets, because this server does not show what is in it. */
+function Access({ o, access }) {
+  const db = useDb();
+  const [kind, setKind] = useState(!access ? 'none' : access.admin ? 'admin' : 'some');
+  return (
+    <Box sx={{ mt: 1 }}>
+      <Field label={o.name} name={`access-${o.id}`} value={kind} onChange={(e) => setKind(e.target.value)} options={[['none', t('No access')], ['admin', t('Administrator')], ['some', t('Own permissions, for all tablets')]]} />
+      {kind === 'some' && <Permissions all={db.permissions} chosen={access?.permissions || ['manage', 'control']} name={`perm-${o.id}`} />}
+    </Box>
+  );
+}
+const accessOf = (db, f) => Object.fromEntries(db.others.map(({ id }) => {
+  const kind = f.get(`access-${id}`);
+  return [id, kind === 'none' ? null : { admin: kind === 'admin', permissions: kind === 'some' ? f.getAll(`perm-${id}`) : [] }];
+}));
+
 function UserForm({ u, onMade }) {
   const db = useDb();
   const ways = [...(db.inviting.mail ? [['mail', t('The user chooses one, through an invitation by e-mail')]] : []), ['link', t('The user chooses one, through a link that you pass on')], ['password', t('I choose one now')]];
   const [how, setHow] = useState(u ? 'password' : ways[0][0]);
   const v = u || { admin: false, permissions: ['control'], devices: 'all', groups: [] };
   const [admin, setAdmin] = useState(v.admin);
+  const [server, setServer] = useState(!!v.server);
   const [all, setAll] = useState(v.devices === 'all');
   const [role, setRole] = useState(v.role || '');
   const save = async (f) => {
     const made = await api(u ? 'PATCH' : 'POST', u ? `users/${u.id}` : 'users', {
       email: f.get('email'), ...(how !== 'password' && { invite: how }),
       admin, ...(role ? { role } : { role: null, permissions: f.getAll('perm') }), devices: all ? 'all' : f.getAll('dev'), groups: all ? [] : f.getAll('group'),
+      ...(db.me.server && { server: admin && server, organizations: accessOf(db, f) }),
       ...(f.get('password') && { password: f.get('password') }), ...(f.get('reset2fa') && { reset2fa: true }), ...(f.get('unlink') && { unlink: true }), ...(!u && { username: f.get('username') }),
     });
     if (made.invitation) onMade(made);
@@ -107,6 +125,7 @@ function UserForm({ u, onMade }) {
             {u?.provider && <Check name="unlink" label={t('Remove the link with {account} at the provider', { account: u.provider })} />}
             {(u?.twofa || u?.passkeys.length > 0) && <Check name="reset2fa" label={t('Turn off two-factor authentication and remove the passkeys (phone lost)')} />}
             <Check label={t('Administrator: may do everything, including users, profiles and new tablets')} checked={admin} onChange={(e) => setAdmin(e.target.checked)} />
+            {db.me.server && admin && <Check label={t('Manages the server: settings, backups, other organizations and who has access to them')} checked={server} onChange={(e) => setServer(e.target.checked)} />}
             <FormControl component="fieldset" sx={hide(admin)}>
               <FormLabel component="legend">{t('Permissions')}</FormLabel>
               {db.roles.length > 0 && <Field label={t('Role')} value={role} onChange={(e) => setRole(e.target.value)} options={[['', t('Own permissions')], ...byName(db.roles).map((r) => [r.id, `${r.name} (${rights(r.permissions)})`])]} sx={{ my: 1 }} />}
@@ -126,6 +145,13 @@ function UserForm({ u, onMade }) {
               )}
               <FormGroup sx={hide(all)}>{db.devices.map((d) => <Check key={d.id} name="dev" value={d.id} label={d.name} defaultChecked={v.devices !== 'all' && v.devices.includes(d.id)} />)}</FormGroup>
             </FormControl>
+            {db.me.server && db.others.length > 0 && (
+              <FormControl component="fieldset">
+                <FormLabel component="legend">{t('Other organizations')}</FormLabel>
+                <Dim small>{t('With the same account. The log of the organization shows that you gave access.')}</Dim>
+                {byName(db.others).map((o) => <Access key={o.id} o={o} access={u?.organizations?.[o.id]} />)}
+              </FormControl>
+            )}
             <Row><Submit busy={busy}>{t('Save')}</Submit><Button href="#/users">{t('Cancel')}</Button></Row>
           </Page>
         )}
@@ -140,8 +166,10 @@ export function Users() {
   const [made, setMade] = useState(null); // only here, until the page is left
   const u = db.users.find((x) => x.id === sel);
   const role = (id) => db.roles.find((r) => r.id === id);
-  if (sel && (u || sel === 'new')) return <Page><UserForm key={sel} u={u} onMade={setMade} />{u && u.invited !== undefined && <Invitation u={u} onMade={setMade} />}</Page>;
-  const may = (x) => (x.admin ? t('Everything') : x.role ? `${role(x.role)?.name}: ${rights(x.permissions)}` : rights(x.permissions));
+  // Somebody who manages the server, or works in other organizations, is only for who manages the server.
+  const guarded = (x) => !db.organization && !db.me.server && (x.server || x.organizations);
+  if (sel && (sel === 'new' || (u && !guarded(u)))) return <Page><UserForm key={sel} u={u} onMade={setMade} />{u && u.invited !== undefined && <Invitation u={u} onMade={setMade} />}</Page>;
+  const may = (x) => (x.server ? t('Everything, and the server') : x.admin ? t('Everything') : x.role ? `${role(x.role)?.name}: ${rights(x.permissions)}` : rights(x.permissions));
   const tablets = (x) => (x.admin || x.devices === 'all' ? t('All') : [x.groups?.length && t('Groups: {names}', { names: groupNames(db, x.groups) }), ...db.devices.filter((d) => x.devices.includes(d.id)).map((d) => d.name)].filter(Boolean).join(', ') || t('None'));
   return (
     <Page>
@@ -150,10 +178,16 @@ export function Users() {
       <Section>
         <DataTable head={[t('Name'), t('Permissions'), t('Tablets'), '']} rows={sortBy(db.users, (x) => x.username).map((x) => ({
           key: x.id,
-          cells: [<><Link href={`#/users/${x.id}`}>{x.username}</Link>{x.email && <Dim small>{x.email}</Dim>}{x.invited !== undefined && <Dim small>{x.invited > Date.now() ? t('Invited') : t('Cannot log in yet: no open invitation')}</Dim>}</>, may(x), tablets(x),
-            x.id !== db.me.id && <IconAction icon={Delete} danger label={t('Delete')} confirm={t('Delete this user?')} onRun={async () => { await api('DELETE', `users/${x.id}`); await reload(); }} />],
+          cells: [<>{guarded(x) ? x.username : <Link href={`#/users/${x.id}`}>{x.username}</Link>}{x.email && <Dim small>{x.email}</Dim>}{x.invited !== undefined && <Dim small>{x.invited > Date.now() ? t('Invited') : t('Cannot log in yet: no open invitation')}</Dim>}{x.organizations && db.others && <Dim small>{t('Also in: {names}', { names: byName(db.others.filter((o) => x.organizations[o.id])).map((o) => o.name).join(', ') })}</Dim>}</>, may(x), tablets(x),
+            x.id !== db.me.id && !guarded(x) && <IconAction icon={Delete} danger label={t('Delete')} confirm={t('Delete this user?')} onRun={async () => { await api('DELETE', `users/${x.id}`); await reload(); }} />],
         }))} />
       </Section>
+      {db.central?.length > 0 && (
+        <Section title={t('Users of the server')}>
+          <Dim>{t('The administrators of the server gave these users access to this organization. Only they can change that.')}</Dim>
+          <DataTable head={[t('Name'), t('Permissions')]} rows={sortBy(db.central, (x) => x.username).map((x) => ({ key: x.id, cells: [x.username, may(x)] }))} />
+        </Section>
+      )}
     </Page>
   );
 }

@@ -150,12 +150,29 @@ export class Auth {
   /** `password` creates the account "admin" right away and skips the setup page; meant for tests. */
   async init(password) {
     this.dummy = `${STRONG}${randomToken(16)}:${randomToken(32)}`; // for a user who does not exist; no password fits it
+    this.claimServer();
     await this.applyReset();
     // Only in the log of the server: whoever can read that may set it up.
     if (this.needsSetup) this.setupCode = newSetupCode();
     if (this.users.length || !password) return;
     this.users.push({ id: randomToken(9), username: 'admin', password: await hash(password), admin: true, permissions: [], devices: 'all' });
+    this.claimServer();
     this.store.flush();
+  }
+
+  /**
+   * Managing the server itself, with its settings, backups and other organizations: administrators of the main organization with `server`.
+   * They can reach every account, so others cannot give this to themselves.
+   */
+  isServer(user) {
+    return !this.organization && !!user.admin && !!user.server;
+  }
+
+  /** Until 0.9.8 every administrator managed the server. Nobody having the right only happens with data from then; they all keep it. */
+  claimServer() {
+    if (this.organization || this.users.some((u) => this.isServer(u))) return;
+    for (const u of this.users) if (u.admin) u.server = true;
+    this.store.save();
   }
 
   /** Written by reset.js, for people who cannot log in any more. */
@@ -165,7 +182,7 @@ export class Auth {
     const { username, password } = JSON.parse(fs.readFileSync(file, 'utf8'));
     const user = this.users.find((u) => u.username === username);
     if (user) {
-      Object.assign(user, { password, admin: true });
+      Object.assign(user, { password, admin: true, ...(!this.organization && { server: true }) });
       delete user.invite;
       delete user.totp; // also the way back when the phone is lost
       delete user.passkeys;
@@ -210,7 +227,7 @@ export class Auth {
 
   /** The first administrator, created on the setup page. */
   first({ username, password }) {
-    return this.once(() => this.create({ username, password, admin: true, devices: 'all' }));
+    return this.once(() => this.create({ username, password, admin: true, devices: 'all', server: true }));
   }
 
   view({ password, totp, passkeys = [], oidc, invite, ...u }) {
@@ -279,9 +296,14 @@ export class Auth {
     return { sid, user, maxAge };
   }
 
+  /** A session of a user of this organization, or of a user of the server who may work here; see Central. */
+  sessionOf(sid) {
+    return this.sessions.get(sid) || this.organization?.central.session(sid);
+  }
+
   /** From where a session is used, for the list on the page of the user. */
   seen(sid, ip, agent) {
-    const s = this.sessions.get(sid);
+    const s = this.sessionOf(sid);
     if (s) Object.assign(s, { seenAt: Date.now(), ip, agent: String(agent || '').slice(0, 300) });
   }
 
@@ -298,7 +320,7 @@ export class Auth {
 
   /** Whether the user logged in or proved to be there a short while ago. A session alone can be in the hands of somebody else. */
   recent(sid) {
-    return Date.now() - (this.sessions.get(sid)?.provenAt || 0) < RECENT_MS;
+    return Date.now() - (this.sessionOf(sid)?.provenAt || 0) < RECENT_MS;
   }
 
   /** `secret` is the password or, with two-factor authentication, a code. A `passkey` works as well. */
@@ -375,7 +397,7 @@ export class Auth {
   /** Looks up the user every time, so changed permissions apply right away. */
   user(sid) {
     const s = sid && this.sessions.get(sid);
-    if (!s) return null;
+    if (!s) return (sid && this.organization?.central.user(sid)) || null;
     if (s.exp < Date.now()) {
       this.sessions.delete(sid);
       return null;
@@ -436,8 +458,12 @@ export class Auth {
     return r;
   }
 
-  fields({ admin, role, permissions, devices, groups }) {
+  fields({ admin, role, permissions, devices, groups, server }) {
     const out = {};
+    if (server !== undefined && !this.organization) {
+      if (typeof server !== 'boolean') throw new HttpError(400, 'Invalid role');
+      out.server = server || undefined;
+    }
     if (admin !== undefined) {
       if (typeof admin !== 'boolean') throw new HttpError(400, 'Invalid role');
       out.admin = admin;
@@ -465,6 +491,10 @@ export class Auth {
     if (!user.admin && user.devices !== 'all' && granted.includes('manage')) throw new HttpError(400, 'Managing tablets needs access to all tablets');
   }
 
+  checkServer(user) {
+    if (user.server && !user.admin) throw new HttpError(400, 'Only an administrator can manage the server');
+  }
+
   /** The address for an invitation; '' takes it away. `required` is a setting of the administrators. */
   email(value, old, required) {
     const email = String(value ?? old?.email ?? '').trim();
@@ -474,12 +504,14 @@ export class Auth {
     return email || undefined;
   }
 
-  /** With `invited` the user gets no password yet; see Invitations. */
-  async create(body, { invited = false, emailRequired = false } = {}) {
+  /** With `invited` the user gets no password yet; see Invitations. `central` checks and returns the access to other organizations; see Central. */
+  async create(body, { invited = false, emailRequired = false, central } = {}) {
     const username = String(body.username || '').trim().toLowerCase();
     if (!/^[a-z0-9._-]{2,40}$/.test(username)) throw new HttpError(400, 'User name: 2 to 40 letters, digits, dots or dashes');
     const user = { id: randomToken(9), username, admin: false, permissions: [], devices: [], groups: [], ...this.fields(body), email: this.email(body.email, null, emailRequired), ...(!invited && { password: await this.newPassword(body.password) }) };
+    Object.assign(user, central?.(user));
     this.checkManager(user);
+    this.checkServer(user);
     if (this.users.some((u) => u.username === username)) throw new HttpError(409, 'This user name already exists');
     this.users.push(user);
     this.store.flush();
@@ -495,14 +527,24 @@ export class Auth {
   guardLastAdmin(user) {
     // Somebody who was invited but has no password yet cannot log in.
     if (user.admin && !this.users.some((u) => u !== user && u.admin && u.password)) throw new HttpError(409, 'At least one administrator must remain');
+    this.guardLastServer(user);
   }
 
-  async update(id, body, { emailRequired = false } = {}) {
-    const user = this.get(id);
-    const patch = { ...this.fields(body), email: this.email(body.email, user, emailRequired) };
+  guardLastServer(user) {
+    if (this.isServer(user) && !this.users.some((u) => u !== user && this.isServer(u) && u.password)) throw new HttpError(409, 'At least one user must be able to manage the server');
+  }
+
+  async update(id, body, { emailRequired = false, central } = {}) {
+    this.get(id);
     const password = body.password ? await this.newPassword(body.password) : null;
+    // Nothing may wait from here on: what is checked has to be what is changed.
+    const user = this.get(id);
+    const patch = { ...this.fields(body), email: this.email(body.email, user, emailRequired), ...central?.(user) };
+    if (patch.admin === false && !patch.server) patch.server = undefined;
+    this.checkServer({ ...user, ...patch });
     this.checkManager({ ...user, ...patch });
     if (patch.admin === false) this.guardLastAdmin(user);
+    else if ('server' in patch && !patch.server) this.guardLastServer(user);
     // Administrators must be able to log in when the provider does not work.
     if (patch.admin && !user.password && !password && !user.invite) throw new HttpError(409, 'Give this user a password first. Administrators have to be able to log in without the provider');
     if (body.unlink === true) this.unlink(user, null, password || user.password);

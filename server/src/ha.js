@@ -503,7 +503,7 @@ export class Ha {
     };
   }
 
-  /** Checks an administrator of the main organization with the users from the active server. */
+  /** Checks somebody who manages the server with the users from the active server. */
   async authenticate(ip, { user, password, code }) {
     let data;
     try {
@@ -518,6 +518,8 @@ export class Ha {
     this.login.store.data = data;
     const { user: found } = await this.login.login(ip, user, password, code);
     if (!found.admin) throw new HttpError(403, 'Only administrators can do this');
+    // With data from before 0.9.9 nobody has this right yet; see claimServer.
+    if (!found.server && data.users.some((u) => u.admin && u.server)) throw new HttpError(403, 'Only for users who manage the server');
     return found.username;
   }
 }

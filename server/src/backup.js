@@ -13,6 +13,7 @@ import { keepWorkflows } from './workflows.js';
 import { keepAreas } from './areas.js';
 import { keepAccounts } from './accounts.js';
 import { keepTokens } from './tokens.js';
+import { keepAccess } from './central.js';
 import { dropInvites } from './invitations.js';
 import { Settings } from './settings.js';
 import { HttpError } from './errors.js';
@@ -253,7 +254,8 @@ export class Backups {
       if (measured && !(ordinary(path.join(this.tmp, measured), this.organization && MAX_DB) && intact(path.join(this.tmp, measured)))) throw new Error('database');
       if (this.organization && !names.has(DB_FILE) && fs.statSync(path.join(this.tmp, 'db.json')).size > MAX_CONFIG) throw new Error('size');
       const db = names.has(DB_FILE) ? readBackup(path.join(this.tmp, DB_FILE), this.database.vault, this.organization && MAX_CONFIG) : JSON.parse(fs.readFileSync(path.join(this.tmp, 'db.json'), 'utf8'));
-      if (!db.devices || !Array.isArray(db.releases) || !Array.isArray(db.profiles) || !db.profiles.length || !db.users?.some((u) => u.admin && u.password)) throw new Error('content');
+      // An organization can do without users of its own; see Central.
+      if (!db.devices || !Array.isArray(db.releases) || !Array.isArray(db.profiles) || !db.profiles.length || !(db.users?.some((u) => u.admin && u.password) || (this.organization && Array.isArray(db.users) && !db.users.length))) throw new Error('content');
       if (!db.releases.every((r) => names.has(`apks/${r.id}.apk`))) throw new Error('missing apk');
       if (!(db.files || []).every((f) => names.has(`files/${f.id}`))) throw new Error('missing file');
       return { db, names, measured };
@@ -289,6 +291,7 @@ export class Backups {
         keepAreas(db, this.store.data);
         keepAccounts(db, this.store.data);
         dropInvites(db);
+        if (!this.organization) keepAccess(db, this.store.data);
         const revoked = keepTokens(db, this.store.data);
         this.store.replace(db);
         // Backups from before 0.9 have no measurements; then the current ones stay.

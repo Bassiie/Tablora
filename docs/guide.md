@@ -74,7 +74,7 @@ forged afterwards, so recording them now is of no use.
 One server can manage tablets for several organizations, such as customers or schools, that see nothing of each other. The server as it is now is the main organization. As long
 as you do not add another one, nothing changes.
 
-**Adding one.** Go to **Settings > Organizations > New organization**. Only administrators of the main organization see this page. Fill in a name and a short name, such as `north`. You
+**Adding one.** Go to **Settings > Organizations > New organization**. Only users who [manage the server](#managing-the-server) see this page. Fill in a name and a short name, such as `north`. You
 get a link for the first administrator of that organization, which works once and for a week. If it gets lost, make a new one there. The link does not only work from your
 own network, unlike the first setup of the server, because whoever gets it is often somewhere else.
 
@@ -98,8 +98,14 @@ certificate, but cannot change anything about it.
 On the same MQTT broker, another organization uses topics that start with `tablora-<id>/` instead of `tablora/`. Give each its own user on the broker with only those topics, because
 the broker decides who may read what. The topics for discovery by Home Assistant (`homeassistant/`) are shared.
 
-**What the main administrators see:** the number of tablets and users, the storage in use and when the last backup was made. There is no button to log in with another organization.
+**What the administrators of the server see:** the number of tablets and users, the storage in use and when the last backup was made. They can give themselves access, and then the log of the organization shows that.
 But whoever manages the computer itself can always reach everything on it, so an organization has to trust you. The log of an organization shows when it was suspended or opened.
+
+**One account for several organizations.** A user of the main organization can also work in others, with the same password, passkeys and two-factor authentication. Open the user under
+**Users** and choose per organization: no access, administrator, or separate permissions. Those always count for all tablets of that organization, because the server does not show you what is
+in it. For somebody who takes care of the tablets everywhere, choose *Manage tablets, profiles and groups*. The log of the organization shows who gave, changed or took away access, and its
+administrators see these users at the bottom of their own page **Users**, with `(server)` behind the name. An organization can do without users of its own. Access that you took away does not
+come back with an older backup.
 
 **Suspending** closes an organization completely, and nothing is deleted. Nobody can log in, tablets lose their connection and keep their last settings. **Removing** deletes everything
 after you type the name. A last backup is made first, unless you turn that off. That is needed if the organization never chose a passphrase, or if its database is damaged.
@@ -112,6 +118,12 @@ main organization does **not** contain the others, and restoring it leaves the o
    if the address and the certificate are the same, and the certificate is in the backup of the main organization.
 
 A backup cannot be restored in an organization if another one on the same server has a tablet that is in it. Delete the tablet there first.
+
+### Managing the server
+
+The settings and backups of the main organization are also those of the server, and whoever has them can reach every account. So that is a right of its own: **Manages the server**, for
+administrators of the main organization. Without it an administrator there manages the tablets and ordinary users, but not the settings, backups, other organizations, or the accounts of users
+who have more access. Administrators from before version 0.9.9 keep this right; take it away from who does not need it. At least one user always has it.
 
 **Forgot the password** of an organization: `docker compose exec tablora node src/reset.js --organization north`, then restart.
 
@@ -165,7 +177,7 @@ server fails suddenly, you lose what was changed in the last moment, normally le
 
 **Taking over by hand**
 
-- Open the page of the standby server, log in as an administrator of the main organization and choose **Take over**. Somebody who can only log in through a provider or with a passkey uses the command.
+- Open the page of the standby server, log in as somebody who [manages the server](#managing-the-server) and choose **Take over**. Somebody who can only log in through a provider or with a passkey uses the command.
 - Or on that server: `docker compose exec tablora node src/takeover.js`. With `--status` it only shows how it is doing.
 
 If the active server can be reached, it hands over the last changes and stops. Nothing is lost, and it becomes the standby server. That is also the way for maintenance. If it cannot be reached, first make sure that

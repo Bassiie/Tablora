@@ -5,6 +5,7 @@ import path from 'node:path';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { Limiter } from './auth.js';
 import { Backups } from './backup.js';
+import { Central } from './central.js';
 import { DB_FILE, deviceIds } from './database.js';
 import { Disk } from './disk.js';
 import { HttpError } from './errors.js';
@@ -21,7 +22,8 @@ const hostname = (url) => (url ? new URL(url).hostname : '');
 /**
  * Several organizations on one server. Each has everything of its own, as if it were a separate server: a folder with a database, users, tablets,
  * settings and backups, and the objects that createOrganization makes from those. They only share the process, the ports and what SERVER in settings.js names.
- * The main organization is the installation as it always was; its administrators manage the others, but do not see what is in them.
+ * The main organization is the installation as it always was. Its users who manage the server manage the others as well, but do not see what is in them.
+ * Users of the main organization can get access to others; see Central.
  *
  * The list is in the database of the main organization:
  * { id, name, code (typed when logging in), host (own name of the server, or empty), quota (GB or null), local, suspended, createdAt, createdBy, invite }.
@@ -33,6 +35,7 @@ export class Organizations {
     this.running = new Map(); // id -> objects of createOrganization
     this.errors = new Map(); // id -> why it could not start
     this.attempts = new Limiter(60, 5);
+    this.central = new Central(this);
     this.context = new AsyncLocalStorage(); // the id of the organization that the code runs for
     this.line = Promise.resolve();
   }
@@ -112,6 +115,7 @@ export class Organizations {
         return { httpsUrl: moved(httpsUrl), httpUrl: moved(httpUrl), names: [], trustProxy, proxies, httpsOnly };
       },
       tls: main.tls,
+      central: this.central.about(id),
       attempt: (...args) => this.attempt(...args),
       invited(code) {
         const { invite } = record();
@@ -271,6 +275,7 @@ export class Organizations {
       if (fs.existsSync(this.folder(id))) await patient(() => fs.renameSync(this.folder(id), gone));
       this.main.store.data.organizations = this.list.filter((x) => x !== r);
       this.errors.delete(id);
+      this.central.forget(id);
       this.main.store.flush();
       this.erase(gone);
       if (r.host) await this.main.applySettings();
@@ -306,10 +311,15 @@ export class Organizations {
       return {
         ...r, state: app ? 'running' : r.suspended ? 'suspended' : 'failed', error: this.errors.get(r.id) || null,
         tablets: app ? Object.keys(app.store.data.devices).length : this.stored(r.id).length, online: app ? app.devices.conns.size : 0,
-        users: app ? app.auth.users.length : null, waiting: !!app?.auth.needsSetup, inviteUntil: app?.auth.needsSetup && invite ? invite.until : null,
+        users: app ? app.auth.users.length : null, waiting: !!app?.auth.needsSetup, inviteUntil: app?.auth.needsSetup && invite ? invite.until : null, ...this.central.count(r.id),
         used: this.disk(r.id).used(), backupAt: app?.backups.status.okAt || null,
       };
     });
+  }
+
+  /** Closes the screens of users of the server, in every organization; see `kick` in app.js. */
+  kick(match) {
+    for (const app of this.running.values()) app.kickCentral(match);
   }
 
   /** Names for the certificate of the server. */

@@ -121,7 +121,7 @@ test('invitation: ends when it is replaced, withdrawn, expired, or when the user
 
 test('invitation: an administrator without a password is not the one that must remain', async (t) => {
   const s = await start(t);
-  const { body } = await s.api('POST', 'users', { username: 'boss', invite: 'link', admin: true });
+  const { body } = await s.api('POST', 'users', { username: 'boss', invite: 'link', admin: true, server: true });
   const me = s.auth.users.find((u) => u.username === 'admin');
   assert.equal((await s.api('PATCH', `users/${me.id}`, { admin: false })).status, 409);
   assert.equal((await s.api('PATCH', `users/${body.id}`, { admin: true, email: '' })).status, 200);
