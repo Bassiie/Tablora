@@ -110,6 +110,67 @@ test('one account works in the organizations it was given, with the rights of ea
   assert.equal((await change({ nothing: MANAGER })).status, 404);
 });
 
+const audit = (o, action) => o.app.store.log({ limit: 50 }).filter((x) => x.action === action && x.target === 'anna (server)').length;
+const GAVE = 'Gave a user of the server access', TOOK = 'Took away the access of a user of the server', CHANGED = 'Changed the access of a user of the server';
+
+test('access to all organizations, also those that come later, with exceptions', async (t) => {
+  const s = await start(t);
+  const north = await s.organization('north'), south = await s.organization('south');
+  const made = await s.user('anna', { [south.id]: { none: true } }, { everywhere: MANAGER });
+  const anna = await s.login('anna');
+  const status = async (name) => (await anna.at(name)('GET', 'overview')).status;
+  const paths = async () => (await anna('GET', 'overview')).body.places.map((p) => p.path);
+  assert.deepEqual([await status('north'), await status('south'), await paths()], [200, 401, ['/o/north']]);
+  const west = await s.organization('west');
+  assert.deepEqual([await status('west'), await paths()], [200, ['/o/north', '/o/west']]);
+  assert.deepEqual([audit(north, GAVE), audit(south, GAVE), audit(west, GAVE)], [1, 0, 1]);
+  assert.deepEqual((await s.admin('GET', 'organizations')).body.map((x) => x.central), [1, 0, 1]);
+
+  // One of its own goes first, and a suspended organization hears about it when it opens.
+  assert.equal((await s.admin('PATCH', `users/${made.id}`, { organizations: { [north.id]: { admin: true } } })).status, 200);
+  assert.equal((await anna.at('north')('GET', 'overview')).body.me.admin, true);
+  assert.equal((await s.admin('PATCH', `organizations/${west.id}`, { suspended: true })).status, 200);
+  assert.equal((await s.admin('PATCH', `users/${made.id}`, { everywhere: null })).status, 200);
+  assert.ok(!(await s.admin('GET', 'organizations')).text.includes('unlogged'));
+  assert.equal((await s.admin('PATCH', `organizations/${west.id}`, { suspended: false })).status, 200);
+  west.app = s.organizations.running.get(west.id);
+  assert.deepEqual([await status('north'), await status('west'), audit(west, TOOK)], [200, 401, 1]);
+  for (const everywhere of [{ admin: 'yes' }, 'all', { permissions: ['x'] }]) assert.equal((await s.admin('PATCH', `users/${made.id}`, { everywhere })).status, 400);
+  assert.equal((await s.admin('PATCH', `users/${made.id}`, { everywhere: { role: 'nothing' } })).status, 404);
+
+  // Somebody who does not manage the server cannot give it, or touch who has it.
+  await s.user('chief', undefined, { admin: true });
+  const chief = await s.login('chief');
+  const plain = await s.user('bert');
+  assert.equal((await chief('PATCH', `users/${plain.id}`, { everywhere: { admin: true } })).status, 403);
+  await s.admin('PATCH', `users/${plain.id}`, { everywhere: MANAGER });
+  assert.equal((await chief('PATCH', `users/${plain.id}`, { password: 'another-one-1' })).status, 403);
+});
+
+test('a role of the server counts in the organizations as well', async (t) => {
+  const s = await start(t);
+  const north = await s.organization('north');
+  const role = (await s.admin('POST', 'roles', { name: 'Tablets', permissions: ['manage'] })).body;
+  await s.user('anna', { [north.id]: { role: role.id } });
+  const anna = await s.login('anna');
+  const may = async () => (await anna.at('north')('POST', 'groups', { name: `G${Math.random()}` })).status;
+  assert.equal(await may(), 200);
+  await s.user('chief', undefined, { admin: true });
+  const chief = await s.login('chief');
+  assert.equal((await chief('PATCH', `roles/${role.id}`, { permissions: ['manage', 'remote'] })).status, 403, 'that would reach another organization');
+  assert.equal((await s.admin('PATCH', `roles/${role.id}`, { permissions: ['control'] })).status, 200);
+  assert.deepEqual([await may(), audit(north, CHANGED)], [403, 1]);
+  assert.equal((await s.admin('DELETE', `roles/${role.id}`)).status, 409, 'in use');
+
+  // An older backup does not make the role larger again.
+  s.settings.save({ backup: { plain: true } });
+  s.auth.getRole(role.id).permissions = ['manage'];
+  const file = path.basename(s.backups.path(await s.backups.create()));
+  s.auth.getRole(role.id).permissions = ['control'];
+  assert.equal((await s.admin('POST', `backups/${file}/restore`, {})).status, 200);
+  assert.deepEqual(s.auth.getRole(role.id).permissions, ['control']);
+});
+
 test('an administrator of the server can run an organization without users of its own', async (t) => {
   const s = await start(t);
   const north = await s.organization('north');

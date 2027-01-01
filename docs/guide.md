@@ -107,7 +107,7 @@ the broker decides who may read what. The topics for discovery by Home Assistant
 But whoever manages the computer itself can always reach everything on it, so an organization has to trust you. The log of an organization shows when it was suspended or opened.
 
 **One account for several organizations.** A user of the main organization can also work in others, with the same password, passkeys and two-factor authentication. Open the user under
-**Users** and choose per organization: no access, administrator, or separate permissions. Those always count for all tablets of that organization, because the server does not show you what is
+**Users** and choose per organization: no access, administrator, a role, or separate permissions. Those always count for all tablets of that organization, because the server does not show you what is
 in it. For somebody who takes care of the tablets everywhere, choose *Manage tablets, profiles and groups*. The log of the organization shows who gave, changed or took away access, and its
 administrators see these users at the bottom of their own page **Users**, with `(server)` behind the name. An organization can do without users of its own. Access that you took away does not
 come back with an older backup.
@@ -115,6 +115,12 @@ come back with an older backup.
 Such a user logs in at the address of the server, or of an organization with access, and switches with the menu at the top right. Every organization can be open in its own tab. If an organization
 has a user of its own with the same name, that one goes first at its address; then log in at the address of the server. The same goes for logging in through the provider of the server. A browser
 remembers one login per address of the server, so logging in with a user of an organization ends the login of the other account there. At a name of its own in DNS the menu is not there.
+
+**All organizations at once:** with *All organizations, future ones included* you do not have to add somebody again for every new location. What you choose for one organization goes first, so you can
+make an exception, also *No access*.
+
+**Roles in every organization:** a role that you make under **Users > Roles** of the main organization can be given in the others too. Changing it then counts everywhere right away, so only who manages
+the server can change a role that is used like that. The logs of the organizations show it, and an older backup does not change it back.
 
 **Suspending** closes an organization completely, and nothing is deleted. Nobody can log in, tablets lose their connection and keep their last settings. **Removing** deletes everything
 after you type the name. A last backup is made first, unless you turn that off. That is needed if the organization never chose a passphrase, or if its database is damaged.
@@ -316,6 +322,9 @@ Users can log in with an account that they already have, at Entra ID, Keycloak, 
   rule that fits counts. Such a user has no password. The rules are applied again at every login, and without a rule that fits there is no access any more. They never make somebody an
   administrator: give the user a password first, and then make them one by hand. From then on the rules no longer apply to that user. Somebody whom you delete comes back at the next login as long as a rule fits, so also remove
   the group at the provider.
+- **Other organizations:** a rule of the main organization can also give its role in [other organizations](#several-organizations-on-one-server), in some or in all of them. If more than one rule fits, their organizations count
+  together; if two are about the same one, the first wins. As soon as one rule is about organizations, the rules decide that for everybody without a password, again at every login. Otherwise you
+  do it by hand, on the page of the user.
 - **Password:** administrators can always log in with their password as well, also when the provider does not work. For other linked users you can turn that off, together with their passkeys.
 - **Two-factor authentication** of Tablora is not asked when logging in through the provider, also if it is mandatory here. Make it mandatory at the provider. It is still asked
   after the password.

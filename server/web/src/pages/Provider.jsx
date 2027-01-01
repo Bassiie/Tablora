@@ -8,7 +8,7 @@ import { t } from '../i18n.js';
 import { byName, newId, useDb } from '../store.js';
 
 function Rule({ r, change, remove }) {
-  const { roles, groups } = useDb();
+  const { roles, groups, others } = useDb();
   const set = (patch) => change({ ...r, ...patch });
   return (
     <Box sx={{ border: 1, borderColor: 'divider', borderRadius: 1, p: 2, display: 'grid', gap: 1 }}>
@@ -21,6 +21,12 @@ function Rule({ r, change, remove }) {
         <IconAction icon={Delete} danger label={t('Delete')} onClick={remove} />
       </Row>
       {!r.all && <PickMany label={t('Groups')} options={groups} value={r.groups} onChange={(next) => set({ groups: next })} help={groups.length ? undefined : t('No groups yet.')} />}
+      {others?.length > 0 && (
+        <>
+          <Check label={t('In all other organizations, future ones included')} checked={r.organizations === 'all'} onChange={(e) => set({ organizations: e.target.checked ? 'all' : undefined })} />
+          {r.organizations !== 'all' && <PickMany label={t('Other organizations')} options={others} value={r.organizations || []} onChange={(next) => set({ organizations: next.length ? next : undefined })} help={t('The role then counts there as well, for all tablets.')} />}
+        </>
+      )}
     </Box>
   );
 }

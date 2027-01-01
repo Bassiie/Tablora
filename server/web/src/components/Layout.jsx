@@ -96,7 +96,7 @@ const menu = (db) => {
   if (db.manageOnly) {
     return [
       ['organizations', t('Organizations'), Business, [['organizations', t('Organizations'), db.organizations !== undefined]]],
-      ['users', t('Users'), People, [['users', t('Users'), admin]]],
+      ['users', t('Users'), People, [['users', t('Users'), admin], ['roles', t('Roles'), admin]]],
       ['settings', t('Settings'), SettingsIcon, [['settings', t('General'), sets], ['settings/server', t('Address and certificate'), sets], ['settings/login', t('Log in through a provider'), sets], ['settings/alerts', t('Alerts'), sets], ['settings/backup', t('Backup'), sets]]],
       ['log', t('Log'), Assessment, [['log', t('Log'), admin]]],
       ['about', t('About Tablora'), Info, [['about', t('About Tablora'), true]]],

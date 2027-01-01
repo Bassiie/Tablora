@@ -2486,5 +2486,12 @@
  "Send the link": "Link versturen",
  "Back to logging in": "Terug naar inloggen",
  "Your new password is saved. Log in with it, and with your code.": "Je nieuwe wachtwoord is opgeslagen. Log ermee in, samen met je code.",
- "Users with an e-mail address can have a link sent to choose a new password. Whoever can read that mailbox can use it, so two-factor authentication is still asked. This needs e-mail under Alerts and the address of this server.": "Gebruikers met een e-mailadres kunnen een link laten sturen om een nieuw wachtwoord te kiezen. Wie die mailbox kan lezen, kan hem gebruiken. Daarom wordt tweestapsverificatie nog steeds gevraagd. Hiervoor is e-mail onder Meldingen nodig en het adres van deze server."
+ "Users with an e-mail address can have a link sent to choose a new password. Whoever can read that mailbox can use it, so two-factor authentication is still asked. This needs e-mail under Alerts and the address of this server.": "Gebruikers met een e-mailadres kunnen een link laten sturen om een nieuw wachtwoord te kiezen. Wie die mailbox kan lezen, kan hem gebruiken. Daarom wordt tweestapsverificatie nog steeds gevraagd. Hiervoor is e-mail onder Meldingen nodig en het adres van deze server.",
+ "All organizations, future ones included": "Alle organisaties, ook toekomstige",
+ "As for all organizations": "Zoals bij alle organisaties",
+ "Also in all organizations": "Ook in alle organisaties",
+ "Also in all organizations, except: {names}": "Ook in alle organisaties, behalve: {names}",
+ "You can also give it in other organizations, always for all tablets there.": "Je kunt hem ook in andere organisaties geven, daar altijd voor alle tablets.",
+ "In all other organizations, future ones included": "In alle andere organisaties, ook toekomstige",
+ "The role then counts there as well, for all tablets.": "De rol geldt dan ook daar, voor alle tablets."
 }
