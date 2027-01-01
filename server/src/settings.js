@@ -116,6 +116,13 @@ export class Settings {
       .map(([k, v]) => (GROUPS.includes(k) ? [k, list(RULES[k], v)] : [k, v])).filter(([k, v]) => ok(RULES, { [k]: v })));
   }
 
+  /** The address of the web UI for in an e-mail, or empty if it is not known. */
+  get page() {
+    const { httpsUrl, httpUrl } = this.all;
+    const url = httpsUrl || httpUrl;
+    return url && `${url}${this.organization?.path ?? ''}`;
+  }
+
   get all() {
     const s = this.store.data.system || {};
     return { ...DEFAULTS, ...s, ...Object.fromEntries(GROUPS.map((g) => [g, { ...DEFAULTS[g], ...s[g] }])), ...this.organization?.server };

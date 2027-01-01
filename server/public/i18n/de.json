@@ -2263,7 +2263,6 @@
  "This organization may not connect to addresses in the network of the server": "Diese Organisation darf sich nicht mit Adressen im Netzwerk des Servers verbinden",
  "Type the name of the organization to confirm": "Geben Sie zur Bestätigung den Namen der Organisation ein",
  "Waits for its first administrator": "Wartet auf den ersten Administrator",
- "What its users fill in when they log in. Letters, digits and dashes.": "Was die Benutzer beim Anmelden eingeben. Buchstaben, Ziffern und Bindestriche.",
  "{count}, {online} online": "{count}, {online} online",
  "{used} of {max} GB": "{used} von {max} GB",
  "Another server is in use. This one keeps a copy of the data and can take over.": "Ein anderer Server ist in Verwendung. Dieser hält eine Kopie der Daten bereit und kann übernehmen.",
@@ -2398,5 +2397,9 @@
  "Also in: {names}": "Auch in: {names}",
  "Users of the server": "Benutzer des Servers",
  "The administrators of the server gave these users access to this organization. Only they can change that.": "Die Administratoren des Servers haben diesen Benutzern Zugriff auf diese Organisation gegeben. Nur sie können das ändern.",
- "Each organization has its own tablets, users, settings and backups on this server, and sees nothing of the others. You see how much there is in it, but not what. To let a user of this server work in one, open that user under Users.": "Jede Organisation hat auf diesem Server eigene Tablets, Benutzer, Einstellungen und Backups und sieht nichts von den anderen. Du siehst, wie viel darin ist, aber nicht was. Damit ein Benutzer dieses Servers darin arbeiten kann, öffne ihn unter Benutzer."
+ "Each organization has its own tablets, users, settings and backups on this server, and sees nothing of the others. You see how much there is in it, but not what. To let a user of this server work in one, open that user under Users.": "Jede Organisation hat auf diesem Server eigene Tablets, Benutzer, Einstellungen und Backups und sieht nichts von den anderen. Du siehst, wie viel darin ist, aber nicht was. Damit ein Benutzer dieses Servers darin arbeiten kann, öffne ihn unter Benutzer.",
+ "Main organization": "Hauptorganisation",
+ "Choose an organization": "Organisation wählen",
+ "Log in to another organization": "Bei einer anderen Organisation anmelden",
+ "Letters, digits and dashes. It is in the address of the organization: {address}": "Buchstaben, Ziffern und Bindestriche. Er steht in der Adresse der Organisation: {address}"
 }

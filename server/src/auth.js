@@ -270,11 +270,11 @@ export class Auth {
   }
 
   /** `credential` is the answer of the browser; see Passkeys. */
-  loginWithPasskey(ip, credential) {
+  loginWithPasskey(ip, credential, nonces) {
     const last = this.byAddress.hit(ip);
     let user;
     try {
-      user = this.passkeys.verify(credential);
+      user = this.passkeys.verify(credential, undefined, nonces);
     } catch (e) {
       this.onFail(this.passkeys.find(credential?.id)?.user, ip, last);
       throw e;

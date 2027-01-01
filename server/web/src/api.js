@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { server } from './base.js';
 import { t } from './i18n.js';
 import { canPasskey, usePasskey } from './passkey.js';
 import { ask, askText, getState, newId, OTHER, setState, toast } from './store.js';
@@ -93,7 +94,7 @@ export async function api(method, url, body, headers) {
   const raw = body instanceof Blob;
   const org = chosen(url);
   const all = { 'X-MDM': '1', ...(org && { 'X-Organization': encodeURIComponent(org) }), ...(body && !raw && { 'Content-Type': 'application/json' }), ...headers };
-  const res = raw ? await upload(method, `/api/${url}`, body, all) : await fetch(`/api/${url}`, { method, headers: all, body: body && JSON.stringify(body) });
+  const res = raw ? await upload(method, server(url), body, all) : await fetch(server(url), { method, headers: all, body: body && JSON.stringify(body) });
   const data = await res.json().catch(() => ({}));
   if (res.status === 401 && !url.startsWith('login')) {
     setState({ phase: 'login', db: null });

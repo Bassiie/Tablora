@@ -2263,7 +2263,6 @@
  "This organization may not connect to addresses in the network of the server": "Cette organisation ne peut pas se connecter à des adresses du réseau du serveur",
  "Type the name of the organization to confirm": "Saisissez le nom de l’organisation pour confirmer",
  "Waits for its first administrator": "Attend son premier administrateur",
- "What its users fill in when they log in. Letters, digits and dashes.": "Ce que ses utilisateurs saisissent pour se connecter. Lettres, chiffres et tirets.",
  "{count}, {online} online": "{count}, {online} en ligne",
  "{used} of {max} GB": "{used} sur {max} Go",
  "Another server is in use. This one keeps a copy of the data and can take over.": "Un autre serveur est utilisé. Celui-ci garde une copie des données et peut prendre le relais.",
@@ -2398,5 +2397,9 @@
  "Also in: {names}": "Aussi dans : {names}",
  "Users of the server": "Utilisateurs du serveur",
  "The administrators of the server gave these users access to this organization. Only they can change that.": "Les administrateurs du serveur ont donné à ces utilisateurs accès à cette organisation. Eux seuls peuvent le modifier.",
- "Each organization has its own tablets, users, settings and backups on this server, and sees nothing of the others. You see how much there is in it, but not what. To let a user of this server work in one, open that user under Users.": "Chaque organisation a ses propres tablettes, utilisateurs, paramètres et sauvegardes sur ce serveur et ne voit rien des autres. Vous voyez combien il y en a, mais pas quoi. Pour qu’un utilisateur de ce serveur y travaille, ouvrez-le sous Utilisateurs."
+ "Each organization has its own tablets, users, settings and backups on this server, and sees nothing of the others. You see how much there is in it, but not what. To let a user of this server work in one, open that user under Users.": "Chaque organisation a ses propres tablettes, utilisateurs, paramètres et sauvegardes sur ce serveur et ne voit rien des autres. Vous voyez combien il y en a, mais pas quoi. Pour qu’un utilisateur de ce serveur y travaille, ouvrez-le sous Utilisateurs.",
+ "Main organization": "Organisation principale",
+ "Choose an organization": "Choisissez une organisation",
+ "Log in to another organization": "Se connecter à une autre organisation",
+ "Letters, digits and dashes. It is in the address of the organization: {address}": "Lettres, chiffres et tirets. Il figure dans l’adresse de l’organisation : {address}"
 }

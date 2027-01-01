@@ -4,6 +4,7 @@ import Delete from '@mui/icons-material/Delete';
 import Download from '@mui/icons-material/Download';
 import DriveFileRenameOutline from '@mui/icons-material/DriveFileRenameOutline';
 import { act, api, run, useRun } from '../../api.js';
+import { server } from '../../base.js';
 import { DataTable, Dim, FileButton, IconAction, Row, Section } from '../../components/ui.jsx';
 import { size, t, when } from '../../i18n.js';
 import { askText } from '../../store.js';
@@ -49,7 +50,7 @@ export function Files({ d }) {
           key: f.name,
           cells: [f.dir ? folder(`${f.name}/`, join(f.name)) : f.name, f.dir ? '' : size(f.size), when(f.modified),
             <>
-              {!f.dir && <IconAction icon={Download} label={t('Download')} href={`/api/devices/${d.id}/file?path=${encodeURIComponent(join(f.name))}`} download />}
+              {!f.dir && <IconAction icon={Download} label={t('Download')} href={server(`devices/${d.id}/file?path=${encodeURIComponent(join(f.name))}`)} download />}
               <IconAction icon={DriveFileRenameOutline} label={t('Rename')} disabled={busy} onClick={() => rename(f.name)} />
               <IconAction icon={Delete} danger label={t('Delete')} confirm={t('Permanently delete {name} from the tablet?', { name: f.name })} onRun={() => change('fs.delete', { path: join(f.name) })} />
             </>],

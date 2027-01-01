@@ -1,4 +1,5 @@
 import { CONFIRM, api, organization, reload } from './api.js';
+import { base, server } from './base.js';
 import { LANGUAGES, setLanguage, t } from './i18n.js';
 import { getState, setDb, setState, toast } from './store.js';
 
@@ -44,7 +45,7 @@ function receive(m) {
 
 function connect() {
   if (socket && socket.readyState <= WebSocket.OPEN) return;
-  const sock = new WebSocket(`${window.location.origin.replace(/^http/, 'ws')}/api/ws`);
+  const sock = new WebSocket(`${window.location.origin.replace(/^http/, 'ws')}${server('ws')}`);
   socket = sock;
   sock.binaryType = 'arraybuffer';
   sock.onopen = () => watching && send({ type: 'watch', ...watching });
@@ -58,16 +59,29 @@ const again = () => getState().db && start().catch(() => setTimeout(again, 3000)
 /** After logging in: fetches everything and opens the connection for live updates. */
 export async function start() {
   const db = await api('GET', 'overview');
+  // Every organization has an address of its own, so that two of them can be open at the same time.
+  const only = !db.organization && db.places?.length === 1 && db.places[0].path;
+  const to = only || db.organization?.path;
+  if (!base && to) return moveTo(to);
   const mine = db.me.language;
   if (mine && mine !== getState().language) await setLanguage(mine);
   setState({ db, phase: 'app' });
   if (!db.mustSetup2fa) connect();
 }
 
-/** After filling in who you are. With several organizations the page is loaded again, because what the browser allows (the map) is a setting of each. */
+/** Opens the same page at another address, and never comes back to this one. */
+async function moveTo(path) {
+  window.location.replace(`${path}/${window.location.hash}`);
+  await new Promise(() => {});
+}
+
+/** After filling in who you are. With several organizations each has its own address. */
 export async function entered() {
-  if (!getState().organizations && !getState().join) return start();
-  window.location.reload();
+  const { organizations, join } = getState();
+  const name = !base && organizations && organization.get();
+  if (name) return moveTo(`/o/${encodeURIComponent(name)}`);
+  if (!organizations && !join) return start();
+  window.location.reload(); // what the browser allows (the map) can be different after logging in
   await new Promise(() => {});
 }
 
@@ -92,7 +106,17 @@ export async function chooseLanguage(code) {
  * Confirming happens in a window of its own, which tells the first one.
  */
 async function fromProvider() {
-  const { purpose, error } = await api('GET', 'login/oidc/result');
+  const result = await api('GET', 'login/oidc/result');
+  const from = sessionStorage.getItem('from');
+  sessionStorage.removeItem('from');
+  if (from && result.purpose !== 'confirm') { // started at the address of an organization; that page shows the rest
+    sessionStorage.setItem('result', JSON.stringify(result));
+    return moveTo(from);
+  }
+  return showResult(result);
+}
+
+async function showResult({ purpose, error }) {
   if (purpose === 'confirm') {
     const channel = new BroadcastChannel(CONFIRM);
     channel.postMessage({ error });
@@ -102,7 +126,7 @@ async function fromProvider() {
   }
   window.history.replaceState(null, '', (purpose === 'link' && '#/account') || (!error && sessionStorage.getItem('back')) || '#/');
   sessionStorage.removeItem('back');
-  if (purpose === 'login' && !error && organization.get()) return entered();
+  if (purpose === 'login' && !error && !base && organization.get()) return entered();
   if (error) toast(t(error.msg, error.params), 'error');
   else if (purpose === 'link') toast(t('The account is linked'), 'success');
 }
@@ -110,6 +134,8 @@ async function fromProvider() {
 /** Opens the page of the provider. */
 export async function toProvider(from) {
   const { url } = await api('POST', from);
+  if (base && from !== 'me/confirm/oidc') sessionStorage.setItem('from', base);
+  else sessionStorage.removeItem('from');
   if (from === 'login/oidc') sessionStorage.setItem('back', window.location.hash);
   window.location.assign(url);
 }
@@ -120,7 +146,11 @@ export async function boot() {
   await setLanguage(Object.hasOwn(LANGUAGES, known) ? known : 'en');
   const { needed, allowed, organizations = false, logo = null } = await api('GET', 'setup').catch(() => ({}));
   setState({ organizations, logo });
-  if (window.location.hash === '#/oidc') await fromProvider().catch(() => {});
+  if (window.location.hash === '#/oidc') {
+    const result = base && JSON.parse(sessionStorage.getItem('result'));
+    sessionStorage.removeItem('result');
+    await (result ? showResult(result) : fromProvider()).catch(() => {});
+  }
   const [, id, code] = /^#\/join\/(\w+)\/([\w-]+)$/.exec(window.location.hash) || [];
   if (code) return setState({ phase: 'join', join: { id, code } });
   const [, org, invite] = /^#\/welcome\/(\w+)\/([\w-]+)$/.exec(window.location.hash) || [];

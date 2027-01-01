@@ -2263,7 +2263,6 @@
  "This organization may not connect to addresses in the network of the server": "Deze organisatie mag niet verbinden met adressen in het netwerk van de server",
  "Type the name of the organization to confirm": "Typ de naam van de organisatie om te bevestigen",
  "Waits for its first administrator": "Wacht op de eerste beheerder",
- "What its users fill in when they log in. Letters, digits and dashes.": "Wat de gebruikers invullen bij het inloggen. Letters, cijfers en streepjes.",
  "{count}, {online} online": "{count}, {online} online",
  "{used} of {max} GB": "{used} van {max} GB",
  "Another server is in use. This one keeps a copy of the data and can take over.": "Een andere server is in gebruik. Deze houdt een kopie van de gegevens bij en kan het overnemen.",
@@ -2398,5 +2397,9 @@
  "Also in: {names}": "Ook in: {names}",
  "Users of the server": "Gebruikers van de server",
  "The administrators of the server gave these users access to this organization. Only they can change that.": "De beheerders van de server hebben deze gebruikers toegang gegeven tot deze organisatie. Alleen zij kunnen dat wijzigen.",
- "Each organization has its own tablets, users, settings and backups on this server, and sees nothing of the others. You see how much there is in it, but not what. To let a user of this server work in one, open that user under Users.": "Elke organisatie heeft haar eigen tablets, gebruikers, instellingen en back-ups op deze server, en ziet niets van de andere. Je ziet hoeveel erin zit, maar niet wat. Om een gebruiker van deze server in een organisatie te laten werken, open je die gebruiker onder Gebruikers."
+ "Each organization has its own tablets, users, settings and backups on this server, and sees nothing of the others. You see how much there is in it, but not what. To let a user of this server work in one, open that user under Users.": "Elke organisatie heeft haar eigen tablets, gebruikers, instellingen en back-ups op deze server, en ziet niets van de andere. Je ziet hoeveel erin zit, maar niet wat. Om een gebruiker van deze server in een organisatie te laten werken, open je die gebruiker onder Gebruikers.",
+ "Main organization": "Hoofdorganisatie",
+ "Choose an organization": "Kies een organisatie",
+ "Log in to another organization": "Inloggen bij een andere organisatie",
+ "Letters, digits and dashes. It is in the address of the organization: {address}": "Letters, cijfers en streepjes. Hij staat in het adres van de organisatie: {address}"
 }

@@ -5,6 +5,8 @@ import { flowId } from './oidc.js';
 const BY_BODY = new Set(['/device/enroll', '/device/challenge', '/device/session']);
 /** /o/<organization>/api/...: for a user of the server who works in more than one; see Central. */
 const NAMED = /^\/o\/([^/?#]*)(\/api\/.*)$/is;
+/** The page at the address of an organization, which is the same for every name; see webui. */
+const PAGE = /^\/o\/[^/]+$/;
 const json = express.json({ limit: '256kb' });
 
 /** The path as Express compares it: without the difference between upper and lower case, or a slash at the end. */
@@ -28,7 +30,7 @@ export class Router {
     return this.apps.find(test) || this.main;
   }
 
-  /** An organization with a name of its own only answers there with its own users. The address of the server itself always goes first. */
+  /** An organization with a name of its own only answers there with its own users, and those of the server who may work in it. The address of the server itself always goes first. */
   byHost(req) {
     const host = String(req.headers.host || '').toLowerCase().replace(/:\d+$/, '');
     const { httpsUrl } = this.main.settings.all;
@@ -51,7 +53,8 @@ export class Router {
     if (path.startsWith('/device/')) return this.find((a) => a.devices.authenticate(req));
     if (path.startsWith('/enroll/')) return this.find((a) => a.enrollments.mayDownload(req.url.split(/[/?]/)[2]));
     const own = this.byHost(req);
-    if (own) return own;
+    if (own) return this.account(own, req, path);
+    if (PAGE.test(path)) return this.main;
     const [, name, rest] = NAMED.exec(req.url) || [];
     if (rest) return this.named(req, name, rest);
     const [, token] = /^Bearer +(tablora_.*)$/i.exec(req.headers.authorization || '') || [];
@@ -72,6 +75,7 @@ export class Router {
    */
   named(req, name, rest) {
     req.url = rest;
+    req.base = `/o/${name}`;
     const path = pathOf(rest);
     const app = this.running(name);
     if (path !== '/api/setup/finish' && /^\/api\/(login|setup)(\/|$)/.test(path)) {
@@ -84,9 +88,13 @@ export class Router {
       if (/^Bearer +tablora_/i.test(req.headers.authorization || '')) req.headers.authorization = `Bearer tablora_${randomToken()}`;
       return this.main;
     }
-    // The account of a user of the server, with the password and the sessions, is in the main organization.
-    const own = /^\/api\/(me|logout)(\/|$)/.test(path) && app.auth.user(app.auth.sid(req))?.central;
-    return own ? this.main : app;
+    return this.account(app, req, path);
+  }
+
+  /** The account of a user of the server, with the password and the sessions, is in the main organization. */
+  account(app, req, path) {
+    const central = app !== this.main && /^\/api\/(me|logout)(\/|$)/.test(path) && app.auth.user(app.auth.sid(req))?.central;
+    return central ? this.main : app;
   }
 
   /** By its short name or id. */
@@ -106,7 +114,7 @@ export class Router {
   }
 
   handle(req, res) {
-    if (!this.organizations.running.size && !this.organizations.list.length) return this.main.app(req, res);
+    if (!this.organizations.running.size && !this.organizations.list.length && !NAMED.test(req.url)) return this.main.app(req, res);
     const path = pathOf(req.url);
     if (req.method !== 'POST' || !BY_BODY.has(path)) return this.pass(this.pick(req), req, res);
     json(req, res, (e) => (e ? this.answer(e, req, res) : this.pass(this.byBody(path, req.body), req, res)));

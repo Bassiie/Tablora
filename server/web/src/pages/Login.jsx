@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { Box, Typography } from '@mui/material';
+import { Box, Link, Typography } from '@mui/material';
 import Key from '@mui/icons-material/Key';
 import LoginIcon from '@mui/icons-material/Login';
 import { api, organization } from '../api.js';
-import { Field, Form, Page, PageTitle, RunButton, Submit } from '../components/ui.jsx';
+import { base, named } from '../base.js';
+import { Dim, Field, Form, Page, PageTitle, RunButton, Submit } from '../components/ui.jsx';
 import { LanguageMenu } from '../components/Layout.jsx';
 import { CompanyLogo, Logo } from '../components/Logo.jsx';
 import { t } from '../i18n.js';
@@ -50,6 +51,7 @@ export function Login() {
               {logo ? <CompanyLogo src={logo} height={80} width="100%" sx={{ alignSelf: 'flex-start', maxWidth: '100%' }} />
                 : <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}><Logo size={40} /><Typography component="strong" sx={{ fontSize: '1.375rem', fontWeight: 700 }}>Tablora</Typography></Box>}
               <PageTitle>{t('Log in')}</PageTitle>
+              {base && named && <Dim>{t('Organization')}: {named}</Dim>}
               {organizations && <Field label={t('Organization')} name="organization" value={org} onChange={(e) => { setOrg(e.target.value); setNeedCode(false); }} onBlur={() => org.trim().toLowerCase() !== organization.get() && askProvider()} autoComplete="organization" help={t('The short name of your organization. Leave it empty for the main one.')} htmlInput={{ autoCapitalize: 'none', maxLength: 40 }} />}
               <Field label={t('User name')} name="user" autoComplete="username" autoFocus required htmlInput={{ autoCapitalize: 'none' }} />
               <Field label={t('Password')} name="pw" type="password" autoComplete="current-password" required />
@@ -57,6 +59,7 @@ export function Login() {
               <Submit busy={busy}>{t('Log in')}</Submit>
               {canPasskey() && <RunButton startIcon={<Key />} onRun={passkey}>{t('Log in with a passkey')}</RunButton>}
               {provider && <RunButton startIcon={<LoginIcon />} onRun={() => { choose(); return toProvider('login/oidc'); }}>{t('Log in with {name}', { name: provider })}</RunButton>}
+              {base && <Link href="/" variant="body2">{t('Log in to another organization')}</Link>}
             </Page>
           )}
         </Box>

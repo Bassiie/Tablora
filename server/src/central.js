@@ -1,5 +1,6 @@
 import { PERMISSIONS } from './auth.js';
 import { HttpError } from './errors.js';
+import { pathOf } from './organizations.js';
 
 const list = (user) => Object.entries(user.organizations || {});
 /** How a user of the server is called in another organization. Its own users cannot have a space in their name, so these never look the same. */
@@ -49,10 +50,25 @@ export class Central {
     return {
       user: (sid) => this.user(id, sid),
       session: (sid) => (this.user(id, sid) ? this.auth.sessions.get(sid) : undefined),
+      /** Logging in at the address of the organization with an account of the server. Null if that has no access here, and then the answer is that of an unknown user. */
+      login: (ip, username, ...rest) => {
+        const name = String(username).trim().toLowerCase();
+        return this.auth.users.some((u) => u.username === name && u.organizations?.[id]) ? this.auth.login(ip, name, ...rest) : null;
+      },
+      passkey: (ip, credential, nonces) => (this.auth.passkeys.find(credential?.id)?.user.organizations?.[id] ? this.auth.loginWithPasskey(ip, credential, nonces) : null),
+      loggedIn: (user, action, ip) => main.store.audit(user.username, action, ip),
+      places: (user) => this.places(this.auth.get(user.central)),
       users: () => this.auth.users.filter((u) => u.organizations?.[id]).map((u) => ({ id: u.id, username: nameOf(u), ...u.organizations[id] })),
       get require2fa() { return main.settings.all.require2fa; },
       get provider() { return main.oidc.name; },
     };
+  }
+
+  /** Where this user can work, for the menu: { name, path }. Without a name it is the main organization, if there is something for this user in it. */
+  places(user) {
+    const home = user.admin || user.devices === 'all' || user.devices.length > 0 || user.groups?.length > 0;
+    const open = this.organizations.list.filter((r) => user.organizations?.[r.id] && this.organizations.running.has(r.id));
+    return [...(home ? [{ name: null, path: '' }] : []), ...open.map((r) => ({ name: r.name, path: pathOf(r) }))];
   }
 
   /** The access of a user after a change; null takes one away, and what is not mentioned stays. */

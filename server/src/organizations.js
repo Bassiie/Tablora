@@ -17,6 +17,8 @@ const INVITE_MS = 7 * 86400_000;
 /** The folder of an organization that is being removed. The next start finishes what was interrupted. */
 const REMOVED = '.removed';
 const bad = (message, params) => { throw new HttpError(400, message, { params }); };
+/** Where the web UI of an organization is, on the address of the server. */
+export const pathOf = ({ code }) => `/o/${code}`;
 const hostname = (url) => (url ? new URL(url).hostname : '');
 
 /**
@@ -110,6 +112,8 @@ export class Organizations {
       get name() { return record().name; },
       get code() { return record().code; },
       get local() { return record().local; },
+      get host() { return record().host; },
+      get path() { return this.host ? '' : pathOf(record()); }, // after the address of the server
       get server() {
         const { httpsUrl, httpUrl, trustProxy, proxies, httpsOnly } = main.settings.all;
         return { httpsUrl: moved(httpsUrl), httpUrl: moved(httpUrl), names: [], trustProxy, proxies, httpsOnly };

@@ -111,8 +111,8 @@ export class Mailer extends Channel {
 
   /** `items` are the alerts that the message shows; `text` is for programs without HTML. */
   async deliver(s, subject, text, items) {
-    const { language, logo, httpsUrl, httpUrl } = this.settings.all;
-    await this.mail(s, { subject, text, ...alertMail(items, { language, logo, url: httpsUrl || httpUrl, time: (at) => this.time(at) }) });
+    const { language, logo } = this.settings.all;
+    await this.mail(s, { subject, text, ...alertMail(items, { language, logo, url: this.settings.page, time: (at) => this.time(at) }) });
   }
 
   /** Sends one message right away: { subject, text, html, attachments }, to the recipients in `s`. */

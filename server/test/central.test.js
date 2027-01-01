@@ -248,6 +248,68 @@ test('an address of an organization that is not there tells nothing', async (t) 
   assert.deepEqual(await ask('north'), real);
 });
 
+test('logging in at the address of an organization, with an account of its own or of the server', async (t) => {
+  const s = await start(t);
+  const [north, south] = [await s.organization('north'), await s.organization('south')];
+  await s.user('anna', { [north.id]: MANAGER });
+  await s.user('ben', { [north.id]: MANAGER, [south.id]: MANAGER }, { devices: 'all' });
+  await north.app.auth.create({ username: 'ben', password: 'local-password', devices: 'all' });
+  await north.app.auth.create({ username: 'local', password: 'local-password', devices: 'all' });
+  const at = async (name, username, password = PASSWORD) => {
+    const b = s.browser();
+    const r = await b.at(name)('POST', 'login', { username, password });
+    return { b, status: r.status, body: r.body, cookies: [r.headers['set-cookie']].flat().join() };
+  };
+  const anna = await at('north', ' Anna');
+  assert.equal(anna.status, 200);
+  assert.match(anna.cookies, /mdm_known=[^,]*Path=\/o\/north\/api\/login/);
+  const o = (await anna.b.at('north')('GET', 'overview')).body;
+  assert.deepEqual([o.me.username, o.organization, o.places], ['anna (server)', { name: 'The north', path: '/o/north' }, [{ name: 'The north', path: '/o/north' }]]);
+  assert.deepEqual((await anna.b('GET', 'overview')).body.places, o.places, 'the same account at the address of the server');
+  assert.ok(s.store.log({ limit: 9 }).some((x) => x.user === 'anna' && x.action === 'Logged in'));
+
+  // Without access the answer is that for an unknown user.
+  const [none, unknown, nowhere] = [await at('south', 'anna'), await at('south', 'nobody'), await at('nowhere', 'anna')];
+  assert.deepEqual([none.status, none.body, nowhere.body], [401, unknown.body, unknown.body]);
+
+  // The user of the organization goes first.
+  assert.equal((await at('north', 'ben')).status, 401);
+  const local = await at('north', 'ben', 'local-password');
+  const mine = (await local.b.at('north')('GET', 'overview')).body;
+  assert.deepEqual([mine.me.username, mine.places], ['ben', []]);
+  assert.deepEqual((await (await at('south', 'ben')).b.at('south')('GET', 'overview')).body.places.map((p) => p.path), ['', '/o/north', '/o/south']);
+
+  // At an address of its own as well, including the account.
+  await s.admin('PATCH', `organizations/${north.id}`, { host: 'north.example.com' });
+  const b = s.browser(), host = { host: 'north.example.com' };
+  assert.equal((await b('POST', 'login', { username: 'anna', password: PASSWORD }, host)).status, 200);
+  const there = (await b('GET', 'overview', undefined, host)).body;
+  assert.deepEqual([there.me.username, there.organization.path, there.places], ['anna (server)', '', []]);
+  assert.equal((await b('GET', 'me/security', undefined, host)).body.sessions.length, 2);
+});
+
+test('the page at every address of an organization is the same', async (t) => {
+  const s = await start(t);
+  const page = async (url, headers) => {
+    const r = await s.raw('GET', url, { headers });
+    const clean = (x) => x.replace(/nonce-[^']+/g, '').replace(/nonce="[^"]*"/g, '');
+    return [r.status, clean(r.headers['content-security-policy']), clean(r.text)];
+  };
+  const before = await page('/o/north/');
+  assert.equal((await s.browser().at('north')('POST', 'login', { username: 'admin', password: PASSWORD })).status, 401, 'also without any organization');
+  const north = await s.organization('north');
+  assert.deepEqual(await page('/o/north/'), before);
+  north.app.settings.save({ location: { map: true } });
+  const real = await page('/o/north/');
+  assert.match(real[1], /openstreetmap/);
+  assert.deepEqual(await page('/o/nowhere'), real);
+  assert.deepEqual(await page('/o/nowhere/', { cookie: s.admin.cookie() }), real);
+  assert.doesNotMatch((await page('/'))[1], /openstreetmap/);
+  assert.equal(north.app.settings.page, '');
+  s.settings.save({ httpsUrl: 'https://tablora.example.com' });
+  assert.deepEqual([s.settings.page, north.app.settings.page], ['https://tablora.example.com', 'https://tablora.example.com/o/north']);
+});
+
 test('access ends with the organization, and does not come back from a backup', async (t) => {
   const s = await start(t);
   const [north, south] = [await s.organization('north'), await s.organization('south')];

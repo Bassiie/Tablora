@@ -3,6 +3,7 @@ import { AppBar, Box, Button, Collapse, Drawer, IconButton, Link, List, ListItem
 import AccountCircle from '@mui/icons-material/AccountCircle';
 import Assessment from '@mui/icons-material/AssessmentOutlined';
 import Apps from '@mui/icons-material/SystemUpdateAlt';
+import Business from '@mui/icons-material/BusinessOutlined';
 import ChevronRight from '@mui/icons-material/ChevronRight';
 import ExpandLess from '@mui/icons-material/ExpandLess';
 import ExpandMore from '@mui/icons-material/ExpandMore';
@@ -15,9 +16,10 @@ import SettingsIcon from '@mui/icons-material/SettingsOutlined';
 import TabletIcon from '@mui/icons-material/TabletAndroidOutlined';
 import Translate from '@mui/icons-material/Translate';
 import { run } from '../api.js';
+import { base, server } from '../base.js';
 import { LANGUAGES, t } from '../i18n.js';
 import { chooseLanguage, logout } from '../session.js';
-import { may, maySet, useRoute, useStore } from '../store.js';
+import { may, maySet, placesOf, useRoute, useStore } from '../store.js';
 import { CompanyLogo, Logo } from './Logo.jsx';
 
 const WIDTH = 240;
@@ -69,7 +71,7 @@ const Bar = ({ children, onMenu, organization, company, crumbs = [] }) => (
           })}
         </Box>
       </Box>
-      {company && <CompanyLogo src={`/api/logo/${company}`} width={{ xs: 72, sm: 160 }} />}
+      {company && <CompanyLogo src={server(`logo/${company}`)} width={{ xs: 72, sm: 160 }} />}
       <LanguageMenu />
       {children}
     </Toolbar>
@@ -169,6 +171,26 @@ function Navigation({ onClick }) {
   );
 }
 
+/** To another organization where the same account may work. Each opens at its own address. */
+function PlaceMenu() {
+  const { db } = useStore();
+  const [anchor, setAnchor] = useState(null);
+  const places = placesOf(db);
+  if (places.length < 2) return null;
+  const here = places.find((p) => p.path.toLowerCase() === (db.organization?.path || base).toLowerCase())?.name || t('Choose an organization');
+  return (
+    <>
+      <Button color="inherit" variant="text" startIcon={<Business />} aria-label={`${t('Organization')}: ${here}`} aria-haspopup="menu" aria-expanded={!!anchor} onClick={(e) => setAnchor(e.currentTarget)}
+        sx={{ '& .MuiButton-startIcon': { mr: { xs: 0, sm: 1 } } }}>
+        <Box component="span" sx={{ display: { xs: 'none', sm: 'inline' }, maxWidth: 200, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{here}</Box>
+      </Button>
+      <Menu anchorEl={anchor} open={!!anchor} onClose={() => setAnchor(null)}>
+        {places.map((p) => <MenuItem key={p.path} component="a" href={`${p.path}/`} selected={p.name === here}>{p.name}</MenuItem>)}
+      </Menu>
+    </>
+  );
+}
+
 /** The user name in the bar, with the own account and logging out. */
 function AccountMenu({ bare }) {
   const { db } = useStore();
@@ -197,6 +219,7 @@ export function Layout({ children, bare }) {
   return (
     <Box sx={{ display: 'flex' }}>
       <Bar crumbs={bare ? [] : crumbsOf(db, route)} organization={db?.organization} company={db?.logo} onMenu={bare ? undefined : () => setOpen(true)}>
+        {!bare && <PlaceMenu />}
         <AccountMenu bare={bare} />
       </Bar>
       {!bare && (

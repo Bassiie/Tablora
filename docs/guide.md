@@ -78,8 +78,9 @@ as you do not add another one, nothing changes.
 get a link for the first administrator of that organization, which works once and for a week. If it gets lost, make a new one there. The link does not only work from your
 own network, unlike the first setup of the server, because whoever gets it is often somewhere else.
 
-**Logging in.** The login page now asks for the organization: the short name, or empty for the main one. The browser remembers it. An organization can also have an address of its own,
-such as `north.example.com`. That name has to lead to this server in DNS, and at that address nobody has to fill in the short name. The automatic certificate gets the name by itself;
+**Logging in.** Every organization has its own address, such as `https://tablora.example.com/o/north/`, with its short name in it. At the address of the server the login page asks for the
+organization: the short name, or empty for the main one. It then opens that address, and the browser remembers the name. The page is the same for a name that does not exist, so nobody finds out
+which organizations there are. An organization can also have a name of its own in DNS, such as `north.example.com`. That name has to lead to this server in DNS, and at that address nobody has to fill in the short name. The automatic certificate gets the name by itself;
 your own certificate or proxy has to know it as well. Passkeys belong to an address, so give an organization its own address before its users make them.
 
 **Tablets** need nothing special. The QR code decides which organization a tablet belongs to. Every organization uploads the MDM app itself.
@@ -106,6 +107,10 @@ But whoever manages the computer itself can always reach everything on it, so an
 in it. For somebody who takes care of the tablets everywhere, choose *Manage tablets, profiles and groups*. The log of the organization shows who gave, changed or took away access, and its
 administrators see these users at the bottom of their own page **Users**, with `(server)` behind the name. An organization can do without users of its own. Access that you took away does not
 come back with an older backup.
+
+Such a user logs in at the address of the server, or of an organization with access, and switches with the menu at the top right. Every organization can be open in its own tab. If an organization
+has a user of its own with the same name, that one goes first at its address; then log in at the address of the server. The same goes for logging in through the provider of the server. A browser
+remembers one login per address of the server, so logging in with a user of an organization ends the login of the other account there. At a name of its own in DNS the menu is not there.
 
 **Suspending** closes an organization completely, and nothing is deleted. Nobody can log in, tablets lose their connection and keep their last settings. **Removing** deletes everything
 after you type the name. A last backup is made first, unless you turn that off. That is needed if the organization never chose a passphrase, or if its database is damaged.
