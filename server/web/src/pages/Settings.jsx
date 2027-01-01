@@ -54,10 +54,10 @@ function Company({ s, save }) {
 
 /** Every kind of alert, for how many tablets it is on, and which way it is sent. The server stores what is not sent. */
 function Kinds({ s, save }) {
-  const { devices, organization } = useDb();
+  const { devices, organization, manageOnly } = useDb();
   const channels = [['smtp', t('E-mail')], ['webhook', t('Webhook')]];
   const kinds = {
-    [t('Tablets')]: Object.entries(PROBLEMS).map(([kind, [label]]) => ({ kind, label, on: t('On for {count} of {total} tablets', { count: devices.filter((d) => watches(kind, d.config)).length, total: devices.length }) })),
+    ...(!manageOnly && { [t('Tablets')]: Object.entries(PROBLEMS).map(([kind, [label]]) => ({ kind, label, on: t('On for {count} of {total} tablets', { count: devices.filter((d) => watches(kind, d.config)).length, total: devices.length }) })) }),
     [t('Server')]: Object.entries(NOTICES).filter(([, n]) => !n.main || !organization).map(([kind, { label }]) => ({ kind, label })),
   };
   const all = Object.values(kinds).flat().map((k) => k.kind);

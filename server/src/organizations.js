@@ -46,6 +46,21 @@ export class Organizations {
     return this.main.store.data.organizations || [];
   }
 
+  /** The main organization has no tablets of its own, and only manages the server. Never true while it does have some, such as after restoring a backup. */
+  get manageOnly() {
+    const { data } = this.main.store;
+    return !!data.manageOnly && !Object.keys(data.devices).length;
+  }
+
+  set manageOnly(on) {
+    const { store, enrollments } = this.main;
+    enrollments.purge();
+    if (on && (Object.keys(store.data.devices).length || enrollments.list.length)) throw new HttpError(409, 'The main organization still has tablets, or codes for new ones. Remove those first');
+    if (on) store.data.manageOnly = true;
+    else delete store.data.manageOnly;
+    store.flush();
+  }
+
   get(id) {
     const r = this.list.find((x) => x.id === id);
     if (!r) throw new HttpError(404, 'Organization not found');

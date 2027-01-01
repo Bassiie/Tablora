@@ -66,9 +66,9 @@ export class Central {
 
   /** Where this user can work, for the menu: { name, path }. Without a name it is the main organization, if there is something for this user in it. */
   places(user) {
-    const home = user.admin || user.devices === 'all' || user.devices.length > 0 || user.groups?.length > 0;
+    const home = user.admin || (!this.organizations.manageOnly && (user.devices === 'all' || user.devices.length > 0 || user.groups?.length > 0));
     const open = this.organizations.list.filter((r) => user.organizations?.[r.id] && this.organizations.running.has(r.id));
-    return [...(home ? [{ name: null, path: '' }] : []), ...open.map((r) => ({ name: r.name, path: pathOf(r) }))];
+    return [...(home ? [{ name: null, path: '', ...(this.organizations.manageOnly && { manageOnly: true }) }] : []), ...open.map((r) => ({ name: r.name, path: pathOf(r) }))];
   }
 
   /** The access of a user after a change; null takes one away, and what is not mentioned stays. */

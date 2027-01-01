@@ -644,6 +644,7 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
       httpsUrl: settings.all.httpsUrl,
       ...(organization && { organization: { name: organization.name, path: atHost ? '' : pathOf(organization) } }),
       places: placesOf(user, atHost),
+      ...(organizations?.manageOnly && { manageOnly: true }),
       ...(organizations && auth.isServer(user) && { organizations: organizations.list.length, others: organizations.list.map(({ id, name }) => ({ id, name })) }),
       ...(organization && admin && { central: organization.central.users() }),
       logo: settings.logoId,
@@ -756,9 +757,26 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
     const here = (req) => String(req.headers.host || '').toLowerCase().replace(/:\d+$/, '');
     app.get('/api/organizations', serverOnly, (req, res) => res.json(organizations.view()));
     app.post('/api/organizations', serverOnly, recent, json, async (req, res) => {
-      const made = await organizations.add(req.body || {}, req.user.username, here(req));
+      const { mine, ...body } = req.body || {}; // whether this user becomes an administrator of it, instead of somebody with a link
+      const made = await organizations.add(body, req.user.username, here(req));
       log(req, 'Created organization', made.name);
-      res.json(made);
+      if (mine !== true) return res.json(made);
+      const { user } = req;
+      const before = user.organizations;
+      user.organizations = organizations.central.clean({ [made.id]: { admin: true } }, before);
+      organizations.get(made.id).invite = null;
+      store.flush();
+      organizations.central.report(user, user, before, user.organizations);
+      res.json({ id: made.id, name: made.name, mine: true });
+    });
+    app.put('/api/manage-only', serverOnly, recent, json, (req, res) => {
+      const { on } = req.body || {};
+      if (typeof on !== 'boolean') throw new HttpError(400, 'Invalid request');
+      if (on !== organizations.manageOnly) {
+        organizations.manageOnly = on;
+        log(req, on ? 'The main organization only manages the server from now on' : 'The main organization can have tablets again');
+      }
+      res.json({ ok: true });
     });
     app.patch('/api/organizations/:id', serverOnly, recent, json, async (req, res) => {
       const before = organizations.get(req.params.id).suspended;
@@ -966,6 +984,7 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
     res.json(t);
   });
   app.post('/api/enrollments', managerOnly, recent, json, async (req, res) => {
+    if (organizations?.manageOnly) throw new HttpError(409, 'This address only manages the server. Add the tablet in an organization');
     if (settings.all.httpsOnly && !/^https:/i.test(req.body?.server)) throw new HttpError(400, HTTPS_ONLY);
     const e = await enrollments.create(req.body || {}, req.user.username);
     log(req, 'Created enrollment code', e.name);

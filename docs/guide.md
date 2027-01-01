@@ -74,8 +74,12 @@ forged afterwards, so recording them now is of no use.
 One server can manage tablets for several organizations, such as customers or schools, that see nothing of each other. The server as it is now is the main organization. As long
 as you do not add another one, nothing changes.
 
+**Choosing in the setup.** A new server asks whether it is for one organization or for several. With several, the address of the server has no tablets of its own: there you only manage organizations,
+users and the server, and you can add the first organizations right away, or none yet. An existing server stays as it is. Switch under **Organizations** with **Only manage the server here**, as soon as there
+are no tablets and open enrollment codes in the main organization, or switch back.
+
 **Adding one.** Go to **Settings > Organizations > New organization**. Only users who [manage the server](#managing-the-server) see this page. Fill in a name and a short name, such as `north`. You
-get a link for the first administrator of that organization, which works once and for a week. If it gets lost, make a new one there. The link does not only work from your
+become its administrator with your own account, unless you turn that off. Then you get a link for the first administrator, which works once and for a week. If it gets lost, make a new one there. The link does not only work from your
 own network, unlike the first setup of the server, because whoever gets it is often somewhere else.
 
 **Logging in.** Every organization has its own address, such as `https://tablora.example.com/o/north/`, with its short name in it. At the address of the server the login page asks for the

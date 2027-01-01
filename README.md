@@ -90,7 +90,7 @@ This downloads a ready-made image, for amd64 and arm64. To build it yourself fro
 
 Open `https://<address of the server>:8443` and accept the warning about the certificate; the server made that certificate itself. Already have a
 reverse proxy with https? Forward it to port 8080 and open that address instead.
-The setup page helps you create the administrator, choose the address and certificate, and connect Home Assistant. It asks for the setup code, which is only
+The setup page helps you create the administrator, choose the address and certificate, and connect Home Assistant. You also choose there whether the server is for one organization or for several. It asks for the setup code, which is only
 in the log of the server:
 
 ```
