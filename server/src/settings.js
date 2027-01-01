@@ -36,8 +36,10 @@ const webAddress = (v) => v === '' || (typeof v === 'string' && v.length <= 2000
 const skip = [(v) => Array.isArray(v) && v.length <= EVENTS.length && v.every((x) => EVENTS.includes(x)), 'Which alerts are sent'];
 /** An image as a data URL. The browser makes it small first. No SVG, because that can contain scripts. */
 const image = (v) => v === '' || (typeof v === 'string' && v.length <= 200_000 && /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(v));
+/** In which other organizations a rule gives the role; only in the main one. */
+const otherPlaces = (v) => v === 'all' || (Array.isArray(v) && v.length <= 1000 && v.every((x) => typeof x === 'string'));
 /** For which value of the claim a new user gets which role and tablets. */
-const loginRule = (r) => r && typeof r === 'object' && Object.keys(r).length === 4 && text(200)(r.value) && r.value !== '' && typeof r.role === 'string' && bool(r.all)
+const loginRule = (r) => r && typeof r === 'object' && Object.keys(r).length === (r.organizations === undefined ? 4 : 5) && (r.organizations === undefined || otherPlaces(r.organizations)) && text(200)(r.value) && r.value !== '' && typeof r.role === 'string' && bool(r.all)
   && Array.isArray(r.groups) && r.groups.length <= 200 && r.groups.every((g) => typeof g === 'string');
 const RULES = {
   language: [(v) => LANGUAGES.includes(v), 'Language'],
@@ -166,6 +168,8 @@ export class Settings {
     for (const r of patch.oidc?.rules || []) {
       if (!this.store.data.roles.some((x) => x.id === r.role)) throw new HttpError(400, 'Role not found');
       checkGroups(this.store, r.groups);
+      if (r.organizations !== undefined && this.organization) throw new HttpError(403, 'Only the administrators of the server can change this');
+      if (Array.isArray(r.organizations) && !r.organizations.every((id) => this.store.data.organizations?.some((x) => x.id === id))) throw new HttpError(400, 'Organization not found');
     }
     if (patch.forgot && !next.smtp.enabled) throw new HttpError(400, 'Set up e-mail under Settings > Alerts first');
     // The link never uses the address of a request: whoever sends that chooses what is in it.

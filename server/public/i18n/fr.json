@@ -2486,5 +2486,12 @@
  "Send the link": "Envoyer le lien",
  "Back to logging in": "Retour à la connexion",
  "Your new password is saved. Log in with it, and with your code.": "Votre nouveau mot de passe est enregistré. Connectez-vous avec lui et avec votre code.",
- "Users with an e-mail address can have a link sent to choose a new password. Whoever can read that mailbox can use it, so two-factor authentication is still asked. This needs e-mail under Alerts and the address of this server.": "Les utilisateurs ayant une adresse e-mail peuvent se faire envoyer un lien pour choisir un nouveau mot de passe. Quiconque peut lire cette boîte peut l’utiliser, c’est pourquoi l’authentification à deux facteurs reste demandée. Il faut pour cela l’e-mail sous Alertes et l’adresse de ce serveur."
+ "Users with an e-mail address can have a link sent to choose a new password. Whoever can read that mailbox can use it, so two-factor authentication is still asked. This needs e-mail under Alerts and the address of this server.": "Les utilisateurs ayant une adresse e-mail peuvent se faire envoyer un lien pour choisir un nouveau mot de passe. Quiconque peut lire cette boîte peut l’utiliser, c’est pourquoi l’authentification à deux facteurs reste demandée. Il faut pour cela l’e-mail sous Alertes et l’adresse de ce serveur.",
+ "All organizations, future ones included": "Toutes les organisations, y compris les futures",
+ "As for all organizations": "Comme pour toutes les organisations",
+ "Also in all organizations": "Aussi dans toutes les organisations",
+ "Also in all organizations, except: {names}": "Aussi dans toutes les organisations, sauf : {names}",
+ "You can also give it in other organizations, always for all tablets there.": "Vous pouvez aussi l’attribuer dans d’autres organisations, toujours pour toutes leurs tablettes.",
+ "In all other organizations, future ones included": "Dans toutes les autres organisations, y compris les futures",
+ "The role then counts there as well, for all tablets.": "Le rôle y vaut alors aussi, pour toutes les tablettes."
 }

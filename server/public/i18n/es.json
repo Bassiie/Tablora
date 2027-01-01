@@ -2486,5 +2486,12 @@
  "Send the link": "Enviar el enlace",
  "Back to logging in": "Volver a iniciar sesión",
  "Your new password is saved. Log in with it, and with your code.": "Tu contraseña nueva está guardada. Inicia sesión con ella y con tu código.",
- "Users with an e-mail address can have a link sent to choose a new password. Whoever can read that mailbox can use it, so two-factor authentication is still asked. This needs e-mail under Alerts and the address of this server.": "Los usuarios con dirección de correo pueden pedir un enlace para elegir una contraseña nueva. Quien pueda leer ese buzón puede usarlo, así que se sigue pidiendo la autenticación en dos pasos. Para esto hacen falta el correo en Alertas y la dirección de este servidor."
+ "Users with an e-mail address can have a link sent to choose a new password. Whoever can read that mailbox can use it, so two-factor authentication is still asked. This needs e-mail under Alerts and the address of this server.": "Los usuarios con dirección de correo pueden pedir un enlace para elegir una contraseña nueva. Quien pueda leer ese buzón puede usarlo, así que se sigue pidiendo la autenticación en dos pasos. Para esto hacen falta el correo en Alertas y la dirección de este servidor.",
+ "All organizations, future ones included": "Todas las organizaciones, incluidas las futuras",
+ "As for all organizations": "Como en todas las organizaciones",
+ "Also in all organizations": "También en todas las organizaciones",
+ "Also in all organizations, except: {names}": "También en todas las organizaciones, excepto: {names}",
+ "You can also give it in other organizations, always for all tablets there.": "También puedes asignarlo en otras organizaciones, siempre para todas sus tabletas.",
+ "In all other organizations, future ones included": "En todas las demás organizaciones, incluidas las futuras",
+ "The role then counts there as well, for all tablets.": "El rol vale entonces también allí, para todas las tabletas."
 }

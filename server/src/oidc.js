@@ -304,12 +304,13 @@ export class Oidc {
     let user = this.find(claims); // something can have changed in the meantime
     if (user) this.auth.checkOpen(user);
     if (user?.password) return user;
-    const rights = this.rights(all);
+    const rights = this.rights(all, !!user?.oidc.places);
     if (!rights) {
       if (user) this.auth.endSessions(user.id);
       throw Object.assign(refuse('{account} has no access to Tablora', { account: labelOf(all) }), { user });
     }
-    const oidc = { issuer: claims.iss, sub: claims.sub, name: labelOf(all), at: user?.oidc.at || Date.now() };
+    const oidc = { issuer: claims.iss, sub: claims.sub, name: labelOf(all), at: user?.oidc.at || Date.now(), ...(this.aboutOthers && { places: true }) };
+    const before = user && this.central ? this.central.snapshot(user) : {};
     if (user) Object.assign(user, rights, { oidc });
     else {
       if (!this.all.create) throw refuse('Log in again');
@@ -318,14 +319,39 @@ export class Oidc {
       this.store.audit(user.username, 'Created by logging in through the provider', oidc.name);
     }
     this.store.flush();
+    this.central?.report({ username: 'Tablora' }, user, before, this.central.snapshot(user));
     return user;
   }
 
-  /** The first rule that fits decides; null without one. A rule never makes somebody an administrator. */
-  rights(claims) {
+  /**
+   * For the main organization the first rule that fits decides; null without one. For the others all rules that fit count together, and the first of
+   * them wins where they say something about the same one. A rule never makes somebody an administrator.
+   */
+  rights(claims, placed) {
     const values = claimValues(claims, this.all.claim);
-    const rule = this.all.rules.find((r) => values.includes(r.value) && this.auth.roles.some((x) => x.id === r.role));
-    if (!rule) return null;
+    const fits = this.all.rules.filter((r) => values.includes(r.value) && this.auth.roles.some((x) => x.id === r.role));
+    if (!fits.length) return null;
+    const elsewhere = (r) => this.central && r.organizations !== undefined;
+    // One that is only about other organizations leaves the main one to the next.
+    const rule = fits.find((r) => !elsewhere(r) || !r.organizations.length || r.all || r.groups.length);
+    return { ...this.elsewhere(fits.filter(elsewhere), placed), ...(rule ? this.here(rule) : { role: undefined, permissions: [], devices: [], groups: [] }) };
+  }
+
+  /** Whether the rules decide about other organizations. If not, an administrator does that by hand. */
+  get aboutOthers() {
+    return !!this.central && this.all.rules.some((r) => r.organizations !== undefined);
+  }
+
+  /** The access to other organizations. `placed`: what the user has came from rules, so without those it goes. */
+  elsewhere(rules, placed) {
+    if (!this.aboutOthers && !placed) return {};
+    const organizations = {};
+    for (const r of rules) if (r.organizations !== 'all') for (const id of r.organizations) organizations[id] ??= { role: r.role };
+    const every = rules.find((r) => r.organizations === 'all');
+    return { organizations: Object.keys(organizations).length ? organizations : undefined, everywhere: every && { role: every.role } };
+  }
+
+  here(rule) {
     return { role: rule.role, permissions: [], devices: rule.all ? 'all' : [], groups: rule.all ? [] : rule.groups.filter((g) => this.store.data.groups.some((x) => x.id === g)) };
   }
 

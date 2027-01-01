@@ -99,21 +99,43 @@ function Login({ u, onMade }) {
 const toField = (at) => (at ? new Date(at - new Date(at).getTimezoneOffset() * 60_000).toISOString().slice(0, 10) : '');
 const endOfDay = (text) => (text ? new Date(`${text}T23:59:59.999`).getTime() : null);
 
-/** What a user may do in another organization: always with all its tablets, because this server does not show what is in it. */
-function Access({ o, access }) {
+const kindOf = (a) => (!a ? '' : a.none ? 'none' : a.role ? `role:${a.role}` : a.admin ? 'admin' : 'some');
+const ALL = 'all';
+
+/** The access to the other organizations. `user` can be empty, for a new one. */
+function Elsewhere({ user }) {
   const db = useDb();
-  const [kind, setKind] = useState(!access ? 'none' : access.admin ? 'admin' : 'some');
+  const [every, setEvery] = useState(!!user?.everywhere);
+  return (
+    <FormControl component="fieldset">
+      <FormLabel component="legend">{t('Other organizations')}</FormLabel>
+      <Dim small>{t('With the same account. The log of the organization shows that you gave access.')}</Dim>
+      <Access o={{ id: ALL, name: t('All organizations, future ones included') }} access={user?.everywhere} onKind={(k) => setEvery(k !== '')} />
+      {byName(db.others).map((o) => <Access key={o.id} o={o} access={user?.organizations?.[o.id]} every={every} />)}
+    </FormControl>
+  );
+}
+
+/** What a user may do in another organization: always with all its tablets, because this server does not show what is in it. */
+function Access({ o, access, every, onKind }) {
+  const db = useDb();
+  const [chosen, setKind] = useState(kindOf(access));
+  const kind = chosen === 'none' && !every ? '' : chosen; // an exception needs something to be an exception to
   return (
     <Box sx={{ mt: 1 }}>
-      <Field label={o.name} name={`access-${o.id}`} value={kind} onChange={(e) => setKind(e.target.value)} options={[['none', t('No access')], ['admin', t('Administrator')], ['some', t('Own permissions, for all tablets')]]} />
+      <Field label={o.name} name={`access-${o.id}`} value={kind} onChange={(e) => { setKind(e.target.value); onKind?.(e.target.value); }} options={[['', every ? t('As for all organizations') : t('No access')], ...(every ? [['none', t('No access')]] : []), ['admin', t('Administrator')], ...byName(db.roles).map((r) => [`role:${r.id}`, `${t('Role')} ${r.name} (${rights(r.permissions)})`]), ['some', t('Own permissions, for all tablets')]]} />
       {kind === 'some' && <Permissions all={db.permissions} chosen={access?.permissions || ['manage', 'control']} name={`perm-${o.id}`} />}
     </Box>
   );
 }
-const accessOf = (db, f) => Object.fromEntries(db.others.map(({ id }) => {
+const accessOf = (f, id) => {
   const kind = f.get(`access-${id}`);
-  return [id, kind === 'none' ? null : { admin: kind === 'admin', permissions: kind === 'some' ? f.getAll(`perm-${id}`) : [] }];
-}));
+  if (!kind) return null;
+  if (kind === 'none') return { none: true };
+  if (kind.startsWith('role:')) return { role: kind.slice(5) };
+  return { admin: kind === 'admin', permissions: kind === 'some' ? f.getAll(`perm-${id}`) : [] };
+};
+const placesIn = (db, f) => ({ everywhere: accessOf(f, ALL), organizations: Object.fromEntries(db.others.map(({ id }) => [id, accessOf(f, id)])) });
 
 function UserForm({ u, onMade }) {
   const db = useDb();
@@ -131,7 +153,7 @@ function UserForm({ u, onMade }) {
       admin, ...(!self && { ...(u && { blocked: f.has('blocked') }), ...(f.get('until') !== toField(u?.until) && { until: endOfDay(f.get('until')) }) }),
       // Without tablets here there is nothing to choose; what a user had before stays.
       ...(!db.manageOnly ? { ...(role ? { role } : { role: null, permissions: f.getAll('perm') }), devices: all ? 'all' : f.getAll('dev'), groups: all ? [] : f.getAll('group') } : !u && { permissions: [], devices: [] }),
-      ...(db.me.server && { server: admin && server, organizations: accessOf(db, f) }),
+      ...(db.me.server && { server: admin && server, ...((db.others.length > 0 || db.manageOnly) && placesIn(db, f)) }),
       ...(f.get('password') && { password: f.get('password') }), ...(f.get('reset2fa') && { reset2fa: true }), ...(f.get('unlink') && { unlink: true }), ...(!u && { username: f.get('username') }),
     });
     if (made.invitation) onMade(made);
@@ -176,13 +198,7 @@ function UserForm({ u, onMade }) {
               )}
               <FormGroup sx={hide(all)}>{db.devices.map((d) => <Check key={d.id} name="dev" value={d.id} label={d.name} defaultChecked={v.devices !== 'all' && v.devices.includes(d.id)} />)}</FormGroup>
             </FormControl>
-            {db.me.server && db.others.length > 0 && (
-              <FormControl component="fieldset">
-                <FormLabel component="legend">{t('Other organizations')}</FormLabel>
-                <Dim small>{t('With the same account. The log of the organization shows that you gave access.')}</Dim>
-                {byName(db.others).map((o) => <Access key={o.id} o={o} access={u?.organizations?.[o.id]} />)}
-              </FormControl>
-            )}
+            {db.me.server && (db.others.length > 0 || db.manageOnly) && <Elsewhere user={u} />}
             <Row><Submit busy={busy}>{t('Save')}</Submit><Button href="#/users">{t('Cancel')}</Button></Row>
           </Page>
         )}
@@ -198,7 +214,13 @@ export function Users() {
   const u = db.users.find((x) => x.id === sel);
   const role = (id) => db.roles.find((r) => r.id === id);
   // Somebody who manages the server, or works in other organizations, is only for who manages the server.
-  const guarded = (x) => !db.organization && !db.me.server && (x.server || x.organizations);
+  const guarded = (x) => !db.organization && !db.me.server && (x.server || x.organizations || x.everywhere);
+  const also = (x) => {
+    const list = (test) => byName(db.others.filter((o) => test(x.organizations?.[o.id]))).map((o) => o.name).join(', ');
+    if (!x.everywhere) return t('Also in: {names}', { names: list((a) => a && !a.none) });
+    const not = list((a) => a?.none);
+    return not ? t('Also in all organizations, except: {names}', { names: not }) : t('Also in all organizations');
+  };
   if (sel && (sel === 'new' || (u && !guarded(u)))) return <Page><UserForm key={sel} u={u} onMade={setMade} />{u && u.invited !== undefined && <Invitation u={u} onMade={setMade} />}{u && u.invited === undefined && u.id !== db.me.id && <Login u={u} onMade={setMade} />}</Page>;
   const state = (x) => (x.blocked ? t('Blocked') : !x.until ? '' : x.until <= Date.now() ? t('Access ended on {date}', { date: onDate(x.until) }) : t('Access until {date}', { date: onDate(x.until) }));
   const may = (x) => (x.server ? t('Everything, and the server') : x.admin ? t('Everything') : db.manageOnly ? '-' : x.role ? `${role(x.role)?.name}: ${rights(x.permissions)}` : rights(x.permissions));
@@ -210,7 +232,7 @@ export function Users() {
       <Section>
         <DataTable head={[t('Name'), t('Permissions'), ...(db.manageOnly ? [] : [t('Tablets')]), t('Last logged in'), '']} rows={sortBy(db.users, (x) => x.username).map((x) => ({
           key: x.id,
-          cells: [<>{guarded(x) ? x.username : <Link href={`#/users/${x.id}`}>{x.username}</Link>}{x.email && <Dim small>{x.email}</Dim>}{state(x) && <Typography variant="body2" color={x.blocked || x.until <= Date.now() ? 'error' : 'textSecondary'}>{state(x)}</Typography>}{x.hasPassword && !x.twofa && !x.passkeys.length && <Dim small>{t('No two-factor authentication')}</Dim>}{x.invited !== undefined && <Dim small>{x.invited > Date.now() ? t('Invited') : t('Cannot log in yet: no open invitation')}</Dim>}{x.organizations && db.others && <Dim small>{t('Also in: {names}', { names: byName(db.others.filter((o) => x.organizations[o.id])).map((o) => o.name).join(', ') })}</Dim>}</>, may(x), ...(db.manageOnly ? [] : [tablets(x)]), x.loginAt ? when(x.loginAt) : '-',
+          cells: [<>{guarded(x) ? x.username : <Link href={`#/users/${x.id}`}>{x.username}</Link>}{x.email && <Dim small>{x.email}</Dim>}{state(x) && <Typography variant="body2" color={x.blocked || x.until <= Date.now() ? 'error' : 'textSecondary'}>{state(x)}</Typography>}{x.hasPassword && !x.twofa && !x.passkeys.length && <Dim small>{t('No two-factor authentication')}</Dim>}{x.invited !== undefined && <Dim small>{x.invited > Date.now() ? t('Invited') : t('Cannot log in yet: no open invitation')}</Dim>}{(x.organizations || x.everywhere) && db.others && <Dim small>{also(x)}</Dim>}</>, may(x), ...(db.manageOnly ? [] : [tablets(x)]), x.loginAt ? when(x.loginAt) : '-',
             x.id !== db.me.id && !guarded(x) && <IconAction icon={Delete} danger label={t('Delete')} confirm={t('Delete this user?')} onRun={async () => { await api('DELETE', `users/${x.id}`); await reload(); }} />],
         }))} />
       </Section>
@@ -232,11 +254,11 @@ export function Roles() {
   return (
     <Page>
       <PageTitle action={<Button variant="contained" href="#/roles/new">{t('New role')}</Button>}>{t('Roles')}</PageTitle>
-      <Typography color="textSecondary">{t('A role is a set of permissions that you can give to several users.')}</Typography>
+      <Typography color="textSecondary">{t('A role is a set of permissions that you can give to several users.')}{db.others && ` ${t('You can also give it in other organizations, always for all tablets there.')}`}</Typography>
       <Section>
         {db.roles.length > 0 ? <DataTable head={[t('Name'), t('Permissions'), t('Users'), '']} rows={byName(db.roles).map((x) => ({
           key: x.id,
-          cells: [<Link href={`#/roles/${x.id}`}>{x.name}</Link>, rights(x.permissions), db.users.filter((u) => u.role === x.id).map((u) => u.username).join(', ') || t('None'),
+          cells: [<Link href={`#/roles/${x.id}`}>{x.name}</Link>, rights(x.permissions), db.users.filter((u) => u.role === x.id || [u.everywhere, ...Object.values(u.organizations || {})].some((a) => a?.role === x.id)).map((u) => u.username).join(', ') || t('None'),
             <IconAction icon={Delete} danger label={t('Delete')} confirm={t('Delete this role?')} onRun={async () => { await api('DELETE', `roles/${x.id}`); await reload(); }} />],
         }))} /> : <Dim>{t('No roles yet.')}</Dim>}
       </Section>

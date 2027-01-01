@@ -58,7 +58,7 @@ function Page() {
   const first = !db.manageOnly || !db.me.admin ? null : db.organizations !== undefined ? 'organizations' : 'users';
   useEffect(() => { if (first && !name) window.location.replace(`#/${first}`); }, [first, name]);
   const elsewhere = !db.organization && (db.manageOnly || (db.places.length > 0 && db.places.every((p) => p.path)));
-  const managed = { about: About, account: Account, ...(db.me.admin && { users: Users, log: AuditLog, [first]: first === 'users' ? Users : Organizations }), ...(maySet(db) && { settings: Settings }) };
+  const managed = { about: About, account: Account, ...(db.me.admin && { users: Users, roles: Roles, log: AuditLog, [first]: first === 'users' ? Users : Organizations }), ...(maySet(db) && { settings: Settings }) };
   const Shown = db.manageOnly ? managed[name] || (first ? managed[first] : Places) : PAGES[name] || (name === 'organizations' && db.organizations !== undefined && Organizations) || (name === 'settings' && maySet(db) && Settings) || (name === 'apps' && may(db, 'apps') && Releases) || (may(db, 'manage') && MANAGER_PAGES[name]) || (db.me.admin && ADMIN_PAGES[name]) || (elsewhere ? Places : Tablets);
   return <Suspense fallback={<Loading />}><Shown /></Suspense>;
 }

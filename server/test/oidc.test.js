@@ -248,6 +248,49 @@ test('an answer only works once, in time and in the browser that asked for it', 
   assert.match((await b.flow('login/oidc', { iss: 'https://evil.example.com' })).error.msg, /failed/, 'answer of another provider');
 });
 
+test('groups of the provider give access to other organizations', async (t) => {
+  const s = await start(t, { oidc: { create: true } });
+  const ids = [];
+  for (const code of ['north', 'south', 'west']) ids.push((await s.api('POST', 'organizations', { name: code, code })).body.id);
+  const [north, south, west] = ids;
+  const role = (await s.api('POST', 'roles', { name: 'Tablets', permissions: ['manage'] })).body.id;
+  const view = (await s.api('POST', 'roles', { name: 'View', permissions: [] })).body.id;
+  const rule = (value, r, organizations, all = false) => ({ value, role: r, all, groups: [], ...(organizations && { organizations }) });
+  const rules = (list) => s.api('PATCH', 'settings', { oidc: { rules: list } }).then((r) => r.status);
+  assert.equal(await rules([rule('a', role, ['nothing'])]), 400);
+  assert.equal(await rules([rule('a', role, 'some')]), 400);
+  assert.equal(await rules([rule('n', role, [north]), rule('s', view, [north, south]), rule('home', view, undefined, true)]), 200);
+  const enter = async (groups) => {
+    s.auth.byAddress.clear('127.0.0.1');
+    s.provider.claims = { groups };
+    const b = s.browser();
+    const r = await b.flow();
+    return { error: r.error, places: r.error ? null : (await b('GET', 'overview')).body.places.map((p) => p.path) };
+  };
+  assert.deepEqual((await enter(['n'])).places, ['/o/north'], 'nothing in the main one');
+  const jan = s.auth.users.find((u) => u.username === 'jan');
+  assert.deepEqual((await enter(['n', 's', 'home'])).places, ['', '/o/north', '/o/south'], 'together');
+  const access = () => ids.map((id) => s.organizations.central.access(jan, id)?.permissions);
+  assert.deepEqual(access(), [['manage'], [], undefined], 'the first rule wins in the same one');
+  assert.ok(s.organizations.running.get(south).store.log().some((x) => x.action === 'Gave a user of the server access' && x.target === 'jan (server)'));
+  assert.deepEqual((await enter(['s'])).places, ['/o/north', '/o/south']);
+  assert.deepEqual(access(), [[], [], undefined], 'again at every login');
+
+  assert.equal(await rules([rule('home', view, undefined, true), rule('n', role, 'all')]), 200);
+  await enter(['n']);
+  assert.deepEqual(access(), [['manage'], ['manage'], ['manage']]);
+  assert.equal(await rules([rule('home', view, undefined, true)]), 200);
+  assert.deepEqual((await enter(['home'])).places, [''], 'without such rules it goes');
+  // Given by hand: then the rules leave it alone.
+  await s.api('PATCH', `users/${jan.id}`, { organizations: { [west]: { admin: false, permissions: [] } } });
+  assert.deepEqual((await enter(['home'])).places, ['', '/o/west']);
+  assert.ok((await enter(['other'])).error);
+
+  await rules([rule('n', role, [north, south])]);
+  await s.api('DELETE', `organizations/${south}`, { name: 'south', backup: false });
+  assert.deepEqual(s.settings.all.oidc.rules[0].organizations, [north], 'an organization that is gone');
+});
+
 test('starting: only on the address of the server, and only if it is on', async (t) => {
   const s = await start(t);
   const b = s.browser();

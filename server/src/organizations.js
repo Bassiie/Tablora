@@ -90,6 +90,7 @@ export class Organizations {
         organization: this.about(r.id), others: this.others(r.id), disk: this.disk(r.id),
       }));
       this.running.set(r.id, app);
+      this.central.opened(r);
       return app;
     } catch (e) {
       console.error(`The organization "${r.name}" cannot be opened`, e);
@@ -325,7 +326,7 @@ export class Organizations {
 
   /** Only counts: what is in an organization is not for the administrators of the server. */
   view() {
-    return this.list.map(({ invite, ...r }) => {
+    return this.list.map(({ invite, unlogged, ...r }) => {
       const app = this.running.get(r.id);
       return {
         ...r, state: app ? 'running' : r.suspended ? 'suspended' : 'failed', error: this.errors.get(r.id) || null,

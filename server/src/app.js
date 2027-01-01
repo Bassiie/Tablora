@@ -150,6 +150,7 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
   const mailer = new Mailer(store, settings, mailDelay, outbound);
   const invitations = new Invitations(store, settings, auth, mailer, organization);
   const notices = new Notices(settings, mailer);
+  oidc.central = organizations?.central;
   oidc.onLink = (user) => notices.tell(user, 'An account at the provider was linked: {name}.', { name: user.oidc.name });
   const webhook = new Webhook(store, settings, mailDelay, outbound);
   const alerts = new Alerts(store, devices, [mailer, webhook], settings);
@@ -790,13 +791,19 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
       const { mine, ...body } = req.body || {}; // whether this user becomes an administrator of it, instead of somebody with a link
       const made = await organizations.add(body, req.user.username, here(req));
       log(req, 'Created organization', made.name);
+      // Who may work everywhere can already be in it.
+      for (const u of auth.users) {
+        if (mine === true && u === req.user) continue;
+        const after = organizations.central.snapshot(u);
+        organizations.central.report(req.user, u, { ...after, [made.id]: undefined }, after);
+      }
       if (mine !== true) return res.json(made);
       const { user } = req;
-      const before = user.organizations;
-      user.organizations = organizations.central.clean({ [made.id]: { admin: true } }, before);
+      const before = { ...organizations.central.snapshot(user), [made.id]: undefined };
+      user.organizations = organizations.central.clean({ [made.id]: { admin: true } }, user.organizations);
       organizations.get(made.id).invite = null;
       store.flush();
-      organizations.central.report(user, user, before, user.organizations);
+      organizations.central.report(user, user, before, organizations.central.snapshot(user));
       res.json({ id: made.id, name: made.name, mine: true });
     });
     app.put('/api/manage-only', serverOnly, recent, json, (req, res) => {
@@ -907,16 +914,19 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
   const browserAddress = (req) => (URL.canParse(req.headers.origin) ? new URL(req.headers.origin).origin : `${req.protocol}://${req.headers.host}`);
   /** Whoever can change the account of somebody who manages the server, or works in other organizations, can use it. */
   const guarded = (req, u) => {
-    if (!organization && (u.server || u.organizations) && !auth.isServer(req.user)) throw new HttpError(403, SERVER_ONLY);
+    if (!organization && (u.server || u.organizations || u.everywhere) && !auth.isServer(req.user)) throw new HttpError(403, SERVER_ONLY);
   };
   /** For Auth: the access to other organizations after this change. `seen` remembers what it was before, for the log. */
   const centralOf = (req, seen) => (u) => {
     guarded(req, u);
-    seen.before = u.organizations;
-    const { server, organizations: wanted } = req.body || {};
-    if (organization || (server === undefined && wanted === undefined)) return {};
+    seen.before = organizations?.central.snapshot(u);
+    const { server, organizations: wanted, everywhere } = req.body || {};
+    if (organization || [server, wanted, everywhere].every((x) => x === undefined)) return {};
     if (!auth.isServer(req.user)) throw new HttpError(403, SERVER_ONLY);
-    return wanted === undefined ? {} : { organizations: organizations.central.clean(wanted, u.organizations) };
+    return {
+      ...(wanted !== undefined && { organizations: organizations.central.clean(wanted, u.organizations) }),
+      ...(everywhere !== undefined && { everywhere: organizations.central.cleanEverywhere(everywhere) }),
+    };
   };
   app.post('/api/users', adminOnly, recent, json, async (req, res) => {
     const seen = {};
@@ -925,7 +935,7 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
     if (invite) invitations.check(invite, String(body.email ?? '').trim());
     const u = await auth.create(body, { invited: !!invite, emailRequired, central: centralOf(req, seen) });
     log(req, 'Created user', u.username);
-    organizations?.central.report(req.user, u, {}, u.organizations);
+    organizations?.central.report(req.user, u, {}, organizations.central.snapshot(u));
     const sent = invite && await invitations.send(u, invite, browserAddress(req));
     res.json({ ...auth.view(u), ...(sent && { invitation: sent }) });
   });
@@ -973,7 +983,7 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
     const u = await auth.update(req.params.id, req.body || {}, { emailRequired: settings.all.requireEmail, central: centralOf(req, seen) });
     log(req, !!u.blocked === !!before.blocked ? 'Changed user' : u.blocked ? 'Blocked user' : 'Unblocked user', u.username);
     notices.changed(u, before);
-    organizations?.central.report(req.user, u, seen.before, u.organizations);
+    organizations?.central.report(req.user, u, seen.before, organizations.central.snapshot(u));
     kick((c) => c.userId === u.id);
     res.json(auth.view(u));
   });
@@ -981,7 +991,7 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
     guarded(req, auth.get(req.params.id));
     const u = auth.remove(req.params.id);
     log(req, 'Deleted user', u.username);
-    organizations?.central.report(req.user, u, u.organizations);
+    organizations?.central.report(req.user, u, organizations.central.snapshot(u), {});
     kick((c) => c.userId === u.id);
     res.json({ ok: true });
   });
@@ -991,9 +1001,13 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
     res.json(r);
   });
   app.patch('/api/roles/:id', adminOnly, recent, json, (req, res) => {
+    const central = organizations?.central;
+    if (central?.reaches(req.params.id) && !auth.isServer(req.user)) throw new HttpError(403, SERVER_ONLY);
+    const elsewhere = (central?.usersOf(req.params.id) || []).map((u) => [u, central.snapshot(u)]);
     const r = auth.saveRole(req.params.id, req.body || {});
     log(req, 'Changed role', r.name);
-    kick((c) => auth.users.find((u) => u.id === c.userId)?.role === r.id);
+    for (const [u, before] of elsewhere) central.report(req.user, u, before, central.snapshot(u));
+    kick((c) => auth.users.find((u) => u.id === c.userId)?.role === r.id || elsewhere.some(([u]) => u.id === c.userId));
     events.check();
     res.json(r);
   });
