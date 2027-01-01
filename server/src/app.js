@@ -8,10 +8,12 @@ import express from 'express';
 import QRCode from 'qrcode';
 import { WebSocketServer } from 'ws';
 import { Store, randomToken } from './store.js';
-import { Auth, Limiter, NO_INVITE, PERMISSIONS } from './auth.js';
+import { Auth, Limiter, NO_INVITE, PERMISSIONS, permissionsOf } from './auth.js';
 import { AGENT_PACKAGE, Devices } from './devices.js';
 import { Enrollments } from './enrollment.js';
 import { HttpError } from './errors.js';
+import { Accounts } from './accounts.js';
+import { Events } from './events.js';
 import { readRelease } from './bundle.js';
 import { SCHEMA } from './schema.js';
 import { Settings } from './settings.js';
@@ -130,7 +132,8 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
   const auth = new Auth(store, organization);
   const can = auth.can.bind(auth);
   await auth.init(adminPassword);
-  const tokens = new Tokens(store, auth);
+  const accounts = new Accounts(store, auth);
+  const tokens = new Tokens(store, auth, accounts);
   const settings = new Settings(store, organization);
   const outbound = organization && new Outbound(() => organization.local);
   const oidc = new Oidc(auth, settings, outbound);
@@ -149,6 +152,7 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
   const rollouts = new Rollouts(store, devices, (msg, params, info) => alerts.event(msg, params, undefined, { event: 'rollout', info }));
   const software = new Software(store, devices, rollouts);
   const { resources } = devices;
+  const events = new Events(store, devices, tokens, can);
   const groups = new Groups(store, devices);
   const scripts = new Scripts(store, devices);
   const workflows = new Workflows(store, devices, queue, alerts);
@@ -182,7 +186,7 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
   // Something that keeps trying with an old token must not use up the room for other failures.
   const tokenLog = new Limiter(20, 60), tokenAlerts = new Limiter(1, 60);
   tokens.onFail = (token, ip, last) => {
-    within(tokenLog, () => (token ? store.audit(token.name, 'API token has expired', ip) : store.audit('Tablora', 'Unknown API token', ip)));
+    within(tokenLog, () => (token ? store.audit(tokens.nameOf(token), 'API token has expired', ip) : store.audit('Tablora', 'Unknown API token', ip)));
     if (last) within(tokenAlerts, () => alerts.event('too many attempts with an invalid API token from {ip}', { ip }, undefined, { event: 'login' }));
   };
   /** Without a list of addresses any machine that connects to us directly counts as the proxy. */
@@ -605,7 +609,7 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
       map: settings.all.location.map,
       provider: oidc.name,
       ...(admin && store.data.setup && { setup: true }),
-      ...(admin && { users: auth.users.map((u) => auth.view(u)), roles: auth.roles, tokens: tokens.view(), enrollments: enrollments.views(), rollouts: store.data.rollouts, workflows: workflows.view(), areas: areas.list, files: store.data.files, scripts: scripts.list, sources: Object.entries(SOURCES).map(([key, { msg, unit = '', kind }]) => ({ key, msg, unit, kind })) }),
+      ...(admin && { users: auth.users.map((u) => auth.view(u)), roles: auth.roles, tokens: tokens.view(), accounts: accounts.list.map((a) => ({ ...a, tokens: tokens.view(a.id) })), enrollments: enrollments.views(), rollouts: store.data.rollouts, workflows: workflows.view(), areas: areas.list, files: store.data.files, scripts: scripts.list, sources: Object.entries(SOURCES).map(([key, { msg, unit = '', kind }]) => ({ key, msg, unit, kind })) }),
     });
   });
 
@@ -619,6 +623,8 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
   const startedAt = Date.now();
   app.get('/api/about', ({ user }, res) => res.json({
     version: VERSION,
+    // For a program to find out who it is, and whether there are live updates.
+    ...(user.token && { token: { name: user.username, serviceAccount: user.id.startsWith('account '), id: user.id.split(' ')[1], permissions: permissionsOf(user, auth.roles), events: true } }),
     ...(user.admin && { app: store.latest(AGENT_PACKAGE)?.versionName, ...(!organization && { node: process.versions.node, startedAt }), ...(standby && { standby: standby() }) }),
   }));
 
@@ -632,7 +638,7 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
   const settingsView = (req) => ({
     ...settings.view(),
     proxySeen: !organization && !req.socket.encrypted && req.headers['x-forwarded-proto'] ? suggestRange(req.socket.remoteAddress) : null,
-    tls: tls && { own: ownCert(), ca: ownCert() && !!tls.ca, custom: tls.custom && { subject: tls.custom.subject, names: tls.custom.names, validTo: tls.custom.validTo } },
+    tls: tls && { own: ownCert(), ca: ownCert() && !!tls.ca, fingerprint: ownCert() && tls.ca ? new crypto.X509Certificate(tls.ca).fingerprint256 : null, custom: tls.custom && { subject: tls.custom.subject, names: tls.custom.names, validTo: tls.custom.validTo } },
     onHttp: Object.values(store.data.devices).filter((d) => d.secure === false).map((d) => d.name),
     homeAssistant: homeAssistant.view(), commands: COMMANDS,
     oidcRedirect: oidc.redirect,
@@ -757,6 +763,7 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
     oidc.reset();
     devices.disconnectAll();
     kick(() => true);
+    events.restart();
     devices.emit('reset');
     store.audit(username, 'Restored backup', source);
     store.flush();
@@ -828,6 +835,7 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
     const r = auth.saveRole(req.params.id, req.body || {});
     log(req, 'Changed role', r.name);
     kick((c) => auth.users.find((u) => u.id === c.userId)?.role === r.id);
+    events.check();
     res.json(r);
   });
   app.delete('/api/roles/:id', adminOnly, recent, (req, res) => {
@@ -840,8 +848,37 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
     res.json(t);
   });
   app.delete('/api/tokens/:id', adminOnly, (req, res) => {
-    log(req, 'Revoked API token', tokens.remove(req.params.id).name);
+    const t = tokens.list.find((x) => x.id === req.params.id);
+    const name = t && tokens.nameOf(t);
+    tokens.remove(req.params.id);
+    log(req, 'Revoked API token', name);
+    events.check();
     res.json({ ok: true });
+  });
+  app.post('/api/accounts', adminOnly, recent, json, (req, res) => {
+    const a = accounts.save(null, req.body || {}, req.user.username);
+    log(req, 'Created service account', a.name);
+    res.json(a);
+  });
+  app.patch('/api/accounts/:id', adminOnly, recent, json, (req, res) => {
+    const before = accounts.get(req.params.id).enabled;
+    const a = accounts.save(req.params.id, req.body || {});
+    if (before === a.enabled) log(req, 'Changed service account', a.name);
+    else if (a.enabled) log(req, 'Switched on service account', a.name);
+    else log(req, 'Switched off service account', a.name);
+    events.check();
+    res.json(a);
+  });
+  app.delete('/api/accounts/:id', adminOnly, (req, res) => {
+    log(req, 'Deleted service account', accounts.remove(req.params.id).name);
+    events.check();
+    res.json({ ok: true });
+  });
+  app.post('/api/accounts/:id/tokens', adminOnly, recent, json, (req, res) => {
+    const a = accounts.get(req.params.id);
+    const t = tokens.create(req.body || {}, req.user.username, a);
+    log(req, 'Created API token', `${a.name}: ${t.name}`);
+    res.json(t);
   });
   app.post('/api/enrollments', adminOnly, recent, json, async (req, res) => {
     if (settings.all.httpsOnly && !/^https:/i.test(req.body?.server)) throw new HttpError(400, HTTPS_ONLY);
@@ -887,6 +924,7 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
     const after = access();
     for (const [ws, ids] of before) if (ids.some((id) => !after.get(ws).includes(id))) ws.close(4003, 'permissions changed');
     broadcast((u) => ({ type: 'groups', groups: groups.visible(u) }));
+    events.check();
     return result;
   };
   groups.around = regroup;
@@ -1312,6 +1350,21 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
       if (!id) return deny(socket);
       return wss.handleUpgrade(req, socket, head, (ws) => devices.attach(id, ws, secure));
     }
+    if (pathname === '/api/events') {
+      if (!(secure || allowHttp)) return deny(socket, '403 Forbidden');
+      // As for other requests: only a proxy may tell the address of the visitor.
+      const { remoteAddress } = socket;
+      const ip = !socket.encrypted && isProxy(remoteAddress) ? String(req.headers['x-forwarded-for'] || '').split(',').pop().trim() || remoteAddress : remoteAddress;
+      let user;
+      try {
+        user = tokens.check(req.headers.authorization, ip);
+      } catch (e) {
+        return deny(socket, { 403: '403 Forbidden', 429: '429 Too Many Requests' }[e.status]);
+      }
+      if (!user) return deny(socket);
+      if (events.full(user)) return deny(socket, '429 Too Many Requests');
+      return wss.handleUpgrade(req, socket, head, (ws) => events.attach(ws, user));
+    }
     if (pathname === '/api/ws') {
       let sameOrigin = false;
       try {
@@ -1389,6 +1442,7 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
   const beat = setInterval(() => {
     devices.heartbeat();
     kick((c) => !auth.user(c.sid));
+    events.beat();
   }, 25000);
   const minute = setInterval(async () => {
     enrollments.purge();
@@ -1427,5 +1481,5 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
     store.close();
   };
   groups.refresh(); // what became too old while the server was off
-  return { id: organization?.id ?? null, app, upgrade, requests, close, store, groups, tokens, database, devices, scripts, auth, oidc, enrollments, settings, mailer, webhook, alerts, backups, tls, queue, rollouts, software, resources, history, metrics, locations, usage, workflows, areas, attestation, homeAssistant, applySettings };
+  return { id: organization?.id ?? null, app, upgrade, requests, close, store, groups, accounts, tokens, events, database, devices, scripts, auth, oidc, enrollments, settings, mailer, webhook, alerts, backups, tls, queue, rollouts, software, resources, history, metrics, locations, usage, workflows, areas, attestation, homeAssistant, applySettings };
 }

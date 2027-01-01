@@ -11,6 +11,7 @@ import { keepWipes } from './queue.js';
 import { keepScheduled } from './rollouts.js';
 import { keepWorkflows } from './workflows.js';
 import { keepAreas } from './areas.js';
+import { keepAccounts } from './accounts.js';
 import { keepTokens } from './tokens.js';
 import { Settings } from './settings.js';
 import { HttpError } from './errors.js';
@@ -285,6 +286,7 @@ export class Backups {
         const unscheduled = keepScheduled(db, this.store.data);
         const off = keepWorkflows(db, this.store.data);
         keepAreas(db, this.store.data);
+        keepAccounts(db, this.store.data);
         const revoked = keepTokens(db, this.store.data);
         this.store.replace(db);
         // Backups from before 0.9 have no measurements; then the current ones stay.

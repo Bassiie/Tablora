@@ -416,7 +416,7 @@ export class Auth {
 
   removeRole(id) {
     const r = this.getRole(id);
-    const users = [...this.users, ...this.store.data.tokens].filter((u) => u.role === id);
+    const users = [...this.users, ...this.store.data.accounts, ...this.store.data.tokens].filter((u) => u.role === id);
     if (users.length) throw new HttpError(409, 'Still in use by {names}', { params: { names: users.map((u) => u.username || u.name).join(', ') } });
     this.store.data.roles = this.roles.filter((x) => x !== r);
     this.store.flush();

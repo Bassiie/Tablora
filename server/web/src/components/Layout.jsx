@@ -94,7 +94,7 @@ const menu = (db) => {
     ['configuration', t('Configuration'), Layers, [['profiles', t('Profiles'), admin], ['scripts', t('Scripts'), admin], ['workflows', t('Workflows'), admin]]],
     ['apps', t('Updates & apps'), Apps, [['apps', t('Apps'), may(db, 'apps')], ['rollouts', t('Staged rollouts'), admin], ['files', t('Files for profiles'), admin]]],
     ['monitoring', t('Monitoring'), Assessment, [['compliance', t('Compliance'), true], ['reports', t('Reports'), true], ['metrics', t('Measurements'), admin], ['log', t('Log'), admin]]],
-    ['users', t('Users'), People, [['users', t('Users'), admin], ['roles', t('Roles'), admin], ['tokens', t('API tokens'), admin]]],
+    ['users', t('Users'), People, [['users', t('Users'), admin], ['roles', t('Roles'), admin], ['accounts', t('Service accounts'), admin], ['tokens', t('API tokens'), admin]]],
     ['settings', t('Settings'), SettingsIcon, [['settings', t('General'), admin], ['settings/server', t('Address and certificate'), admin && !db.organization], ['settings/home-assistant', t('Home Assistant'), admin], ['settings/login', t('Log in through a provider'), admin], ['settings/alerts', t('Alerts'), admin], ['settings/backup', t('Backup'), admin], ['organizations', t('Organizations'), db.organizations !== undefined]]],
     ['about', t('About Tablora'), Info, [['about', t('About Tablora'), true]]],
   ].map(([id, label, icon, items]) => ({ id, label, icon, items: items.filter(([, , show]) => show) })).filter((g) => g.items.length);
