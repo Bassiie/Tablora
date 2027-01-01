@@ -7,7 +7,7 @@ import { Check, Code, DataTable, Dim, Field, Form, IconAction, Note, Page, PageT
 import { t, when } from '../i18n.js';
 import { byName, go, groupNames, useDb, useRoute } from '../store.js';
 import { names } from './Connect.jsx';
-import { Permissions, rights } from './Users.jsx';
+import { PERSONAL, Permissions, rights } from './Users.jsx';
 
 function TokenForm({ onCreated }) {
   const db = useDb();
@@ -68,7 +68,7 @@ export function Tokens() {
   const [, sel] = useRoute();
   const [made, setMade] = useState(null); // only here, until the page is left
   if (sel === 'new') return <TokenForm onCreated={setMade} />;
-  const may = (x) => (x.role ? `${db.roles.find((r) => r.id === x.role)?.name}: ${rights(db.roles.find((r) => r.id === x.role)?.permissions.filter((p) => p !== 'manage') || [])}` : rights(x.permissions));
+  const may = (x) => (x.role ? `${db.roles.find((r) => r.id === x.role)?.name}: ${rights(db.roles.find((r) => r.id === x.role)?.permissions.filter((p) => !PERSONAL.includes(p)) || [])}` : rights(x.permissions));
   const tablets = (x) => (x.devices === 'all' ? t('All') : [x.groups.length && t('Groups: {names}', { names: groupNames(db, x.groups) }), ...db.devices.filter((d) => x.devices.includes(d.id)).map((d) => d.name)].filter(Boolean).join(', ') || t('None'));
   return (
     <Page>

@@ -235,15 +235,19 @@ Rollouts and workflows go on where they were. An alert can be sent twice.
 - A profile consists of **modules**, such as Browser, Kiosk or Wifi networks. A new profile is empty: choose **Add module** for every part that it
   has to take care of. You can search there for a module or for a single setting. A field that you leave empty is not part of the profile, so the other
   profiles of the tablet decide, or otherwise the default. A module in which nothing is filled in is not kept when you save.
-- **Users** get permissions per part (control, screen, files, apps, settings, location, usage, tablet management) and per tablet. Only administrators manage users,
+- **Users** get permissions per part (control, screen, files, apps, settings, location, usage, tablet management, user management) and per tablet. Only administrators manage
   rollouts, scripts and uploads, and only they can erase a tablet.
 - **Tablet management** is for somebody who takes care of the tablets, but not of the server. It is the permission *Manage tablets, profiles and groups*: adding tablets with a QR code and
   removing them from Tablora, making and assigning profiles, and deciding which tablets are in a group. Controlling the screen or installing apps are separate permissions.
   - It needs access to all tablets, because profiles and groups reach all of them. It includes changing settings and the PIN. Through groups it also affects which tablets other users can see.
-  - It does not include users, the settings of the server, backups, the log, workflows, uploads, lost mode and the factory reset. In a profile, such a user sees which scripts run but cannot
+  - It does not include users (see below), the settings of the server, backups, the log, workflows, uploads, lost mode and the factory reset. In a profile, such a user sees which scripts run but cannot
     change that. A profile can let a tablet erase itself after too many wrong lock codes, and this user can set that too.
   - API tokens and service accounts never get it, also not through a role.
-- **New users** are always made by an administrator, under **Users > New user**; nobody can sign up. The only exception is *Create users automatically* for a [login provider](#logging-in-through-a-provider),
+- **User management** is for a helpdesk, for example. It is the permission *Manage users*: making, changing, blocking and deleting users, and helping somebody who cannot log in any more.
+  - It only reaches ordinary users with at most the same permissions and tablets. Administrators, others with this permission and users who work in other organizations are not in the list.
+  - Somebody can give at most what they have, and not this permission itself. Roles, service accounts, API tokens and the log stay with the administrators.
+  - Changing the permissions of somebody who manages users also changes whom they can reach, right away. API tokens and service accounts never get it.
+- **New users** are always made by an administrator or somebody with user management, under **Users > New user**; nobody can sign up. The only exception is *Create users automatically* for a [login provider](#logging-in-through-a-provider),
   which is off by default. You choose how the user gets a password:
   - *An invitation by e-mail.* This needs the mail server under **Settings > Alerts**. If sending fails, you see the link and can pass it on yourself.
   - *A link that you pass on.* This works without a mail server. Use a way that only this person can read.
@@ -260,6 +264,10 @@ Rollouts and workflows go on where they were. An alert can be sent twice.
   or removed, or an account at the provider is added. After a change of the address it goes to the old one. They also get one when somebody logs in with their account in a browser that was not used for it
   before. Another address of the server, or a browser that deleted its cookies, counts as a new one. Logging in through a provider does not give this message, because the provider watches that itself.
 - **Passwords** have at least 8 characters. Those that many people use, or that are mostly the user name, are refused when somebody chooses a new one. Existing passwords keep working.
+- **Who has access:** under **Users > Who has access**, administrators see all users, service accounts and API tokens, with their permissions, tablets, second factor and when they were used last. It can be
+  downloaded as CSV. Who manages the server also sees in which organizations those users work, but not which users other organizations have themselves.
+- **Accounts that nobody uses:** after 90 days without use there is an alert about a user, service account or API token, once until it is used again. The number of days is under **Settings > General > Logins**; 0
+  turns it off. Nothing is blocked by itself. A user from before this was kept only counts after the next login.
 - **E-mail address:** optional for every user. Under **Settings > General** you can require it, for new users and for others as soon as you change them. Users without one can still log in.
 - A **role** is a named set of permissions for several users, made under Users > Roles. A user has a role or own permissions, not both. Changing a
   role applies right away to everyone who has it. [Service accounts](#service-accounts) can have a role too. Which tablets a user may see is still chosen per user.

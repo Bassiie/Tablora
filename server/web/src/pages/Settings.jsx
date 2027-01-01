@@ -63,12 +63,13 @@ function Logins({ s, save }) {
   const withOwn = (list, own) => [...new Set([...list, own])].sort((a, b) => a - b);
   return (
     <Section title={t('Logins')}>
-      <Form ok={t('Saved')} onSend={(f) => save({ session: { hours: Number(f.get('hours')), idle: Number(f.get('idle')) }, adminNetworks: names(f.get('networks')) })}>
+      <Form ok={t('Saved')} onSend={(f) => save({ session: { hours: Number(f.get('hours')), idle: Number(f.get('idle')) }, unused: { days: Number(f.get('unused')) }, adminNetworks: names(f.get('networks')) })}>
         {(busy) => (
           <Page>
             <Fields>
               <Field label={t('A login ends after')} name="hours" defaultValue={hours} options={withOwn([8, 12, 24, 72, 168, 720], hours).map((h) => [h, lasts(h)])} help={t('Also for who is logged in now. Through a provider it is 12 hours at most.')} />
               <Field label={t('Log out without activity')} name="idle" defaultValue={idle} options={withOwn([0, 15, 30, 60, 240], idle).map((m) => [m, m ? t('After {count} minutes', { count: m }) : t('Off')])} help={t('A page that is only open does not count as activity, and neither does watching a screen without touching it.')} />
+              <Field label={t('Alert about accounts that are not used for (days)')} name="unused" type="number" defaultValue={s.unused.days} required htmlInput={{ min: 0, max: 3650 }} help={t('Users, API tokens and service accounts. 0 is off.')} />
               <Field label={t('Administrators only from these addresses (optional)')} name="networks" defaultValue={s.adminNetworks.join(', ')} placeholder="192.168.1.0/24" autoComplete="off" help={t('Addresses or ranges, separated by commas. Empty is from everywhere. From another address an administrator cannot log in or go on with a login.')} />
             </Fields>
             <div><Submit busy={busy}>{t('Save')}</Submit></div>

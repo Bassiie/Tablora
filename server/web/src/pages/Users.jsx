@@ -9,13 +9,16 @@ import { Check, Code, DataTable, Dim, Field, Form, IconAction, Note, Page, PageT
 import { msg, onDate, t, when } from '../i18n.js';
 import { byLabel, byName, go, groupNames, sortBy, useDb, useRoute } from '../store.js';
 
-const SHORT = { control: msg('Control'), remote: msg('Screen'), files: msg('Files'), apps: msg('Apps'), config: msg('Settings'), location: msg('Location'), usage: msg('Usage'), manage: msg('Tablet management') };
+const SHORT = { control: msg('Control'), remote: msg('Screen'), files: msg('Files'), apps: msg('Apps'), config: msg('Settings'), location: msg('Location'), usage: msg('Usage'), manage: msg('Tablet management'), users: msg('User management') };
+/** What another system never gets. */
+export const PERSONAL = ['manage', 'users'];
 
 const MANAGE = msg('Managing tablets, profiles and groups only works with access to all tablets, and not for API tokens and service accounts. It does not include users, server settings, backups, scripts and the factory reset.');
+const USERS = msg('Managing users only reaches ordinary users with at most the same permissions and tablets, and nobody else who manages users. It is not for API tokens and service accounts.');
 
 export const rights = (list) => (list.length ? sortBy(list.map((p) => t(SHORT[p])), (x) => x).join(', ') : t('View only'));
-/** `api`: for another system, which cannot manage tablets, profiles and groups. */
-export const Permissions = ({ all, chosen, api: system, name = 'perm' }) => <FormGroup>{byLabel(Object.entries(all).filter(([k]) => !system || k !== 'manage').map(([k, l]) => [k, t(l)])).map(([k, l]) => <Check key={k} name={name} value={k} label={l} defaultChecked={chosen.includes(k)} />)}</FormGroup>;
+/** `api`: for another system, which cannot manage anything. */
+export const Permissions = ({ all, chosen, api: system, name = 'perm' }) => <FormGroup>{byLabel(Object.entries(all).filter(([k]) => !system || !PERSONAL.includes(k)).map(([k, l]) => [k, t(l)])).map(([k, l]) => <Check key={k} name={name} value={k} label={l} defaultChecked={chosen.includes(k)} />)}</FormGroup>;
 
 function RoleForm({ r }) {
   const db = useDb();
@@ -34,7 +37,7 @@ function RoleForm({ r }) {
             <FormControl component="fieldset">
               <FormLabel component="legend">{t('Permissions')}</FormLabel>
               <Permissions all={db.permissions} chosen={r?.permissions || []} />
-              <Dim small>{t(MANAGE)}</Dim>
+              <Dim small>{t(MANAGE)} {t(USERS)}</Dim>
             </FormControl>
             {r && <Dim small>{t('A change applies right away to all users with this role.')}</Dim>}
             <Row><Submit busy={busy}>{t('Save')}</Submit><Button href="#/roles">{t('Cancel')}</Button></Row>
@@ -141,8 +144,12 @@ function UserForm({ u, onMade }) {
   const db = useDb();
   const ways = [...(db.inviting.mail ? [['mail', t('The user chooses one, through an invitation by e-mail')]] : []), ['link', t('The user chooses one, through a link that you pass on')], ['password', t('I choose one now')]];
   const self = u?.id === db.me.id;
+  // Somebody who manages users without being an administrator gives at most what they have.
+  const { me } = db, chief = me.admin, everything = chief || me.devices === 'all';
+  const permissions = chief ? db.permissions : Object.fromEntries(Object.entries(db.permissions).filter(([p]) => p !== 'users' && me.permissions.includes(p)));
+  const groups = everything ? db.groups : db.groups.filter((g) => me.groups?.includes(g.id));
   const [how, setHow] = useState(u ? 'password' : ways[0][0]);
-  const v = u || { admin: false, permissions: ['control'], devices: 'all', groups: [] };
+  const v = u || { admin: false, permissions: ['control'], devices: everything ? 'all' : [], groups: [] };
   const [admin, setAdmin] = useState(v.admin);
   const [server, setServer] = useState(!!v.server);
   const [all, setAll] = useState(v.devices === 'all');
@@ -177,25 +184,26 @@ function UserForm({ u, onMade }) {
             {(u?.twofa || u?.passkeys.length > 0) && <Check name="reset2fa" label={t('Turn off two-factor authentication and remove the passkeys (phone lost)')} />}
             {!self && <Field label={t('Last day of access (optional)')} name="until" type="date" defaultValue={toField(u?.until)} help={t('After this day the user cannot log in any more. Nothing is deleted.')} />}
             {u && !self && <Check name="blocked" label={t('Blocked: cannot log in, and is logged out everywhere')} defaultChecked={!!u.blocked} />}
-            <Check label={db.manageOnly ? t('Administrator: may manage users here') : t('Administrator: may do everything, including users, profiles and new tablets')} checked={admin} onChange={(e) => setAdmin(e.target.checked)} />
+            {chief && <Check label={db.manageOnly ? t('Administrator: may manage users here') : t('Administrator: may do everything, including users, profiles and new tablets')} checked={admin} onChange={(e) => setAdmin(e.target.checked)} />}
             {db.me.server && admin && <Check label={t('Manages the server: settings, backups, other organizations and who has access to them')} checked={server} onChange={(e) => setServer(e.target.checked)} />}
             <FormControl component="fieldset" sx={hide(admin || db.manageOnly)}>
               <FormLabel component="legend">{t('Permissions')}</FormLabel>
               {db.roles.length > 0 && <Field label={t('Role')} value={role} onChange={(e) => setRole(e.target.value)} options={[['', t('Own permissions')], ...byName(db.roles).map((r) => [r.id, `${r.name} (${rights(r.permissions)})`])]} sx={{ my: 1 }} />}
-              <Box sx={hide(role)}><Permissions all={db.permissions} chosen={v.permissions} /></Box>
-              <Dim small>{t(MANAGE)}</Dim>
+              <Box sx={hide(role)}><Permissions all={permissions} chosen={v.permissions} /></Box>
+              <Dim small>{chief ? `${t(MANAGE)} ${t(USERS)}` : t('You can give at most your own permissions and tablets.')}</Dim>
             </FormControl>
             <FormControl component="fieldset" sx={hide(admin || db.manageOnly)}>
               <FormLabel component="legend">{t('Tablets')}</FormLabel>
-              <Check label={t('All tablets, future ones included')} checked={all} onChange={(e) => setAll(e.target.checked)} />
-              {db.groups.length > 0 && (
+              {everything && <Check label={t('All tablets, future ones included')} checked={all} onChange={(e) => setAll(e.target.checked)} />}
+              {groups.length > 0 && (
                 <Box sx={hide(all)}>
                   <Dim small>{t('All tablets in these groups, future ones included')}</Dim>
-                  <FormGroup>{byName(db.groups).map((g) => <Check key={g.id} name="group" value={g.id} label={groupLabel(g)} defaultChecked={v.groups?.includes(g.id)} />)}</FormGroup>
-                  <ByRulesWarning groups={db.groups} />
+                  <FormGroup>{byName(groups).map((g) => <Check key={g.id} name="group" value={g.id} label={groupLabel(g)} defaultChecked={v.groups?.includes(g.id)} />)}</FormGroup>
+                  <ByRulesWarning groups={groups} />
                   <Dim small>{t('These tablets as well')}</Dim>
                 </Box>
               )}
+              {!everything && !groups.length && !db.devices.length && <Dim>{t('No tablets')}</Dim>}
               <FormGroup sx={hide(all)}>{db.devices.map((d) => <Check key={d.id} name="dev" value={d.id} label={d.name} defaultChecked={v.devices !== 'all' && v.devices.includes(d.id)} />)}</FormGroup>
             </FormControl>
             {db.me.server && (db.others.length > 0 || db.manageOnly) && <Elsewhere user={u} />}
@@ -223,16 +231,17 @@ export function Users() {
   };
   if (sel && (sel === 'new' || (u && !guarded(u)))) return <Page><UserForm key={sel} u={u} onMade={setMade} />{u && u.invited !== undefined && <Invitation u={u} onMade={setMade} />}{u && u.invited === undefined && u.id !== db.me.id && <Login u={u} onMade={setMade} />}</Page>;
   const state = (x) => (x.blocked ? t('Blocked') : !x.until ? '' : x.until <= Date.now() ? t('Access ended on {date}', { date: onDate(x.until) }) : t('Access until {date}', { date: onDate(x.until) }));
-  const may = (x) => (x.server ? t('Everything, and the server') : x.admin ? t('Everything') : db.manageOnly ? '-' : x.role ? `${role(x.role)?.name}: ${rights(x.permissions)}` : rights(x.permissions));
+  const may = (x) => (x.server ? t('Everything, and the server') : x.admin ? t('Everything') : db.manageOnly ? '-' : x.role ? `${role(x.role)?.name || t('Role')}: ${rights(x.permissions)}` : rights(x.permissions));
   const tablets = (x) => (x.admin || x.devices === 'all' ? t('All') : [x.groups?.length && t('Groups: {names}', { names: groupNames(db, x.groups) }), ...db.devices.filter((d) => x.devices.includes(d.id)).map((d) => d.name)].filter(Boolean).join(', ') || t('None'));
   return (
     <Page>
       <PageTitle action={<Button variant="contained" href="#/users/new">{t('New user')}</Button>}>{t('Users')}</PageTitle>
+      {!db.me.admin && <Typography color="textSecondary">{t('You only see users with at most your own permissions and tablets. An administrator manages the others.')}</Typography>}
       {made && <Invited made={made} onClose={() => setMade(null)} />}
       <Section>
         <DataTable head={[t('Name'), t('Permissions'), ...(db.manageOnly ? [] : [t('Tablets')]), t('Last logged in'), '']} rows={sortBy(db.users, (x) => x.username).map((x) => ({
           key: x.id,
-          cells: [<>{guarded(x) ? x.username : <Link href={`#/users/${x.id}`}>{x.username}</Link>}{x.email && <Dim small>{x.email}</Dim>}{state(x) && <Typography variant="body2" color={x.blocked || x.until <= Date.now() ? 'error' : 'textSecondary'}>{state(x)}</Typography>}{x.hasPassword && !x.twofa && !x.passkeys.length && <Dim small>{t('No two-factor authentication')}</Dim>}{x.invited !== undefined && <Dim small>{x.invited > Date.now() ? t('Invited') : t('Cannot log in yet: no open invitation')}</Dim>}{(x.organizations || x.everywhere) && db.others && <Dim small>{also(x)}</Dim>}</>, may(x), ...(db.manageOnly ? [] : [tablets(x)]), x.loginAt ? when(x.loginAt) : '-',
+          cells: [<>{guarded(x) ? x.username : <Link href={`#/users/${x.id}`}>{x.username}</Link>}{x.email && <Dim small>{x.email}</Dim>}{state(x) && <Typography variant="body2" color={x.blocked || x.until <= Date.now() ? 'error' : 'textSecondary'}>{state(x)}</Typography>}{x.idleDays > 0 && <Dim small>{t('Not used for {count} days', { count: x.idleDays })}</Dim>}{x.hasPassword && !x.twofa && !x.passkeys.length && <Dim small>{t('No two-factor authentication')}</Dim>}{x.invited !== undefined && <Dim small>{x.invited > Date.now() ? t('Invited') : t('Cannot log in yet: no open invitation')}</Dim>}{(x.organizations || x.everywhere) && db.others && <Dim small>{also(x)}</Dim>}</>, may(x), ...(db.manageOnly ? [] : [tablets(x)]), x.loginAt ? when(x.loginAt) : '-',
             x.id !== db.me.id && !guarded(x) && <IconAction icon={Delete} danger label={t('Delete')} confirm={t('Delete this user?')} onRun={async () => { await api('DELETE', `users/${x.id}`); await reload(); }} />],
         }))} />
       </Section>

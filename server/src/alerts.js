@@ -24,7 +24,7 @@ export const PROBLEMS = {
 };
 
 /** Every kind of alert that can be turned off per channel: the problems of a tablet, and what happens on the server. */
-export const EVENTS = [...Object.keys(PROBLEMS), 'workflow', 'wipe', 'rollout', 'login', 'token', 'backup', 'certificate', 'standby'];
+export const EVENTS = [...Object.keys(PROBLEMS), 'workflow', 'wipe', 'rollout', 'login', 'token', 'unused', 'backup', 'certificate', 'standby'];
 
 /** One way to send alerts, with a queue of its own. Messages are kept until they are sent, for a day at most. */
 class Channel {

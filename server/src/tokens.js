@@ -1,4 +1,5 @@
 import { randomToken, safeEqual, sha256 } from './store.js';
+import { PERSONAL } from './auth.js';
 import { HttpError } from './errors.js';
 import { inRanges, isRanges } from './network.js';
 
@@ -11,13 +12,18 @@ const WARN = [14, 2];
 /** Everything that a token can reach, whatever its permissions. A new part of the server is closed for tokens until it is added here. */
 const PATHS = /^\/(about|overview|devices|reports)(\/|$)/;
 
+/** For a token or a service account. */
+export function checkSystem({ permissions = [] }) {
+  if (permissions.some((p) => PERSONAL.includes(p))) throw new HttpError(400, 'Only a user can manage tablets, profiles, groups and users');
+}
+
 /** From where a token works: addresses and ranges. An empty list is from everywhere. */
 export function checkNetworks(list) {
   if (!isRanges(list)) throw new HttpError(400, 'Fill in addresses or ranges, such as 192.168.1.20 or 192.168.1.0/24');
   return [...new Set(list)];
 }
 
-const expired = (t) => !!t.expiresAt && t.expiresAt <= Date.now();
+export const expired = (t) => !!t.expiresAt && t.expiresAt <= Date.now();
 
 /**
  * For restoring a backup: a token in it may have been revoked or replaced since. So only a token that is valid on this server right now stays,
@@ -60,7 +66,7 @@ export class Tokens {
     if (this.list.length >= MAX) throw new HttpError(409, 'There can be at most {max} API tokens', { params: { max: MAX } });
     // Only these fields: a token is never an administrator.
     const access = account ? { account: account.id, devices: [], groups: [] } : { ...this.auth.fields({ role, permissions, devices, groups }), networks: checkNetworks(networks) };
-    if (access.permissions?.includes('manage')) throw new HttpError(400, 'Only a user can manage tablets, profiles and groups');
+    checkSystem(access);
     const token = PREFIX + randomToken(32);
     const t = {
       id: randomToken(6), name: clean, hash: sha256(token), permissions: [], ...access,

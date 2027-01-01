@@ -29,6 +29,7 @@ const Settings = page(() => import('./pages/Settings.jsx'), 'Settings');
 const SetupAccount = page(() => import('./pages/Setup.jsx'), 'SetupAccount');
 const SetupSteps = page(() => import('./pages/Setup.jsx'), 'SetupSteps');
 const Tablets = page(() => import('./pages/Tablets.jsx'), 'Tablets');
+const Access = page(() => import('./pages/Access.jsx'), 'Access');
 const Accounts = page(() => import('./pages/Accounts.jsx'), 'Accounts');
 const Tokens = page(() => import('./pages/Tokens.jsx'), 'Tokens');
 const MustTwoFactor = page(() => import('./pages/TwoFactor.jsx'), 'MustTwoFactor');
@@ -39,7 +40,7 @@ const Workflows = page(() => import('./pages/Workflows.jsx'), 'Workflows');
 
 const PAGES = { about: About, device: Device, account: Account, compliance: Compliance, reports: Reports };
 const MANAGER_PAGES = { add: AddTablet, profiles: Profiles, groups: Groups };
-const ADMIN_PAGES = { areas: Areas, workflows: Workflows, scripts: Scripts, metrics: Metrics, rollouts: Rollouts, files: ProfileFiles, users: Users, roles: Roles, accounts: Accounts, tokens: Tokens, log: AuditLog };
+const ADMIN_PAGES = { areas: Areas, workflows: Workflows, scripts: Scripts, metrics: Metrics, rollouts: Rollouts, files: ProfileFiles, roles: Roles, access: Access, accounts: Accounts, tokens: Tokens, log: AuditLog };
 
 const Loading = ({ height = '60vh' }) => <Box sx={{ display: 'grid', placeItems: 'center', height }}><CircularProgress /></Box>;
 
@@ -58,8 +59,8 @@ function Page() {
   const first = !db.manageOnly || !db.me.admin ? null : db.organizations !== undefined ? 'organizations' : 'users';
   useEffect(() => { if (first && !name) window.location.replace(`#/${first}`); }, [first, name]);
   const elsewhere = !db.organization && (db.manageOnly || (db.places.length > 0 && db.places.every((p) => p.path)));
-  const managed = { about: About, account: Account, ...(db.me.admin && { users: Users, roles: Roles, log: AuditLog, [first]: first === 'users' ? Users : Organizations }), ...(maySet(db) && { settings: Settings }) };
-  const Shown = db.manageOnly ? managed[name] || (first ? managed[first] : Places) : PAGES[name] || (name === 'organizations' && db.organizations !== undefined && Organizations) || (name === 'settings' && maySet(db) && Settings) || (name === 'apps' && may(db, 'apps') && Releases) || (may(db, 'manage') && MANAGER_PAGES[name]) || (db.me.admin && ADMIN_PAGES[name]) || (elsewhere ? Places : Tablets);
+  const managed = { about: About, account: Account, ...(db.me.admin && { users: Users, roles: Roles, access: Access, log: AuditLog, [first]: first === 'users' ? Users : Organizations }), ...(maySet(db) && { settings: Settings }) };
+  const Shown = db.manageOnly ? managed[name] || (first ? managed[first] : Places) : PAGES[name] || (name === 'organizations' && db.organizations !== undefined && Organizations) || (name === 'settings' && maySet(db) && Settings) || (name === 'apps' && may(db, 'apps') && Releases) || (may(db, 'manage') && MANAGER_PAGES[name]) || (name === 'users' && may(db, 'users') && Users) || (db.me.admin && ADMIN_PAGES[name]) || (elsewhere ? Places : Tablets);
   return <Suspense fallback={<Loading />}><Shown /></Suspense>;
 }
 

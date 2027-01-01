@@ -9,6 +9,7 @@ export const NOTICES = {
   rollout: { label: msg('A rollout starts, finishes or is paused') },
   login: { label: msg('Too many failed logins or wrong API tokens') },
   token: { label: msg('An API token ends soon') },
+  unused: { label: msg('An account has not been used for a long time') },
   backup: { label: msg('The daily backup failed') },
   certificate: { label: msg('The certificate of the server expires soon'), main: true },
   standby: { label: msg('The standby server takes over or cannot be reached'), main: true },

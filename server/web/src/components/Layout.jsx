@@ -96,7 +96,7 @@ const menu = (db) => {
   if (db.manageOnly) {
     return [
       ['organizations', t('Organizations'), Business, [['organizations', t('Organizations'), db.organizations !== undefined]]],
-      ['users', t('Users'), People, [['users', t('Users'), admin], ['roles', t('Roles'), admin]]],
+      ['users', t('Users'), People, [['users', t('Users'), admin], ['roles', t('Roles'), admin], ['access', t('Who has access'), admin]]],
       ['settings', t('Settings'), SettingsIcon, [['settings', t('General'), sets], ['settings/server', t('Address and certificate'), sets], ['settings/login', t('Log in through a provider'), sets], ['settings/alerts', t('Alerts'), sets], ['settings/backup', t('Backup'), sets]]],
       ['log', t('Log'), Assessment, [['log', t('Log'), admin]]],
       ['about', t('About Tablora'), Info, [['about', t('About Tablora'), true]]],
@@ -107,7 +107,7 @@ const menu = (db) => {
     ['configuration', t('Configuration'), Layers, [['profiles', t('Profiles'), manager], ['scripts', t('Scripts'), admin], ['workflows', t('Workflows'), admin]]],
     ['apps', t('Updates & apps'), Apps, [['apps', t('Apps'), may(db, 'apps')], ['rollouts', t('Staged rollouts'), admin], ['files', t('Files for profiles'), admin]]],
     ['monitoring', t('Monitoring'), Assessment, [['compliance', t('Compliance'), true], ['reports', t('Reports'), true], ['metrics', t('Measurements'), admin], ['log', t('Log'), admin]]],
-    ['users', t('Users'), People, [['users', t('Users'), admin], ['roles', t('Roles'), admin], ['accounts', t('Service accounts'), admin], ['tokens', t('API tokens'), admin]]],
+    ['users', t('Users'), People, [['users', t('Users'), may(db, 'users')], ['roles', t('Roles'), admin], ['access', t('Who has access'), admin], ['accounts', t('Service accounts'), admin], ['tokens', t('API tokens'), admin]]],
     ['settings', t('Settings'), SettingsIcon, [['settings', t('General'), sets], ['settings/server', t('Address and certificate'), sets && !db.organization], ['settings/home-assistant', t('Home Assistant'), sets], ['settings/login', t('Log in through a provider'), sets], ['settings/alerts', t('Alerts'), sets], ['settings/backup', t('Backup'), sets], ['organizations', t('Organizations'), db.organizations !== undefined]]],
     ['about', t('About Tablora'), Info, [['about', t('About Tablora'), true]]],
   ].map(([id, label, icon, items]) => ({ id, label, icon, items: only(items) })).filter((g) => g.items.length);

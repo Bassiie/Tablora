@@ -11,7 +11,7 @@ import { keepTokens } from '../src/tokens.js';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tablora-tokens-'));
 test.after(() => fs.rmSync(root, { recursive: true, force: true }));
-const ALL = Object.keys(PERMISSIONS).filter((p) => p !== 'manage'); // that one is never for a token
+const ALL = Object.keys(PERMISSIONS).filter((p) => !['manage', 'users'].includes(p)); // those are never for a token
 
 async function start(t) {
   const a = await createApp({ dataDir: fs.mkdtempSync(path.join(root, 'x')), adminPassword: 'secret123' });
