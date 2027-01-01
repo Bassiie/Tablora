@@ -4,6 +4,9 @@ import { HttpError } from './errors.js';
 const PREFIX = 'tablora_';
 const DAY = 86400_000;
 const MAX = 100;
+/** How many days before the end there is an alert. The first one is not for a token that is short anyway. */
+const WARN = [14, 2];
+
 /** Everything that a token can reach, whatever its permissions. A new part of the server is closed for tokens until it is added here. */
 const PATHS = /^\/(about|overview|devices|reports)(\/|$)/;
 
@@ -78,6 +81,19 @@ export class Tokens {
       id: t.account ? `account ${a.id}` : `token ${t.id}`, tokenId: t.id, username: `${a.name} (API)`, token: true, admin: false,
       role: a.role, permissions: a.permissions, devices: a.devices, groups: a.groups, language: 'en',
     };
+  }
+
+  /** Tokens that end soon, each once per moment in WARN: { name, days }. */
+  ending(now = Date.now()) {
+    return this.list.flatMap((t) => {
+      const left = (t.expiresAt - now) / DAY;
+      const step = WARN.findLast((d) => left <= d);
+      if (!t.expiresAt || left <= 0 || !step || (t.warned && t.warned <= step) || !this.identity(t)) return [];
+      if (step === WARN[0] && t.expiresAt - t.createdAt <= 2 * step * DAY) return [];
+      t.warned = step;
+      this.store.save();
+      return [{ name: this.nameOf(t), days: Math.ceil(left) }];
+    });
   }
 
   byId(id) {

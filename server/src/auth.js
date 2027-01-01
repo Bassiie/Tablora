@@ -139,7 +139,7 @@ export class Auth {
   /** `organization` is only there for another organization than the main one; see Organizations. */
   constructor(store, organization = null) {
     Object.assign(this, { store, organization });
-    this.sessions = new Map(); // sid -> { userId, exp, id, at, seenAt, provenAt, ip, agent, provider }
+    this.sessions = new Map(); // sid -> { userId, exp, id, at, seenAt, provenAt, ip, agent, provider, passkey }
     this.passkeys = new Passkeys(this);
     this.byAddress = new Limiter(8, 5);
     // An address can be changed or forged, a user name cannot.
@@ -257,11 +257,15 @@ export class Auth {
     return `${user.id}.${crypto.createHmac('sha256', user.password).update(`browser ${user.id}`).digest('base64url')}`;
   }
 
-  /** `known` is what an earlier login in this browser got from knownBrowser. */
+  isKnown(user, known) {
+    return !!user.password && !!known && safeEqual(known, this.knownBrowser(user));
+  }
+
+  /** `known` is what an earlier login in this browser got from knownBrowser. The answer tells whether it was right. */
   async login(ip, username, password, code, known) {
     const name = String(username).trim().toLowerCase().slice(0, 100);
     const user = this.users.find((u) => u.username === name);
-    const account = user?.password && known && safeEqual(known, this.knownBrowser(user)) ? `known ${user.id}` : `name ${name}`;
+    const account = user && this.isKnown(user, known) ? `known ${user.id}` : `name ${name}`;
     this.byUser.check(account);
     const last = [this.byAddress.hit(ip), this.byUser.hit(account)].some(Boolean);
     const refuse = (message, extra) => {
@@ -281,11 +285,11 @@ export class Auth {
       user.password = better;
       this.store.flush();
     }
-    return this.session(user);
+    return { ...this.session(user), known: account.startsWith('known ') };
   }
 
   /** `credential` is the answer of the browser; see Passkeys. */
-  loginWithPasskey(ip, credential, nonces) {
+  loginWithPasskey(ip, credential, nonces, known) {
     const last = this.byAddress.hit(ip);
     let user;
     try {
@@ -296,7 +300,7 @@ export class Auth {
     }
     this.checkLocal(user, ip, last);
     this.byAddress.clear(ip);
-    return this.session(user);
+    return { ...this.session(user, { passkey: true }), known: this.isKnown(user, known) };
   }
 
   /** Only for who proved to be this user: others do not get to know that the account exists. */
@@ -310,13 +314,13 @@ export class Auth {
     if (this.mustUseProvider(user)) throw new HttpError(403, 'You can only log in through the provider');
   }
 
-  /** `provider`: logged in through OpenID Connect, which then takes care of two-factor authentication. */
-  session(user, { provider, maxAge = SESSION_MS, provenAt = Date.now() } = {}) {
+  /** `provider`: logged in through OpenID Connect, which then takes care of two-factor authentication. `passkey`: showed a passkey, which is as good; see hasFactor. */
+  session(user, { provider, passkey, maxAge = SESSION_MS, provenAt = Date.now() } = {}) {
     const sid = randomToken(32);
     const now = Date.now();
     user.loginAt = now;
     this.store.save?.();
-    this.sessions.set(sid, { userId: user.id, exp: now + maxAge, provenAt, id: randomToken(9), at: now, seenAt: now, provider });
+    this.sessions.set(sid, { userId: user.id, exp: now + maxAge, provenAt, id: randomToken(9), at: now, seenAt: now, provider, passkey });
     return { sid, user, maxAge };
   }
 
@@ -352,7 +356,16 @@ export class Auth {
     if (passkey) await this.limited(user, () => this.passkeys.verify(passkey, user));
     else await this.limited(user, async () => (user.totp && this.checkCode(user, secret)) || this.matches(user, secret), 'That is not correct');
     const s = this.sessions.get(sid);
-    if (s) s.provenAt = Date.now();
+    if (s) Object.assign(s, { provenAt: Date.now(), ...(passkey && { passkey: true }) });
+  }
+
+  /**
+   * Whether this session is good enough where two-factor authentication is mandatory. A passkey only counts if it was used in this session:
+   * somebody who has one can also log in with just the password.
+   */
+  hasFactor(user, sid) {
+    const s = this.sessionOf(sid);
+    return !!user.totp || (!!user.passkeys?.length && !!s?.passkey) || (!!user.oidc && !!s?.provider);
   }
 
   /** Code from the app, or a recovery code; both work only once. */

@@ -10,7 +10,7 @@ import { isMultiTenant } from './oidc.js';
 import { sha256 } from './store.js';
 
 const DEFAULTS = {
-  language: 'en', logo: '', httpsUrl: '', httpUrl: '', names: [], require2fa: false, requireEmail: false, forgot: false, trustProxy: false, proxies: [], httpsOnly: false,
+  language: 'en', logo: '', httpsUrl: '', httpUrl: '', names: [], require2fa: false, force2fa: false, requireEmail: false, forgot: false, trustProxy: false, proxies: [], httpsOnly: false,
   mqtt: { enabled: false, host: '', port: 1883, tls: false, insecure: false, user: '', password: '', commands: Object.keys(COMMANDS) },
   smtp: { enabled: false, host: '', port: 587, security: 'starttls', insecure: false, user: '', password: '', from: '', to: [], recovery: true, skip: [] },
   webhook: { enabled: false, url: '', format: 'json', token: '', insecure: false, recovery: true, skip: [] },
@@ -22,7 +22,7 @@ const DEFAULTS = {
   log: { days: 365 },
 };
 /** What belongs to the whole server: only the main organization can change it. */
-export const SERVER = ['httpsUrl', 'httpUrl', 'names', 'trustProxy', 'proxies', 'httpsOnly'];
+export const SERVER = ['httpsUrl', 'httpUrl', 'names', 'trustProxy', 'proxies', 'httpsOnly', 'force2fa'];
 const GROUPS = ['mqtt', 'smtp', 'webhook', 'oidc', 'backup', 'location', 'usage', 'attestation', 'log'];
 const SECRETS = [['mqtt', 'password'], ['smtp', 'password'], ['webhook', 'token'], ['oidc', 'clientSecret'], ['backup', 'passphrase']];
 
@@ -48,6 +48,7 @@ const RULES = {
   httpUrl: [origin('http'), 'Address with http, for example http://192.168.1.10:8080'],
   names: [(v) => Array.isArray(v) && v.length <= 20 && v.every((x) => typeof x === 'string' && (net.isIP(x) || /^[a-z0-9]([a-z0-9.-]{0,250}[a-z0-9])?$/i.test(x))), 'Extra names'],
   require2fa: [bool, 'Two-factor authentication required'],
+  force2fa: [bool, 'Two-factor authentication required in all organizations'],
   requireEmail: [bool, 'E-mail address required'],
   forgot: [bool, 'Forgot password on the login page'],
   trustProxy: [bool, 'Behind a reverse proxy'],

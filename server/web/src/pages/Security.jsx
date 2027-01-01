@@ -28,11 +28,12 @@ function Sessions({ list, change }) {
   );
 }
 
-function PasskeyList({ list, change, set }) {
+/** `must`: in the page where two-factor authentication has to be set up; `onAdded` then goes on. */
+export function PasskeyList({ list, change, set, must, onAdded }) {
   const [version, renew] = useVersion();
-  const add = async (f) => { set(await createPasskey(f.get('name'))); await reload(); renew(); };
+  const add = async (f) => { const made = await createPasskey(f.get('name')); set?.(made); await (onAdded || reload)(); renew(); };
   return (
-    <Section title={t('Passkeys')}>
+    <Section title={must ? t('Or use a passkey') : t('Passkeys')} sx={must && { maxWidth: 480 }}>
       <Dim small>{t('Log in with your fingerprint, face or PIN instead of your password and code. A passkey only works on the real address of this server, so a fake website cannot use it.')}</Dim>
       {list.length > 0 && (
         <DataTable head={[t('Name'), t('Address'), t('Last used'), '']} rows={list.map((p) => ({

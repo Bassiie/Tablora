@@ -22,13 +22,16 @@ const enc = encodeURIComponent;
 const kept = () => t('Set; leave empty to keep it');
 
 function General({ s, save }) {
+  const { organization, organizations } = useDb();
+  const forced = !!organization && s.force2fa;
   return (
     <Section title={t('General')}>
-      <Form ok={t('Saved')} onSend={(f) => save({ language: f.get('language'), require2fa: f.has('require2fa'), requireEmail: f.has('requireEmail'), forgot: f.has('forgot') })}>
+      <Form ok={t('Saved')} onSend={(f) => save({ language: f.get('language'), ...(!forced && { require2fa: f.has('require2fa') }), ...(organizations > 0 && { force2fa: f.has('force2fa') }), requireEmail: f.has('requireEmail'), forgot: f.has('forgot') })}>
         {(busy) => (
           <Page>
             <Fields><Field label={t('Language of alerts and names in Home Assistant')} name="language" defaultValue={s.language} options={Object.entries(LANGUAGES)} /></Fields>
-            <Check label={t('Two-factor authentication mandatory for all users')} name="require2fa" defaultChecked={s.require2fa} />
+            <Check label={t('Two-factor authentication mandatory for all users')} name="require2fa" defaultChecked={s.require2fa || forced} disabled={forced} help={forced ? t('The administrators of the server made this mandatory in every organization.') : t('With a code from an app, or a passkey.')} />
+            {organizations > 0 && <Check label={t('Also mandatory in all other organizations')} name="force2fa" defaultChecked={s.force2fa} help={t('For this organization as well. Their administrators see it and cannot turn it off.')} />}
             <Check label={t('E-mail address required for users')} name="requireEmail" defaultChecked={s.requireEmail} help={t('For new users, and for others as soon as you change them. Everybody can still log in.')} />
             <Check label={t('Forgot password on the login page')} name="forgot" defaultChecked={s.forgot} help={t('Users with an e-mail address can have a link sent to choose a new password. Whoever can read that mailbox can use it, so two-factor authentication is still asked. This needs e-mail under Alerts and the address of this server.')} />
             <Row><Submit busy={busy}>{t('Save')}</Submit><Button href="#/setup">{t('Open the setup again')}</Button></Row>

@@ -165,6 +165,38 @@ test('passkeys: adding one, logging in with it and confirming an action', async 
   assert.equal((await enter(s.browser(), d)).status, 400);
 });
 
+test('passkeys: one counts as the second factor, but not for who only knows the password', async (t) => {
+  const s = await start(t);
+  await login(s.api);
+  const d = device();
+  await add(s.api, d);
+  const key = s.browser();
+  await enter(key, d);
+  const password = s.browser();
+  await login(password);
+  assert.equal((await password('PATCH', 'settings', { require2fa: true })).status, 400, 'not with the password alone');
+  assert.equal((await key('PATCH', 'settings', { require2fa: true })).status, 200);
+  assert.ok(!(await key('GET', 'overview')).body.mustSetup2fa);
+
+  assert.equal((await password('GET', 'overview')).body.mustSetup2fa, true);
+  assert.equal((await password('GET', 'settings')).status, 403);
+  const stranger = device();
+  assert.equal((await password('POST', 'me/2fa/begin', { password: 'secret123' })).status, 403, 'no other second factor instead');
+  assert.equal((await add(password, stranger)).status, 403);
+  assert.equal((await password('DELETE', `me/passkeys/${d.id}`)).status, 403);
+  await password('POST', 'me/confirm', { secret: 'secret123' });
+  assert.equal((await password('GET', 'overview')).body.mustSetup2fa, true, 'the password proves nothing new');
+  const options = (await password('POST', 'me/confirm/options')).body;
+  assert.equal((await password('POST', 'me/confirm', { passkey: d.get(options) })).status, 200);
+  assert.ok(!(await password('GET', 'overview')).body.mustSetup2fa);
+
+  // Without any passkey left it has to be set up again, and a new passkey does that.
+  await key('DELETE', `me/passkeys/${d.id}`);
+  assert.equal((await key('GET', 'overview')).body.mustSetup2fa, true);
+  assert.equal((await add(key, stranger)).status, 200);
+  assert.ok(!(await key('GET', 'overview')).body.mustSetup2fa);
+});
+
 test('passkeys: everything that is not right is refused', async (t) => {
   const s = await start(t);
   await login(s.api);

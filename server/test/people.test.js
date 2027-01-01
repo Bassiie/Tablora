@@ -18,10 +18,10 @@ async function start(t) {
   await once(a.server, 'listening');
   t.after(async () => { a.server.close(); a.server.closeAllConnections(); await once(a.server, 'close'); });
   const browser = (organization) => {
-    let cookie = '';
+    let cookie = '', known = '';
     return async (method, url, body) => {
-      const r = await fetch(`http://127.0.0.1:${a.server.address().port}/api/${url}`, { method, headers: { 'X-MDM': '1', 'content-type': 'application/json', origin: ORIGIN, cookie, ...(organization && { 'X-Organization': organization }) }, body: body && JSON.stringify(body) });
-      for (const c of r.headers.getSetCookie()) if (c.startsWith('mdm_sid=')) [cookie] = c.split(';');
+      const r = await fetch(`http://127.0.0.1:${a.server.address().port}/api/${url}`, { method, headers: { 'X-MDM': '1', 'content-type': 'application/json', origin: ORIGIN, cookie: [cookie, url.startsWith('login') && known].filter(Boolean).join('; '), ...(organization && { 'X-Organization': organization }) }, body: body && JSON.stringify(body) });
+      for (const c of r.headers.getSetCookie()) if (c.startsWith('mdm_sid=')) [cookie] = c.split(';'); else if (c.startsWith('mdm_known=')) [known] = c.split(';');
       return { status: r.status, body: await r.json().catch(() => null) };
     };
   };
@@ -238,6 +238,45 @@ test('a message to the user when the account changes', async (t) => {
   mail.reject = true;
   assert.equal((await s.api('PATCH', `users/${anna.id}`, { password: 'tablet-pass-5' })).status, 200, 'a broken mail server stops nothing');
   await sleep(100);
+});
+
+test('a message after logging in with a new browser', async (t) => {
+  const s = await start(t);
+  const mail = await smtp(t);
+  await s.api('PATCH', 'settings', { smtp: mail.settings });
+  const anna = await user(s, 'anna', { email: 'anna@test.nl' });
+  const count = async (n, what) => { await until(() => mail.mails.length >= n); await sleep(100); assert.equal(mail.mails.length, n, what); };
+  await anna.login('wrong-pass-1');
+  await anna.login();
+  await count(1);
+  assert.match(mail.mails[0], /was not used for it before/);
+  await anna.login();
+  await count(1, 'the same browser');
+  await anna.b('POST', 'me/password', { current: PASS, next: 'tablet-pass-2' });
+  await count(2);
+  await anna.login('tablet-pass-2');
+  await count(2, 'still known after choosing another password in it');
+  for (let i = 0; i < 8; i++) await anna.login('tablet-pass-2', s.browser());
+  await sleep(200);
+  assert.ok(mail.mails.length <= 7, 'nobody can fill the mailbox');
+});
+
+test('two-factor authentication for every organization', async (t) => {
+  const s = await start(t);
+  const org = (await s.api('POST', 'organizations', { name: 'North', code: 'north', mine: true })).body;
+  const north = s.organizations.running.get(org.id);
+  await north.auth.create({ username: 'bert', password: PASS, admin: true });
+  const bert = s.browser('north');
+  await bert('POST', 'login', { username: 'bert', password: PASS });
+  assert.equal((await bert('PATCH', 'settings', { force2fa: false })).status, 403);
+  assert.equal((await s.api('PATCH', 'settings', { force2fa: true })).status, 400, 'first the own account');
+  s.auth.users[0].totp = { secret: 'JBSWY3DPEHPK3PXP', last: 0, recovery: [] };
+  assert.equal((await s.api('PATCH', 'settings', { force2fa: true })).status, 200);
+  assert.equal((await bert('GET', 'overview')).body.mustSetup2fa, true);
+  assert.equal(north.settings.view().force2fa, true);
+  assert.equal(north.store.data.system?.force2fa, undefined, 'it stays a setting of the server');
+  await s.api('PATCH', 'settings', { force2fa: false });
+  assert.ok(!(await bert('GET', 'overview')).body.mustSetup2fa);
 });
 
 test('passwords that are easy to guess', async (t) => {

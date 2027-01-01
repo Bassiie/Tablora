@@ -131,8 +131,8 @@ export class Organizations {
       get host() { return record().host; },
       get path() { return this.host ? '' : pathOf(record()); }, // after the address of the server
       get server() {
-        const { httpsUrl, httpUrl, trustProxy, proxies, httpsOnly } = main.settings.all;
-        return { httpsUrl: moved(httpsUrl), httpUrl: moved(httpUrl), names: [], trustProxy, proxies, httpsOnly };
+        const { httpsUrl, httpUrl, trustProxy, proxies, httpsOnly, force2fa } = main.settings.all;
+        return { httpsUrl: moved(httpsUrl), httpUrl: moved(httpUrl), names: [], trustProxy, proxies, httpsOnly, force2fa };
       },
       tls: main.tls,
       central: this.central.about(id),
@@ -354,7 +354,10 @@ export class Organizations {
 
   /** The settings of the server changed. */
   serverChanged() {
-    if (this.main.settings.all.httpsOnly) for (const app of this.running.values()) app.devices.disconnectInsecure();
+    for (const app of this.running.values()) {
+      if (this.main.settings.all.httpsOnly) app.devices.disconnectInsecure();
+      app.kickWithoutFactor();
+    }
   }
 
   /** Guessing the short name of an organization, or passwords in many of them at the same time. */
