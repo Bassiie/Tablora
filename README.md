@@ -55,7 +55,8 @@ One server in Docker, one app on the tablets, no cloud and no accounts elsewhere
 - **Workflows:** let something happen by itself, such as a message when the battery is almost empty or another profile at night.
 - **Areas:** start a workflow when a tablet enters or leaves a place, such as a building.
 - **Home Assistant:** every tablet appears by itself as a device, with the Tablora integration or through MQTT.
-- **Users:** roles and permissions per tablet or group, also for managing tablets without the rest of the server, passkeys, two-factor authentication and encrypted backups. Log in with OpenID Connect if you like, such as Entra ID or Keycloak.
+- **Users:** roles and permissions per tablet or group, also for managing tablets without the rest of the server, passkeys, two-factor authentication and encrypted backups.
+  Invite people by e-mail or with a link, so they choose their own password. Log in with OpenID Connect if you like, such as Entra ID or Keycloak.
 - **Service accounts and API tokens:** let other systems read and control tablets, with only the permissions that they need. They cannot log in to the web UI.
 - **Several organizations on one server:** each with its own tablets, users, settings and backups.
 - **Two servers, if you like:** a second one follows the first and can take over, by hand or by itself.

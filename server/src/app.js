@@ -11,6 +11,7 @@ import { Store, randomToken } from './store.js';
 import { Auth, Limiter, NO_INVITE, PERMISSIONS, permissionsOf } from './auth.js';
 import { AGENT_PACKAGE, Devices } from './devices.js';
 import { Enrollments } from './enrollment.js';
+import { Invitations } from './invitations.js';
 import { HttpError } from './errors.js';
 import { Accounts } from './accounts.js';
 import { Events } from './events.js';
@@ -145,6 +146,7 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
   const enrollments = new Enrollments(store, trust);
   const devices = new Devices(store, enrollments, others.taken);
   const mailer = new Mailer(store, settings, mailDelay, outbound);
+  const invitations = new Invitations(store, settings, auth, mailer, organization);
   const webhook = new Webhook(store, settings, mailDelay, outbound);
   const alerts = new Alerts(store, devices, [mailer, webhook], settings);
   started.push(alerts);
@@ -435,6 +437,20 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
     }));
     res.json({ ok: true });
   });
+  // Somebody who was invited chooses a password; see Invitations.
+  app.post('/api/login/invite/check', json, (req, res) => {
+    const { username } = invitations.find(req.ip, req.body?.code);
+    res.json({ username, ...(organization && { name: organization.name, organization: organization.code }) });
+  });
+  app.post('/api/login/invite', json, async (req, res) => {
+    const { code, password, language } = req.body || {};
+    if (language !== undefined && !LANGUAGES.includes(language)) throw new HttpError(400, 'Unknown language');
+    const r = await invitations.accept(req.ip, { code, password, language });
+    store.audit(r.user.username, 'Accepted the invitation', req.ip);
+    startSession(req, res, r);
+    changed();
+    res.json({ ok: true });
+  });
   app.use('/api', (req, res, next) => {
     if (req.user) return next(); // an API token
     const sid = auth.sid(req);
@@ -615,6 +631,7 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
       ...(admin && store.data.setup && { setup: true }),
       // To choose from in a profile. What is in a script is only for administrators.
       ...(manages(user) && { enrollments: enrollments.views(), files: store.data.files, scripts: admin ? scripts.list : scripts.list.map(({ id, name }) => ({ id, name })) }),
+      ...(admin && { inviting: { mail: settings.all.smtp.enabled, required: settings.all.requireEmail } }),
       ...(admin && { users: auth.users.map((u) => auth.view(u)), roles: auth.roles, tokens: tokens.view(), accounts: accounts.list.map((a) => ({ ...a, tokens: tokens.view(a.id) })), rollouts: store.data.rollouts, workflows: workflows.view(), areas: areas.list, sources: Object.entries(SOURCES).map(([key, { msg, unit = '', kind }]) => ({ key, msg, unit, kind })) }),
     });
   });
@@ -815,13 +832,31 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
   app.put('/api/restore', adminOnly, recent, (req, res) =>
     receiveBackup(req, backups.dir, (file, passphrase) => restore(req, res, file, passphrase, 'upload')));
 
+  /** As the administrator sees this server; only a browser sends Origin. */
+  const browserAddress = (req) => (URL.canParse(req.headers.origin) ? new URL(req.headers.origin).origin : `${req.protocol}://${req.headers.host}`);
   app.post('/api/users', adminOnly, recent, json, async (req, res) => {
-    const u = await auth.create(req.body || {});
+    const { invite, ...body } = req.body || {}; // 'mail' or 'link' instead of a password
+    const emailRequired = settings.all.requireEmail;
+    if (invite) invitations.check(invite, String(body.email ?? '').trim());
+    const u = await auth.create(body, { invited: !!invite, emailRequired });
     log(req, 'Created user', u.username);
-    res.json(auth.view(u));
+    const sent = invite && await invitations.send(u, invite, browserAddress(req));
+    res.json({ ...auth.view(u), ...(sent && { invitation: sent }) });
+  });
+  app.post('/api/users/:id/invite', adminOnly, recent, json, async (req, res) => {
+    const u = auth.get(req.params.id);
+    const sent = await invitations.send(u, req.body?.how, browserAddress(req));
+    log(req, 'Created a new invitation', u.username);
+    res.json({ username: u.username, invitation: sent });
+  });
+  app.delete('/api/users/:id/invite', adminOnly, (req, res) => {
+    const u = auth.get(req.params.id);
+    invitations.withdraw(u);
+    log(req, 'Withdrew the invitation', u.username);
+    res.json({ ok: true });
   });
   app.patch('/api/users/:id', adminOnly, recent, json, async (req, res) => {
-    const u = await auth.update(req.params.id, req.body || {});
+    const u = await auth.update(req.params.id, req.body || {}, { emailRequired: settings.all.requireEmail });
     log(req, 'Changed user', u.username);
     kick((c) => c.userId === u.id);
     res.json(auth.view(u));

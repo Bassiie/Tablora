@@ -3,13 +3,14 @@ import { EVENTS } from './alerts.js';
 import { HttpError } from './errors.js';
 import { checkGroups } from './groups.js';
 import { LANGUAGES } from './i18n.js';
+import { isEmail } from './mail.js';
 import { COMMANDS } from './mqtt.js';
 import { isRange } from './network.js';
 import { isMultiTenant } from './oidc.js';
 import { sha256 } from './store.js';
 
 const DEFAULTS = {
-  language: 'en', logo: '', httpsUrl: '', httpUrl: '', names: [], require2fa: false, trustProxy: false, proxies: [], httpsOnly: false,
+  language: 'en', logo: '', httpsUrl: '', httpUrl: '', names: [], require2fa: false, requireEmail: false, trustProxy: false, proxies: [], httpsOnly: false,
   mqtt: { enabled: false, host: '', port: 1883, tls: false, insecure: false, user: '', password: '', commands: Object.keys(COMMANDS) },
   smtp: { enabled: false, host: '', port: 587, security: 'starttls', insecure: false, user: '', password: '', from: '', to: [], recovery: true, skip: [] },
   webhook: { enabled: false, url: '', format: 'json', token: '', insecure: false, recovery: true, skip: [] },
@@ -28,7 +29,6 @@ const SECRETS = [['mqtt', 'password'], ['smtp', 'password'], ['webhook', 'token'
 const text = (max) => (v) => typeof v === 'string' && v.length <= max && !/[\r\n]/.test(v);
 const bool = (v) => typeof v === 'boolean';
 const int = (a, b) => (v) => Number.isInteger(v) && v >= a && v <= b;
-const mail = (v) => typeof v === 'string' && /^[^\s@<>,;"]+@[^\s@<>,;"]+$/.test(v) && v.length < 255;
 const origin = (scheme) => (v) => v === '' || (typeof v === 'string' && new RegExp(`^${scheme}://[^\\s'"/?#@]+$`).test(v) && URL.canParse(v));
 /** Without a name and password in it: those belong in the token, which is kept secret. */
 const webAddress = (v) => v === '' || (typeof v === 'string' && v.length <= 2000 && /^https?:\/\/[^\s]+$/i.test(v) && URL.canParse(v) && !new URL(v).username && !new URL(v).password);
@@ -46,6 +46,7 @@ const RULES = {
   httpUrl: [origin('http'), 'Address with http, for example http://192.168.1.10:8080'],
   names: [(v) => Array.isArray(v) && v.length <= 20 && v.every((x) => typeof x === 'string' && (net.isIP(x) || /^[a-z0-9]([a-z0-9.-]{0,250}[a-z0-9])?$/i.test(x))), 'Extra names'],
   require2fa: [bool, 'Two-factor authentication required'],
+  requireEmail: [bool, 'E-mail address required'],
   trustProxy: [bool, 'Behind a reverse proxy'],
   proxies: [(v) => Array.isArray(v) && v.length <= 20 && v.every((x) => typeof x === 'string' && isRange(x)), 'Address of the proxy'],
   httpsOnly: [bool, 'Tablets over https only'],
@@ -58,8 +59,8 @@ const RULES = {
   smtp: {
     enabled: [bool, 'E-mail on'], host: [text(253), 'SMTP server'], port: [int(1, 65535), 'Port'],
     security: [(v) => ['tls', 'starttls', 'none'].includes(v), 'Security'], insecure: [bool, 'Certificate check'],
-    user: [text(255), 'User name'], password: [text(500), 'Password'], from: [(v) => v === '' || mail(v), 'Sender'],
-    to: [(v) => Array.isArray(v) && v.length <= 20 && v.every(mail), 'Recipients'], recovery: [bool, 'Recovery messages'], skip,
+    user: [text(255), 'User name'], password: [text(500), 'Password'], from: [(v) => v === '' || isEmail(v), 'Sender'],
+    to: [(v) => Array.isArray(v) && v.length <= 20 && v.every(isEmail), 'Recipients'], recovery: [bool, 'Recovery messages'], skip,
   },
   webhook: {
     enabled: [bool, 'Webhook on'], url: [webAddress, 'Address of the webhook'], format: [(v) => ['json', 'ntfy'].includes(v), 'Format'],

@@ -123,6 +123,8 @@ export async function boot() {
   if (window.location.hash === '#/oidc') await fromProvider().catch(() => {});
   const [, id, code] = /^#\/join\/(\w+)\/([\w-]+)$/.exec(window.location.hash) || [];
   if (code) return setState({ phase: 'join', join: { id, code } });
+  const [, org, invite] = /^#\/welcome\/(\w+)\/([\w-]+)$/.exec(window.location.hash) || [];
+  if (invite) return setState({ phase: 'welcome', join: { id: org === '0' ? '' : org, code: invite } });
   if (needed) return setState({ phase: 'setup', setupAllowed: allowed });
   await start().catch(() => getState().db || setState({ phase: 'login' }));
 }

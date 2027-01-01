@@ -216,6 +216,14 @@ Rollouts and workflows go on where they were. An alert can be sent twice.
   - It does not include users, the settings of the server, backups, the log, workflows, uploads, lost mode and the factory reset. In a profile, such a user sees which scripts run but cannot
     change that. A profile can let a tablet erase itself after too many wrong lock codes, and this user can set that too.
   - API tokens and service accounts never get it, also not through a role.
+- **New users** are always made by an administrator, under **Users > New user**; nobody can sign up. The only exception is *Create users automatically* for a [login provider](#logging-in-through-a-provider),
+  which is off by default. You choose how the user gets a password:
+  - *An invitation by e-mail.* This needs the mail server under **Settings > Alerts**. If sending fails, you see the link and can pass it on yourself.
+  - *A link that you pass on.* This works without a mail server. Use a way that only this person can read.
+  - *You choose one now.*
+  - A link works once, for 3 days. Until the user has chosen a password, nobody can log in with that account. On the page of the user you can make a new link, which ends the old one, or withdraw it.
+    Another e-mail address also ends it. After restoring a backup no link from before works, so make new ones.
+- **E-mail address:** optional for every user. Under **Settings > General** you can require it, for new users and for others as soon as you change them. Users without one can still log in.
 - A **role** is a named set of permissions for several users, made under Users > Roles. A user has a role or own permissions, not both. Changing a
   role applies right away to everyone who has it. [Service accounts](#service-accounts) can have a role too. Which tablets a user may see is still chosen per user.
 - **Assigning a profile:** on the page of the profile, under **Assigned to**, choose tablets, groups, or both. With **Except these tablets** you leave out

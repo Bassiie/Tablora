@@ -13,6 +13,7 @@ import { keepWorkflows } from './workflows.js';
 import { keepAreas } from './areas.js';
 import { keepAccounts } from './accounts.js';
 import { keepTokens } from './tokens.js';
+import { dropInvites } from './invitations.js';
 import { Settings } from './settings.js';
 import { HttpError } from './errors.js';
 
@@ -287,6 +288,7 @@ export class Backups {
         const off = keepWorkflows(db, this.store.data);
         keepAreas(db, this.store.data);
         keepAccounts(db, this.store.data);
+        dropInvites(db);
         const revoked = keepTokens(db, this.store.data);
         this.store.replace(db);
         // Backups from before 0.9 have no measurements; then the current ones stay.
