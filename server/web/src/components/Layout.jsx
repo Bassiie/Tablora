@@ -89,9 +89,10 @@ export const PlainLayout = ({ children, width }) => <Box sx={{ display: 'flex' }
 /** The menu: groups of [address, name, whether this user may see it]. */
 const menu = (db) => {
   const { admin } = db.me;
+  const manager = may(db, 'manage');
   return [
-    ['tablets', t('Tablets'), TabletIcon, [['', t('All tablets'), true], ['groups', t('Groups'), admin], ['areas', t('Areas'), admin], ['add', t('Add tablet'), admin]]],
-    ['configuration', t('Configuration'), Layers, [['profiles', t('Profiles'), admin], ['scripts', t('Scripts'), admin], ['workflows', t('Workflows'), admin]]],
+    ['tablets', t('Tablets'), TabletIcon, [['', t('All tablets'), true], ['groups', t('Groups'), manager], ['areas', t('Areas'), admin], ['add', t('Add tablet'), manager]]],
+    ['configuration', t('Configuration'), Layers, [['profiles', t('Profiles'), manager], ['scripts', t('Scripts'), admin], ['workflows', t('Workflows'), admin]]],
     ['apps', t('Updates & apps'), Apps, [['apps', t('Apps'), may(db, 'apps')], ['rollouts', t('Staged rollouts'), admin], ['files', t('Files for profiles'), admin]]],
     ['monitoring', t('Monitoring'), Assessment, [['compliance', t('Compliance'), true], ['reports', t('Reports'), true], ['metrics', t('Measurements'), admin], ['log', t('Log'), admin]]],
     ['users', t('Users'), People, [['users', t('Users'), admin], ['roles', t('Roles'), admin], ['accounts', t('Service accounts'), admin], ['tokens', t('API tokens'), admin]]],

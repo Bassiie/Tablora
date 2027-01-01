@@ -51,7 +51,7 @@ test('groups: access follows the tablets in a group right away', async () => {
   const group = async (name, devices) => (await admin.api('POST', 'groups', { name, devices })).body.id;
   const down = await group('Downstairs', [id]);
   const secret = await group('Secret', [id]);
-  const user = { password: 'password1', permissions: Object.keys(PERMISSIONS), devices: [], groups: [down] };
+  const user = { password: 'password1', permissions: Object.keys(PERMISSIONS).filter((p) => p !== 'manage'), devices: [], groups: [down] };
   assert.equal((await admin.api('POST', 'users', { username: 'child', ...user })).status, 200);
   assert.equal((await admin.api('POST', 'users', { username: 'other', ...user, groups: ['nope'] })).status, 400);
   const child = await s.login('child', 'password1');

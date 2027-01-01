@@ -2337,5 +2337,14 @@
  "No service accounts yet.": "Noch keine Dienstkonten.",
  "Fingerprint of this certificate (SHA-256): {fingerprint}": "Fingerabdruck dieses Zertifikats (SHA-256): {fingerprint}",
  "More secure, and without a broker: the Tablora integration for Home Assistant, with a service account. The guide explains how. Do not use both, or every tablet appears twice.": "Sicherer und ohne Broker: die Tablora-Integration für Home Assistant mit einem Dienstkonto. Die Anleitung erklärt, wie. Verwenden Sie nicht beides, sonst erscheint jedes Tablet doppelt.",
- "Connect to Home Assistant through MQTT": "Über MQTT mit Home Assistant verbinden"
+ "Connect to Home Assistant through MQTT": "Über MQTT mit Home Assistant verbinden",
+ "Manage tablets, profiles and groups, and change settings": "Tablets, Profile und Gruppen verwalten und Einstellungen ändern",
+ "Tablet management": "Tablet-Verwaltung",
+ "Managing tablets needs access to all tablets": "Für die Tablet-Verwaltung ist Zugriff auf alle Tablets nötig",
+ "Managing tablets needs access to all tablets. These users do not have that: {names}": "Für die Tablet-Verwaltung ist Zugriff auf alle Tablets nötig. Diese Benutzer haben ihn nicht: {names}",
+ "Only a user can manage tablets, profiles and groups": "Nur ein Benutzer kann Tablets, Profile und Gruppen verwalten",
+ "Only administrators can change the scripts of a profile": "Nur Administratoren können die Skripte eines Profils ändern",
+ "A factory reset is waiting for this tablet. Only administrators can delete it now": "Für dieses Tablet steht ein Zurücksetzen auf Werkseinstellungen an. Nur Administratoren können es jetzt löschen",
+ "Delete the group {name}? The tablets stay, but users lose the access that they have through it.": "Die Gruppe {name} löschen? Die Tablets bleiben, aber Benutzer verlieren den Zugriff, den sie über die Gruppe haben.",
+ "Managing tablets, profiles and groups only works with access to all tablets, and not for API tokens and service accounts. It does not include users, server settings, backups, scripts and the factory reset.": "Das Verwalten von Tablets, Profilen und Gruppen funktioniert nur mit Zugriff auf alle Tablets, und nicht für API-Token und Dienstkonten. Benutzer, Servereinstellungen, Backups, Skripte und das Zurücksetzen auf Werkseinstellungen gehören nicht dazu."
 }

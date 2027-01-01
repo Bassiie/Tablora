@@ -208,8 +208,14 @@ Rollouts and workflows go on where they were. An alert can be sent twice.
 - A profile consists of **modules**, such as Browser, Kiosk or Wifi networks. A new profile is empty: choose **Add module** for every part that it
   has to take care of. You can search there for a module or for a single setting. A field that you leave empty is not part of the profile, so the other
   profiles of the tablet decide, or otherwise the default. A module in which nothing is filled in is not kept when you save.
-- **Users** get permissions per part (control, screen, files, apps, settings, location, usage) and per tablet. Only administrators manage users,
-  profiles, new tablets, rollouts and uploads, and only they can erase a tablet.
+- **Users** get permissions per part (control, screen, files, apps, settings, location, usage, tablet management) and per tablet. Only administrators manage users,
+  rollouts, scripts and uploads, and only they can erase a tablet.
+- **Tablet management** is for somebody who takes care of the tablets, but not of the server. It is the permission *Manage tablets, profiles and groups*: adding tablets with a QR code and
+  removing them from Tablora, making and assigning profiles, and deciding which tablets are in a group. Controlling the screen or installing apps are separate permissions.
+  - It needs access to all tablets, because profiles and groups reach all of them. It includes changing settings and the PIN. Through groups it also affects which tablets other users can see.
+  - It does not include users, the settings of the server, backups, the log, workflows, uploads, lost mode and the factory reset. In a profile, such a user sees which scripts run but cannot
+    change that. A profile can let a tablet erase itself after too many wrong lock codes, and this user can set that too.
+  - API tokens and service accounts never get it, also not through a role.
 - A **role** is a named set of permissions for several users, made under Users > Roles. A user has a role or own permissions, not both. Changing a
   role applies right away to everyone who has it. [Service accounts](#service-accounts) can have a role too. Which tablets a user may see is still chosen per user.
 - **Assigning a profile:** on the page of the profile, under **Assigned to**, choose tablets, groups, or both. With **Except these tablets** you leave out
@@ -222,7 +228,7 @@ Rollouts and workflows go on where they were. An alert can be sent twice.
   standard settings then apply, and it keeps a PIN. The default profile does not come back by itself, and a new profile with that name is an ordinary one.
 - **Groups** bring tablets together, for example per floor. A tablet can be in several. Under Tablets you can filter by group and then select
   everything that is shown. A user can get access to a group instead of separate tablets: access then follows the tablets that are put
-  into the group or taken out of it, right away. That is why only administrators change groups. Settings come
+  into the group or taken out of it, right away. That is why only administrators and users with *tablet management* change groups. Settings come
   from profiles, which can be assigned to a group. A group can also [fill itself](#groups-that-fill-themselves).
 - **Confirming:** ten minutes after logging in, the server asks for your password again (or a code from your authenticator app, or your passkey) for erasing a tablet,
   scripts, workflows, profiles, uploading apps, enrollment codes, moving a tablet, backups, users, [service accounts](#service-accounts), [API tokens](#api-for-other-systems) and the settings of the server. So an open browser is not enough to do the most harm.

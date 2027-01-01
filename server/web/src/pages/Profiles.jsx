@@ -96,20 +96,22 @@ function Certificates({ certs }) {
 const WHEN = { once: msg('Once per tablet, and again after a change'), boot: msg('After every start of the tablet') };
 
 function ProfileScripts({ scripts }) {
-  const { scripts: library } = useDb();
+  const { scripts: library, me } = useDb();
   const rest = byName(library).filter((s) => !scripts.rows.some((r) => r.scriptId === s.id));
   const grow = { flex: '1 1 180px', width: 'auto' };
   return (
     <>
       <Dim small>{t('A script runs as soon as the tablet is connected, after the files of the profile are in place. If it fails, it is tried again later and the tablet is not compliant.')}</Dim>
-      {scripts.rows.map((r) => (
+      {!me.admin && <Note>{t('Only administrators can change the scripts of a profile')}</Note>}
+      {!me.admin && scripts.rows.map((r) => <Typography key={r.key}>{library.find((s) => s.id === r.scriptId)?.name}: {t(WHEN[r.when])}</Typography>)}
+      {me.admin && scripts.rows.map((r) => (
         <Line key={r.key} onDelete={() => scripts.remove(r.key)}>
           <Field sx={grow} label={t('Script')} hideLabel value={r.scriptId} onChange={(e) => scripts.change(r.key, { scriptId: e.target.value })} options={byName(library).filter((s) => s.id === r.scriptId || rest.includes(s)).map((s) => [s.id, s.name])} />
           <Field sx={grow} label={t('When')} hideLabel value={r.when} onChange={(e) => scripts.change(r.key, { when: e.target.value })} options={Object.entries(WHEN).map(([k, l]) => [k, t(l)])} />
         </Line>
       ))}
-      {library.length ? <Box><Button disabled={!rest.length} onClick={() => scripts.add({ scriptId: rest[0].id, when: 'once' })}>{t('Add script')}</Button></Box>
-        : <Dim small>{t('There are no scripts yet. Make one first, under Scripts.')}</Dim>}
+      {me.admin && (library.length ? <Box><Button disabled={!rest.length} onClick={() => scripts.add({ scriptId: rest[0].id, when: 'once' })}>{t('Add script')}</Button></Box>
+        : <Dim small>{t('There are no scripts yet. Make one first, under Scripts.')}</Dim>)}
     </>
   );
 }
@@ -133,7 +135,7 @@ function Assign({ to, onChange }) {
 
 /** `preset` holds the settings that a new profile starts with. */
 function ProfileForm({ p, preset }) {
-  const { schema, devices } = useDb();
+  const { schema, devices, me } = useDb();
   const config = useProfileConfig(schema, p?.config || preset || {});
   const files = useRows(p?.files), wifi = useRows(p?.wifi), apns = useRows(p?.apns), certs = useRows(p?.certs), clientCerts = useRows(p?.clientCerts), scripts = useRows(p?.scripts);
   const [users] = useState(() => devices.filter((d) => p && d.activeProfileIds.includes(p.id)).map((d) => d.id));
@@ -147,7 +149,7 @@ function ProfileForm({ p, preset }) {
       apns: apns.rows.map(({ key, passwordSet, ...a }) => a),
       certs: certs.rows.map(({ id, data }) => (id ? { id } : { data })),
       clientCerts: clientCerts.rows.map(({ id, name, data, password, apps }) => ({ name, apps: !!apps, ...(id ? { id } : { data, password }) })),
-      scripts: scripts.rows.map(({ scriptId, when }) => ({ scriptId, when })),
+      ...(me.admin && { scripts: scripts.rows.map(({ scriptId, when }) => ({ scriptId, when })) }),
       // Somebody else can have changed the profiles of a tablet in the meantime.
       ...(to.tablets !== own && { tablets: to.tablets }), groups: to.groups, except: to.except,
     });
@@ -165,7 +167,7 @@ function ProfileForm({ p, preset }) {
     list('Mobile networks (APN)', apns, <Apns apns={apns} />, t('Access points for the SIM card of the tablet')),
     list('Certificates', certs, <Certificates certs={certs} />, t('Certificate authorities (CA) that the tablets trust')),
     list('Client certificates', clientCerts, <ClientCerts certs={clientCerts} />, t('Certificates with which a tablet logs in to wifi or a server')),
-    list('Scripts', scripts, <ProfileScripts scripts={scripts} />, t('Run shell scripts on the tablet')),
+    ...(me.admin || scripts.rows.length ? [list('Scripts', me.admin ? scripts : { ...scripts, clear: undefined }, <ProfileScripts scripts={scripts} />, t('Run shell scripts on the tablet'))] : []),
   ];
   return (
     <Form onSend={save} ok={t('Saved')}>

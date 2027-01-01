@@ -7,10 +7,13 @@ import { Check, DataTable, Dim, Field, Form, IconAction, Note, Page, PageTitle, 
 import { msg, t } from '../i18n.js';
 import { byLabel, byName, go, groupNames, sortBy, useDb, useRoute } from '../store.js';
 
-const SHORT = { control: msg('Control'), remote: msg('Screen'), files: msg('Files'), apps: msg('Apps'), config: msg('Settings'), location: msg('Location'), usage: msg('Usage') };
+const SHORT = { control: msg('Control'), remote: msg('Screen'), files: msg('Files'), apps: msg('Apps'), config: msg('Settings'), location: msg('Location'), usage: msg('Usage'), manage: msg('Tablet management') };
+
+const MANAGE = msg('Managing tablets, profiles and groups only works with access to all tablets, and not for API tokens and service accounts. It does not include users, server settings, backups, scripts and the factory reset.');
 
 export const rights = (list) => (list.length ? sortBy(list.map((p) => t(SHORT[p])), (x) => x).join(', ') : t('View only'));
-export const Permissions = ({ all, chosen }) => <FormGroup>{byLabel(Object.entries(all).map(([k, l]) => [k, t(l)])).map(([k, l]) => <Check key={k} name="perm" value={k} label={l} defaultChecked={chosen.includes(k)} />)}</FormGroup>;
+/** `api`: for another system, which cannot manage tablets, profiles and groups. */
+export const Permissions = ({ all, chosen, api: system }) => <FormGroup>{byLabel(Object.entries(all).filter(([k]) => !system || k !== 'manage').map(([k, l]) => [k, t(l)])).map(([k, l]) => <Check key={k} name="perm" value={k} label={l} defaultChecked={chosen.includes(k)} />)}</FormGroup>;
 
 function RoleForm({ r }) {
   const db = useDb();
@@ -29,6 +32,7 @@ function RoleForm({ r }) {
             <FormControl component="fieldset">
               <FormLabel component="legend">{t('Permissions')}</FormLabel>
               <Permissions all={db.permissions} chosen={r?.permissions || []} />
+              <Dim small>{t(MANAGE)}</Dim>
             </FormControl>
             {r && <Dim small>{t('A change applies right away to all users with this role.')}</Dim>}
             <Row><Submit busy={busy}>{t('Save')}</Submit><Button href="#/roles">{t('Cancel')}</Button></Row>
@@ -71,6 +75,7 @@ function UserForm({ u }) {
               <FormLabel component="legend">{t('Permissions')}</FormLabel>
               {db.roles.length > 0 && <Field label={t('Role')} value={role} onChange={(e) => setRole(e.target.value)} options={[['', t('Own permissions')], ...byName(db.roles).map((r) => [r.id, `${r.name} (${rights(r.permissions)})`])]} sx={{ my: 1 }} />}
               <Box sx={hide(role)}><Permissions all={db.permissions} chosen={v.permissions} /></Box>
+              <Dim small>{t(MANAGE)}</Dim>
             </FormControl>
             <FormControl component="fieldset" sx={hide(admin)}>
               <FormLabel component="legend">{t('Tablets')}</FormLabel>

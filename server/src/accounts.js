@@ -36,6 +36,7 @@ export class Accounts {
     const a = id ? this.get(id) : { id: randomToken(6), enabled: true, permissions: [], devices: [], groups: [], createdAt: Date.now(), createdBy: by };
     // Only these fields: a service account is never an administrator.
     const next = this.auth.fields({ role, permissions, devices, groups });
+    if (next.permissions?.includes('manage')) throw new HttpError(400, 'Only a user can manage tablets, profiles and groups');
     if (name !== undefined || !id) {
       next.name = String(name ?? '').replace(/\s+/g, ' ').trim();
       if (!next.name) throw new HttpError(400, 'The name cannot be empty');

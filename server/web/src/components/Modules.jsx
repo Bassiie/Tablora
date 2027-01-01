@@ -91,6 +91,7 @@ function Picker({ modules, onPick, onClose }) {
 
 /**
  * The parts that a profile consists of. Every module has { id, title, about: texts to find it by, count: how much is filled in, clear, content, lazy }.
+ * Without `clear` this user cannot take it out.
  * Modules with something in them are there from the start.
  */
 export function Modules({ modules: all }) {
@@ -123,7 +124,7 @@ export function Modules({ modules: all }) {
             {shown.map((m) => (
               <Box key={m.id} data-module={m.id}>
                 <Collapsible title={m.title} icon={iconOf(m.id)} lazy={m.lazy} open={!first.includes(m.id) || first.length < 3} note={m.count ? t('{count} set', { count: m.count }) : t('Nothing filled in yet')}
-                  action={<IconAction icon={Close} label={t('Remove {name}', { name: m.title })} onClick={() => remove(m)} />}>
+                  action={m.clear && <IconAction icon={Close} label={t('Remove {name}', { name: m.title })} onClick={() => remove(m)} />}>
                   {m.content}
                 </Collapsible>
               </Box>

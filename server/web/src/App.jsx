@@ -36,7 +36,8 @@ const Users = page(() => import('./pages/Users.jsx'), 'Users');
 const Workflows = page(() => import('./pages/Workflows.jsx'), 'Workflows');
 
 const PAGES = { about: About, device: Device, account: Account, compliance: Compliance, reports: Reports };
-const ADMIN_PAGES = { add: AddTablet, profiles: Profiles, groups: Groups, areas: Areas, workflows: Workflows, scripts: Scripts, metrics: Metrics, rollouts: Rollouts, files: ProfileFiles, users: Users, roles: Roles, accounts: Accounts, tokens: Tokens, log: AuditLog, settings: Settings };
+const MANAGER_PAGES = { add: AddTablet, profiles: Profiles, groups: Groups };
+const ADMIN_PAGES = { areas: Areas, workflows: Workflows, scripts: Scripts, metrics: Metrics, rollouts: Rollouts, files: ProfileFiles, users: Users, roles: Roles, accounts: Accounts, tokens: Tokens, log: AuditLog, settings: Settings };
 
 const Loading = ({ height = '60vh' }) => <Box sx={{ display: 'grid', placeItems: 'center', height }}><CircularProgress /></Box>;
 
@@ -51,7 +52,7 @@ function Page() {
     last.current = name;
     reload().catch(() => {});
   }, [name]);
-  const Shown = PAGES[name] || (name === 'organizations' && db.organizations !== undefined && Organizations) || (name === 'apps' && may(db, 'apps') && Releases) || (db.me.admin && ADMIN_PAGES[name]) || Tablets;
+  const Shown = PAGES[name] || (name === 'organizations' && db.organizations !== undefined && Organizations) || (name === 'apps' && may(db, 'apps') && Releases) || (may(db, 'manage') && MANAGER_PAGES[name]) || (db.me.admin && ADMIN_PAGES[name]) || Tablets;
   return <Suspense fallback={<Loading />}><Shown /></Suspense>;
 }
 
