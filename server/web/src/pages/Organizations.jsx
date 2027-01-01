@@ -5,7 +5,7 @@ import LinkIcon from '@mui/icons-material/Link';
 import Pause from '@mui/icons-material/Pause';
 import PlayArrow from '@mui/icons-material/PlayArrow';
 import { api, reload } from '../api.js';
-import { Check, Code, DataTable, Dim, Field, Fields, Form, IconAction, Note, Page, PageTitle, Row, Section, Submit } from '../components/ui.jsx';
+import { Check, Code, DataTable, Dim, Field, Fields, Form, IconAction, Note, Page, PageTitle, Row, RunButton, Section, Submit } from '../components/ui.jsx';
 import { size, t, when } from '../i18n.js';
 import { byName, go, setState, toast, useDb, useRoute } from '../store.js';
 
@@ -13,7 +13,7 @@ const state = (x) => (x.state === 'failed' ? t('Cannot be opened: {reason}', { r
 
 function OrganizationForm({ x, save }) {
   const send = (f) => save({
-    name: f.get('org-name'), code: f.get('short'), host: f.get('host'), quota: f.get('quota') ? Number(f.get('quota')) : null, local: f.has('local'),
+    name: f.get('org-name'), code: f.get('short'), host: f.get('host'), quota: f.get('quota') ? Number(f.get('quota')) : null, local: f.has('local'), ...(!x && { mine: f.has('mine') }),
   });
   return (
     <Section>
@@ -28,10 +28,23 @@ function OrganizationForm({ x, save }) {
               <Field label={t('Storage (GB)')} name="quota" type="number" defaultValue={x ? x.quota ?? '' : 10} htmlInput={{ min: 1, max: 100000 }} help={t('For apps, files, measurements and backups together. Empty is without a limit.')} />
             </Fields>
             <Check label={t('May connect to devices in the network of this server')} name="local" defaultChecked={x?.local} help={t('For MQTT, e-mail, a webhook and logging in through a provider. Without this only addresses on the internet work, so that its administrators cannot look around in your network.')} />
+            {!x && <Check label={t('I become its administrator')} name="mine" defaultChecked help={t('With this account. Otherwise you get a link for the first administrator.')} />}
             <Row><Submit busy={busy}>{x ? t('Save') : t('Create')}</Submit><Button href="#/organizations">{t('Cancel')}</Button></Row>
           </Page>
         )}
       </Form>
+    </Section>
+  );
+}
+
+/** Whether the address of the server has tablets itself. */
+function ManageOnly({ on, tablets }) {
+  const change = async () => { await api('PUT', 'manage-only', { on: !on }); await reload(); };
+  return (
+    <Section title={t('Tablets at the address of the server')}>
+      <Typography>{on ? t('The address of the server only manages the server. All tablets are in the organizations.') : t('The main organization can have tablets of its own. If you only want to use the organizations, its pages for tablets can go.')}</Typography>
+      {!on && tablets > 0 && <Dim small>{t('That is possible once there are no tablets in the main organization.')}</Dim>}
+      <Row><RunButton disabled={!on && tablets > 0} ok={t('Saved')} onRun={change}>{on ? t('Also manage tablets here') : t('Only manage the server here')}</RunButton></Row>
     </Section>
   );
 }
@@ -62,7 +75,7 @@ function Remove({ x, refresh }) {
 /** Only for the administrators of the server itself: the other organizations on it. */
 export function Organizations() {
   const [, sel] = useRoute();
-  const { places } = useDb(); // where this user may work as well
+  const { places, manageOnly, devices } = useDb(); // places: where this user may work as well
   const [list, setList] = useState(null);
   const [error, setError] = useState('');
   const [made, setMade] = useState(null); // only here, until the page is left
@@ -71,7 +84,7 @@ export function Organizations() {
   if (error) return <Note severity="error">{error}</Note>;
   if (!list) return <Dim>{t('Loading')}</Dim>;
   const done = async () => { await refresh(); go('#/organizations'); };
-  if (sel === 'new') return <OrganizationForm save={async (body) => { setMade(await api('POST', 'organizations', body)); await done(); }} />;
+  if (sel === 'new') return <OrganizationForm save={async (body) => { const r = await api('POST', 'organizations', body); setMade(r.mine ? null : r); await done(); }} />;
   const x = list.find((o) => o.id === sel);
   if (x) return <Page><OrganizationForm key={x.id} x={x} save={async (body) => { await api('PATCH', `organizations/${x.id}`, body); await done(); }} /><Remove x={x} refresh={refresh} /></Page>;
   const change = (o, patch) => async () => { await api('PATCH', `organizations/${o.id}`, patch); await refresh(); };
@@ -98,8 +111,9 @@ export function Organizations() {
                   : <IconAction icon={PlayArrow} label={t('Open again')} onRun={change(o, { suspended: false })} />}
               </>],
           }))} />
-        ) : <Dim>{t('There are no other organizations. This server only manages your own tablets.')}</Dim>}
+        ) : <Dim>{manageOnly ? t('There are no organizations yet. Create one to add tablets to it.') : t('There are no other organizations. This server only manages your own tablets.')}</Dim>}
       </Section>
+      <ManageOnly on={!!manageOnly} tablets={devices.length} />
     </Page>
   );
 }

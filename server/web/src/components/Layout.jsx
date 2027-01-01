@@ -92,6 +92,16 @@ export const PlainLayout = ({ children, width }) => <Box sx={{ display: 'flex' }
 const menu = (db) => {
   const { admin } = db.me;
   const manager = may(db, 'manage'), sets = maySet(db);
+  const only = (items) => items.filter(([, , show]) => show);
+  if (db.manageOnly) {
+    return [
+      ['organizations', t('Organizations'), Business, [['organizations', t('Organizations'), db.organizations !== undefined]]],
+      ['users', t('Users'), People, [['users', t('Users'), admin]]],
+      ['settings', t('Settings'), SettingsIcon, [['settings', t('General'), sets], ['settings/server', t('Address and certificate'), sets], ['settings/login', t('Log in through a provider'), sets], ['settings/alerts', t('Alerts'), sets], ['settings/backup', t('Backup'), sets]]],
+      ['log', t('Log'), Assessment, [['log', t('Log'), admin]]],
+      ['about', t('About Tablora'), Info, [['about', t('About Tablora'), true]]],
+    ].map(([id, label, icon, items]) => ({ id, label, icon, items: only(items) })).filter((g) => g.items.length);
+  }
   return [
     ['tablets', t('Tablets'), TabletIcon, [['', t('All tablets'), true], ['groups', t('Groups'), manager], ['areas', t('Areas'), admin], ['add', t('Add tablet'), manager]]],
     ['configuration', t('Configuration'), Layers, [['profiles', t('Profiles'), manager], ['scripts', t('Scripts'), admin], ['workflows', t('Workflows'), admin]]],
@@ -100,7 +110,7 @@ const menu = (db) => {
     ['users', t('Users'), People, [['users', t('Users'), admin], ['roles', t('Roles'), admin], ['accounts', t('Service accounts'), admin], ['tokens', t('API tokens'), admin]]],
     ['settings', t('Settings'), SettingsIcon, [['settings', t('General'), sets], ['settings/server', t('Address and certificate'), sets && !db.organization], ['settings/home-assistant', t('Home Assistant'), sets], ['settings/login', t('Log in through a provider'), sets], ['settings/alerts', t('Alerts'), sets], ['settings/backup', t('Backup'), sets], ['organizations', t('Organizations'), db.organizations !== undefined]]],
     ['about', t('About Tablora'), Info, [['about', t('About Tablora'), true]]],
-  ].map(([id, label, icon, items]) => ({ id, label, icon, items: items.filter(([, , show]) => show) })).filter((g) => g.items.length);
+  ].map(([id, label, icon, items]) => ({ id, label, icon, items: only(items) })).filter((g) => g.items.length);
 };
 
 /** The menu is dark in both themes. */

@@ -101,7 +101,9 @@ function UserForm({ u, onMade }) {
   const save = async (f) => {
     const made = await api(u ? 'PATCH' : 'POST', u ? `users/${u.id}` : 'users', {
       email: f.get('email'), ...(how !== 'password' && { invite: how }),
-      admin, ...(role ? { role } : { role: null, permissions: f.getAll('perm') }), devices: all ? 'all' : f.getAll('dev'), groups: all ? [] : f.getAll('group'),
+      admin,
+      // Without tablets here there is nothing to choose; what a user had before stays.
+      ...(!db.manageOnly ? { ...(role ? { role } : { role: null, permissions: f.getAll('perm') }), devices: all ? 'all' : f.getAll('dev'), groups: all ? [] : f.getAll('group') } : !u && { permissions: [], devices: [] }),
       ...(db.me.server && { server: admin && server, organizations: accessOf(db, f) }),
       ...(f.get('password') && { password: f.get('password') }), ...(f.get('reset2fa') && { reset2fa: true }), ...(f.get('unlink') && { unlink: true }), ...(!u && { username: f.get('username') }),
     });
@@ -124,15 +126,15 @@ function UserForm({ u, onMade }) {
             {u?.provider && !u.hasPassword && <Note>{t('Logs in as {account} at the provider and has no password. The role and tablets follow the rules under Settings at every login. With a password, what you choose here applies.', { account: u.provider })}</Note>}
             {u?.provider && <Check name="unlink" label={t('Remove the link with {account} at the provider', { account: u.provider })} />}
             {(u?.twofa || u?.passkeys.length > 0) && <Check name="reset2fa" label={t('Turn off two-factor authentication and remove the passkeys (phone lost)')} />}
-            <Check label={t('Administrator: may do everything, including users, profiles and new tablets')} checked={admin} onChange={(e) => setAdmin(e.target.checked)} />
+            <Check label={db.manageOnly ? t('Administrator: may manage users here') : t('Administrator: may do everything, including users, profiles and new tablets')} checked={admin} onChange={(e) => setAdmin(e.target.checked)} />
             {db.me.server && admin && <Check label={t('Manages the server: settings, backups, other organizations and who has access to them')} checked={server} onChange={(e) => setServer(e.target.checked)} />}
-            <FormControl component="fieldset" sx={hide(admin)}>
+            <FormControl component="fieldset" sx={hide(admin || db.manageOnly)}>
               <FormLabel component="legend">{t('Permissions')}</FormLabel>
               {db.roles.length > 0 && <Field label={t('Role')} value={role} onChange={(e) => setRole(e.target.value)} options={[['', t('Own permissions')], ...byName(db.roles).map((r) => [r.id, `${r.name} (${rights(r.permissions)})`])]} sx={{ my: 1 }} />}
               <Box sx={hide(role)}><Permissions all={db.permissions} chosen={v.permissions} /></Box>
               <Dim small>{t(MANAGE)}</Dim>
             </FormControl>
-            <FormControl component="fieldset" sx={hide(admin)}>
+            <FormControl component="fieldset" sx={hide(admin || db.manageOnly)}>
               <FormLabel component="legend">{t('Tablets')}</FormLabel>
               <Check label={t('All tablets, future ones included')} checked={all} onChange={(e) => setAll(e.target.checked)} />
               {db.groups.length > 0 && (
@@ -169,16 +171,16 @@ export function Users() {
   // Somebody who manages the server, or works in other organizations, is only for who manages the server.
   const guarded = (x) => !db.organization && !db.me.server && (x.server || x.organizations);
   if (sel && (sel === 'new' || (u && !guarded(u)))) return <Page><UserForm key={sel} u={u} onMade={setMade} />{u && u.invited !== undefined && <Invitation u={u} onMade={setMade} />}</Page>;
-  const may = (x) => (x.server ? t('Everything, and the server') : x.admin ? t('Everything') : x.role ? `${role(x.role)?.name}: ${rights(x.permissions)}` : rights(x.permissions));
+  const may = (x) => (x.server ? t('Everything, and the server') : x.admin ? t('Everything') : db.manageOnly ? '-' : x.role ? `${role(x.role)?.name}: ${rights(x.permissions)}` : rights(x.permissions));
   const tablets = (x) => (x.admin || x.devices === 'all' ? t('All') : [x.groups?.length && t('Groups: {names}', { names: groupNames(db, x.groups) }), ...db.devices.filter((d) => x.devices.includes(d.id)).map((d) => d.name)].filter(Boolean).join(', ') || t('None'));
   return (
     <Page>
       <PageTitle action={<Button variant="contained" href="#/users/new">{t('New user')}</Button>}>{t('Users')}</PageTitle>
       {made && <Invited made={made} onClose={() => setMade(null)} />}
       <Section>
-        <DataTable head={[t('Name'), t('Permissions'), t('Tablets'), '']} rows={sortBy(db.users, (x) => x.username).map((x) => ({
+        <DataTable head={[t('Name'), t('Permissions'), ...(db.manageOnly ? [] : [t('Tablets')]), '']} rows={sortBy(db.users, (x) => x.username).map((x) => ({
           key: x.id,
-          cells: [<>{guarded(x) ? x.username : <Link href={`#/users/${x.id}`}>{x.username}</Link>}{x.email && <Dim small>{x.email}</Dim>}{x.invited !== undefined && <Dim small>{x.invited > Date.now() ? t('Invited') : t('Cannot log in yet: no open invitation')}</Dim>}{x.organizations && db.others && <Dim small>{t('Also in: {names}', { names: byName(db.others.filter((o) => x.organizations[o.id])).map((o) => o.name).join(', ') })}</Dim>}</>, may(x), tablets(x),
+          cells: [<>{guarded(x) ? x.username : <Link href={`#/users/${x.id}`}>{x.username}</Link>}{x.email && <Dim small>{x.email}</Dim>}{x.invited !== undefined && <Dim small>{x.invited > Date.now() ? t('Invited') : t('Cannot log in yet: no open invitation')}</Dim>}{x.organizations && db.others && <Dim small>{t('Also in: {names}', { names: byName(db.others.filter((o) => x.organizations[o.id])).map((o) => o.name).join(', ') })}</Dim>}</>, may(x), ...(db.manageOnly ? [] : [tablets(x)]),
             x.id !== db.me.id && !guarded(x) && <IconAction icon={Delete} danger label={t('Delete')} confirm={t('Delete this user?')} onRun={async () => { await api('DELETE', `users/${x.id}`); await reload(); }} />],
         }))} />
       </Section>

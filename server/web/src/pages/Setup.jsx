@@ -2,19 +2,19 @@ import { useEffect, useState } from 'react';
 import { Box, Button, Step, StepLabel, Stepper, Typography } from '@mui/material';
 import { api, organization, reload } from '../api.js';
 import { PlainLayout } from '../components/Layout.jsx';
-import { Dim, Field, FileButton, Form, Note, Page, PageTitle, Row, RunButton, Section, Submit } from '../components/ui.jsx';
+import { Dim, Field, Fields, FileButton, Form, Note, Page, PageTitle, Row, RunButton, Section, Submit } from '../components/ui.jsx';
 import { t } from '../i18n.js';
 import { entered } from '../session.js';
-import { go, useDb, useStore } from '../store.js';
+import { byName, go, setState, useDb, useStore } from '../store.js';
 import { HomeAssistantPanel, ServerPanel } from './Connect.jsx';
 
 /** Another organization has no address of its own to fill in. */
-const Frame = ({ step, short, children }) => (
+const Frame = ({ step, short, several, children }) => (
   <PlainLayout width={860}>
     <Page sx={{ gap: 1 }}>
       <PageTitle>{t('Set up Tablora')}</PageTitle>
-      <Stepper activeStep={short && step ? step - 1 : step} alternativeLabel>
-        {[t('Account'), ...(short ? [] : [t('Address')]), t('Home Assistant'), t('Done')].map((x, i) => <Step key={i}><StepLabel>{x}</StepLabel></Step>)}
+      <Stepper activeStep={short && step ? step - 2 : several && step === 4 ? 3 : step} alternativeLabel>
+        {[t('Account'), ...(short ? [] : [t('Address'), t('Organizations')]), ...(several ? [] : [t('Home Assistant')]), t('Done')].map((x, i) => <Step key={i}><StepLabel>{x}</StepLabel></Step>)}
       </Stepper>
       {children}
     </Page>
@@ -111,17 +111,65 @@ export function SetupAccount() {
   );
 }
 
+/** A short name to start with: "School Noord" becomes school-noord. */
+const shortOf = (name) => name.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
+
+/** One organization, which is the server itself, or several next to it. */
+function OrganizationsPanel({ next }) {
+  const db = useDb();
+  const [several, setSeveral] = useState(!!db.manageOnly);
+  const [name, setName] = useState('');
+  const [code, setCode] = useState(null); // null follows the name
+  const add = async () => {
+    await api('PUT', 'manage-only', { on: true });
+    await api('POST', 'organizations', { name, code: code ?? shortOf(name), mine: true });
+    setName('');
+    setCode(null);
+    setState({ organizations: true });
+    await reload();
+  };
+  const save = async () => { await api('PUT', 'manage-only', { on: several }); await reload(); next(several); };
+  return (
+    <Section title={t('Organizations')}>
+      <Page>
+        <Field label={t('What is this server for?')} value={several ? 'several' : 'one'} onChange={(e) => setSeveral(e.target.value === 'several')} options={[['one', t('One organization')], ['several', t('Several organizations')]]}
+          help={several ? t('Each organization gets its own tablets, settings and address. This address only manages the server.') : t('The simplest choice. You can still add organizations later.')} />
+        {several && (
+          <>
+            {db.others.length > 0 && <Box component="ul" sx={{ my: 0 }}>{byName(db.others).map((o) => <li key={o.id}>{o.name}</li>)}</Box>}
+            <Form onSend={add}>
+              {(busy) => (
+                <Page>
+                  <Fields>
+                    <Field label={t('Name')} value={name} onChange={(e) => setName(e.target.value)} required autoComplete="off" htmlInput={{ maxLength: 60 }} />
+                    <Field label={t('Short name')} value={code ?? shortOf(name)} onChange={(e) => setCode(e.target.value)} required autoComplete="off" htmlInput={{ autoCapitalize: 'none', minLength: 3, maxLength: 40 }} help={t('Letters, digits and dashes. It is in the address of the organization: {address}', { address: `${window.location.origin}/o/${code ?? (shortOf(name) || 'north')}/` })} />
+                  </Fields>
+                  <Row><Submit busy={busy}>{t('Add organization')}</Submit></Row>
+                </Page>
+              )}
+            </Form>
+            <Dim small>{t('You become the administrator of what you add here. This is not needed now: you can do it later under Organizations.')}</Dim>
+          </>
+        )}
+        <Row><RunButton variant="contained" disabled={!!name.trim() && several} onRun={save}>{t('Save and continue')}</RunButton></Row>
+      </Page>
+    </Section>
+  );
+}
+
 /** The other steps, for a logged-in administrator. They can be skipped and opened again from Settings. */
 export function SetupSteps() {
-  const short = !!useDb().organization;
-  const [step, setStep] = useState(short ? 2 : 1);
+  const db = useDb();
+  const short = !!db.organization, several = !!db.manageOnly;
+  const [step, setStep] = useState(short ? 3 : 1);
   const [s, setS] = useState(null);
   const [error, setError] = useState('');
-  useEffect(() => { if (step < 3) api('GET', 'settings').then(setS, (e) => setError(e.message)); }, [step]);
+  useEffect(() => { if (step === 1 || step === 3) api('GET', 'settings').then(setS, (e) => setError(e.message)); }, [step]);
   const next = () => { setS(null); setStep(step + 1); };
-  if (step < 3) {
+  if (step === 2) return <Frame step={2} several={several}><OrganizationsPanel next={(only) => { setS(null); setStep(only ? 4 : 3); }} /></Frame>;
+  if (step < 4) {
     const Panel = step === 1 ? ServerPanel : HomeAssistantPanel;
-    return <Frame step={step} short={short}>{error ? <Note severity="error">{error}</Note> : s ? <Panel s={s} label={t('Save and continue')} skip={next} done={next} /> : <Dim>{t('Loading')}</Dim>}</Frame>;
+    return <Frame step={step} short={short} several={several}>{error ? <Note severity="error">{error}</Note> : s ? <Panel s={s} label={t('Save and continue')} skip={next} done={next} /> : <Dim>{t('Loading')}</Dim>}</Frame>;
   }
   const finish = (to) => async () => {
     await api('POST', 'setup/finish');
@@ -129,10 +177,11 @@ export function SetupSteps() {
     await reload();
   };
   return (
-    <Frame step={3} short={short}>
+    <Frame step={4} short={short} several={several}>
       <Section title={t('Tablora is ready')}>
         <Typography>{t('What to do next:')}</Typography>
         <Box component="ol" sx={{ my: 0 }}>
+          {several && <li>{t('Open an organization with the menu at the top, or add one under Organizations. Do the following in each of them.')}</li>}
           <li>{t('Upload the MDM app (dist\\tablora.apk) under Updates & apps.')}</li>
           <li>{t('Create a profile with the start page and the kiosk settings.')}</li>
           <li>{t('Add a tablet with a QR code.')}</li>
@@ -140,8 +189,12 @@ export function SetupSteps() {
         </Box>
         <Dim>{t('Moving from another server? Restore its backup under Settings.')}</Dim>
         <Row>
-          <RunButton variant="contained" onRun={finish('#/apps')}>{t('Upload the app')}</RunButton>
-          <RunButton onRun={finish('#/')}>{t('To the overview')}</RunButton>
+          {several ? <RunButton variant="contained" onRun={finish('#/organizations')}>{t('To the organizations')}</RunButton> : (
+            <>
+              <RunButton variant="contained" onRun={finish('#/apps')}>{t('Upload the app')}</RunButton>
+              <RunButton onRun={finish('#/')}>{t('To the overview')}</RunButton>
+            </>
+          )}
         </Row>
       </Section>
     </Frame>
