@@ -6,7 +6,7 @@ import { isSealed, unseal } from './vault.js';
 export const DB_FILE = 'tablora.db';
 
 /** Everything with an id of its own: one table per kind, with a tablet, profile, user and so on per row, as JSON. */
-export const COLLECTIONS = ['devices', 'profiles', 'groups', 'releases', 'files', 'updates', 'rollouts', 'workflows', 'areas', 'scripts', 'metrics', 'users', 'roles', 'accounts', 'tokens', 'enrollments'];
+export const COLLECTIONS = ['devices', 'profiles', 'groups', 'releases', 'files', 'updates', 'appSources', 'rollouts', 'workflows', 'areas', 'scripts', 'metrics', 'users', 'roles', 'accounts', 'tokens', 'enrollments'];
 /** The other parts, such as the settings of the server, are rows in the table "state". */
 const CONFIG = [
   ...COLLECTIONS.map((name) => `CREATE TABLE IF NOT EXISTS ${name} (id TEXT PRIMARY KEY, position INTEGER NOT NULL, data TEXT NOT NULL CHECK (json_valid(data))) WITHOUT ROWID`),

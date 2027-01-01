@@ -439,6 +439,21 @@ password, or PEM files, with an RSA or EC key.
 - **Private keys** go to the tablet over https only and are never shown again. The server stores them readable, unless the database is
   encrypted, and they are in the backups, so encrypt those too.
 
+## Apps from an F-Droid repository or GitHub
+
+Under **Updates & apps > Apps > Automatic sources** the server fetches new versions of an app by itself, once a day. Only administrators can add a source.
+
+- **F-Droid:** fill in the address of a repository, such as `https://f-droid.org/repo` or `https://apt.izzysoft.de/fdroid/repo`, and the package name of the app. The repository needs the
+  current kind of index (`entry.json` and `index-v2.json`). The list of apps of f-droid.org itself is over 80 MB, and is downloaded again when it changed, once for all its apps together.
+- **GitHub:** fill in a public project as `owner/name`, and the name of the file in its releases, with `*` for the part that changes, such as `app-*-arm64.apk`. Exactly one file of a release has to fit. If
+  there are more, the page shows their names.
+- **Hold back:** is on by default. A new version then waits under **Available APKs** until an administrator releases it or makes a staged rollout. If you turn it off, tablets with the app in their
+  profile install every new version by themselves, so whoever controls the source decides what runs on them.
+- **What is checked:** everything goes over https, and the size and SHA-256 that the source gives have to match. The first version that arrives, or the newest one that you uploaded, decides which app it is and who signs it. Anything with another
+  signature is refused, and Android would do the same. Tablora does not check the signature of the F-Droid index itself, so check the first version when it matters.
+- **Older versions** are never fetched, and a version that you delete does not come back. Nothing is deleted by itself, so remove old versions now and then.
+- **An alert** tells about a new version, and about a source that failed three times in a row. Turn it off per channel under **Settings > Alerts**.
+
 ## App permissions and app settings
 
 In a profile, or for one tablet, under **App permissions and app settings**. If a tablet with the current version of the app is online, you can
@@ -1003,7 +1018,7 @@ The fields in JSON:
 | Field | Contents |
 |---|---|
 | `time` | When it happened, in UTC, such as `2026-01-31T12:00:00.000Z` |
-| `event` | `offline`, `compliance`, `battery`, `temp`, `storage`, `unplugged`, `unlocked`, `update`, `rollout`, `wipe`, `backup`, `certificate`, `clientCertificate`, `dataWarning`, `dataLimit`, `workflow`, `login`, `pin`, `test` or `other` |
+| `event` | `offline`, `compliance`, `battery`, `temp`, `storage`, `unplugged`, `unlocked`, `update`, `rollout`, `source`, `wipe`, `backup`, `certificate`, `clientCertificate`, `dataWarning`, `dataLimit`, `workflow`, `login`, `pin`, `test` or `other` |
 | `recovery` | `true` if the problem is over |
 | `tablet` | Name of the tablet, or `null` if it is about the server |
 | `message` | What happened, in the language of the server |

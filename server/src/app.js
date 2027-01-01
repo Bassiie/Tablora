@@ -27,6 +27,7 @@ import { QUIET, actionArgs, actionPermission, runAction } from './actions.js';
 import { ONCE, QUEUEABLE, Queue } from './queue.js';
 import { Rollouts } from './rollouts.js';
 import { Software } from './software.js';
+import { AppSources } from './appSources.js';
 import { Syslog } from './syslog.js';
 import { SystemUpdates } from './systemUpdates.js';
 import { Resources } from './resources.js';
@@ -762,7 +763,7 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
         users: auth.users.filter((u) => auth.covers(user, u)).map((u) => ({ ...auth.view(u), sessions: auth.sessionsOf(u).length, idleDays: review.idle(u.loginAt || u.createdAt) })),
         roles: auth.roles.filter((r) => admin || r.permissions.every((p) => p !== 'users' && auth.has(user, p))),
       }),
-      ...(admin && { tokens: tokens.view(), accounts: accounts.list.map((a) => ({ ...a, tokens: tokens.view(a.id) })), rollouts: store.data.rollouts, updates: store.data.updates, workflows: workflows.view(), areas: areas.list, sources: Object.entries(SOURCES).map(([key, { msg, unit = '', kind }]) => ({ key, msg, unit, kind })) }),
+      ...(admin && { tokens: tokens.view(), accounts: accounts.list.map((a) => ({ ...a, tokens: tokens.view(a.id) })), rollouts: store.data.rollouts, updates: store.data.updates, appSources: appSources.view(), workflows: workflows.view(), areas: areas.list, sources: Object.entries(SOURCES).map(([key, { msg, unit = '', kind }]) => ({ key, msg, unit, kind })) }),
     });
   });
 
@@ -1465,11 +1466,16 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
     }, fs.createWriteStream(file));
     return { size, sha256: hash.digest('hex') };
   };
-  app.put('/api/releases', adminOnly, recent, async (req, res) => {
+  /** Stores an app. `write` puts it in a file and returns its size and hash; `check` can refuse it, or return false to do nothing with it. */
+  const addRelease = async (write, check, hold) => {
     const id = randomToken(9);
     const file = store.apkPath({ id });
     try {
-      const r = { id, ...(await receive(req, file)), uploadedAt: Date.now(), ...(await readRelease(file, (n) => path.join(dataDir, `upload-${id}-${n}.part`), disk?.meter(2))), ...(req.query.hold && { held: true }) };
+      const r = { id, ...(await write(file)), uploadedAt: Date.now(), ...(await readRelease(file, (n) => path.join(dataDir, `upload-${id}-${n}.part`), disk?.meter(2))), ...(hold && { held: true }) };
+      if (check?.(r) === false) {
+        fs.rmSync(file, { force: true });
+        return r;
+      }
       if (r.package === AGENT_PACKAGE && r.parts) throw new HttpError(400, 'The MDM app has to be a single APK');
       const known = store.data.releases.find((x) => x.package === r.package);
       if (r.package === AGENT_PACKAGE && known && known.cert !== r.cert) {
@@ -1479,14 +1485,42 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
         throw new HttpError(409, '{package} version {code} already exists; raise the versionCode', { params: { package: r.package, code: r.versionCode } });
       }
       store.data.releases.push(r);
-      log(req, 'Added APK', `${r.package} ${r.versionName}`);
       store.flush();
       released();
-      res.json(r);
+      return r;
     } catch (e) {
       fs.rmSync(file, { force: true });
       throw e;
     }
+  };
+  app.put('/api/releases', adminOnly, recent, async (req, res) => {
+    const r = await addRelease((file) => receive(req, file), null, req.query.hold);
+    log(req, 'Added APK', `${r.package} ${r.versionName}`);
+    res.json(r);
+  });
+  const appSources = new AppSources(store, {
+    add: addRelease, outbound, disk, alerts, changed: () => devices.emit('appSources'),
+  });
+  const sourceName = (s) => s.repo || `${s.package} (${s.url})`;
+  const checkSources = (list) => { appSources.check(list).catch((e) => console.error('Checking the sources of apps failed', e)); };
+  app.post('/api/app-sources', adminOnly, recent, json, (req, res) => {
+    const s = appSources.create(req.body);
+    log(req, 'Added source of an app', sourceName(s));
+    checkSources([s]);
+    res.json({ id: s.id });
+  });
+  app.post('/api/app-sources/:id/check', adminOnly, (req, res) => {
+    checkSources([appSources.get(req.params.id)]);
+    res.json({ ok: true });
+  });
+  app.patch('/api/app-sources/:id', adminOnly, recent, json, (req, res) => {
+    const s = appSources.hold(req.params.id, req.body?.hold);
+    log(req, 'Changed source of an app', sourceName(s));
+    res.json({ ok: true });
+  });
+  app.delete('/api/app-sources/:id', adminOnly, (req, res) => {
+    log(req, 'Deleted source of an app', sourceName(appSources.remove(req.params.id)));
+    res.json({ ok: true });
   });
   /** After a change in the available apps: refresh the screens and bring tablets up to date. */
   const released = () => {
@@ -1778,6 +1812,8 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
   devices.on('logged', (id) => broadcast((u) => can(u, id, 'logs') && { type: 'logged', tablet: id }));
   devices.on('removed', (id) => broadcast(() => ({ type: 'removed', id })));
   devices.on('rollouts', () => broadcast((u) => u.admin && { type: 'rollouts', rollouts: store.data.rollouts }));
+  // A new version is in the list of apps, which everybody fetches again.
+  devices.on('appSources', () => broadcast((u) => u.admin && { type: 'appSources', appSources: appSources.view(), releases: store.data.releases.map((r) => (r.parts ? { ...r, parts: r.parts.length } : r)) }));
   devices.on('workflows', () => broadcast((u) => u.admin && { type: 'workflows', workflows: workflows.view() }));
   const beat = setInterval(() => {
     devices.heartbeat();
@@ -1803,6 +1839,7 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
     software.syncAll();
     resources.syncAll();
     attestation.tick();
+    appSources.tick();
     organizations?.tick().catch((e) => console.error('Checking the organizations failed', e));
     for (const account of review.forgotten()) alerts.event('the account {name} has not been used for {days} days', account, undefined, { event: 'unused' });
     for (const end of tokens.ending()) alerts.event('the API token {name} ends in {days} day(s), and then whatever uses it stops working', end, undefined, { event: 'token' });
@@ -1820,6 +1857,7 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
     [beat, minute, daily].forEach(clearInterval);
     alerts.close();
     syslog.close();
+    appSources.close();
     workflows.close();
     homeAssistant.close();
     for (const res of requests) res.destroy();
@@ -1827,5 +1865,5 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
     store.close();
   };
   groups.refresh(); // what became too old while the server was off
-  return { id: organization?.id ?? null, app, systemUpdates, tabletLogs, syslog, upgrade, requests, kickCentral, kickWithoutFactor, mayFrom, review, close, store, groups, accounts, tokens, events, database, devices, scripts, auth, oidc, invitations, notices, enrollments, settings, mailer, webhook, alerts, backups, tls, queue, rollouts, software, resources, history, metrics, locations, usage, workflows, areas, attestation, homeAssistant, applySettings };
+  return { id: organization?.id ?? null, app, systemUpdates, tabletLogs, syslog, appSources, upgrade, requests, kickCentral, kickWithoutFactor, mayFrom, review, close, store, groups, accounts, tokens, events, database, devices, scripts, auth, oidc, invitations, notices, enrollments, settings, mailer, webhook, alerts, backups, tls, queue, rollouts, software, resources, history, metrics, locations, usage, workflows, areas, attestation, homeAssistant, applySettings };
 }

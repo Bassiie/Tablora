@@ -30,6 +30,7 @@ One server in Docker, one app on the tablets, no cloud and no accounts elsewhere
 - **Apps and updates:** install, update, hide and remove apps silently. Update the app itself over the air (see [limitations](#limitations)), in stages or at a planned time, and plan the
   updates of Android. Or install an update file of the manufacturer on tablets yourself.
 - **App permissions and settings:** allow or refuse the permissions of apps, such as the camera, and fill in their settings from a distance, also those of OEMConfig apps.
+- **Apps from F-Droid or GitHub:** the server fetches new versions by itself, and holds them back until you release them if you like.
 - **Apps of several APKs:** upload a bundle (`.apks`, `.xapk` or `.apkm`), and every tablet gets the parts that fit.
 - **Shell scripts and Android settings:** run scripts by hand or from a profile, with the rights of the app (no root), and set the global and system settings of Android.
 - **Restrictions and network:** turn off parts of Android, and set a VPN that is always on, a proxy, allowed wifi networks and private DNS. A tablet that

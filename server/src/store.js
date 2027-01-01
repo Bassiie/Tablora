@@ -83,6 +83,7 @@ export class Store {
       releases: [],
       files: [],
       updates: [],
+      appSources: [],
       rollouts: [],
       groups: [],
       workflows: [],

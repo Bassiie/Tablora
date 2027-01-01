@@ -34,6 +34,7 @@ export function imagesOnly() {
 function receive(m) {
   if (m.type === 'error') return toast(t(m.message, m.params), 'error');
   if (m.type === 'changed') return reload().catch(() => {}); // the next change or page tries again
+  if (m.type === 'appSources') return setDb({ appSources: m.appSources, releases: m.releases });
   if (m.type === 'rollouts') return setDb({ rollouts: m.rollouts });
   if (m.type === 'workflows') return setDb({ workflows: m.workflows });
   if (m.type === 'groups') return setDb({ groups: m.groups });
