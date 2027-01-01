@@ -67,7 +67,10 @@ export const PERMISSIONS = {
   location: 'See where tablets are and were',
   usage: 'See the data usage and screen time of apps',
   manage: 'Manage tablets, profiles and groups, and change settings',
+  users: 'Manage users, with at most the own permissions and tablets',
 };
+/** What another system never gets, also not through a role. */
+export const PERSONAL = ['manage', 'users'];
 
 /** Takes 64 MB and part of a second, so guessing the passwords from a stolen database is slow. */
 const COST = { N: 2 ** 16, r: 8, p: 2, maxmem: 128 * 1024 * 1024 };
@@ -116,9 +119,10 @@ const newSetupCode = () => Array.from({ length: 9 }, (_, i) => (i === 4 ? '-' : 
  * Profiles contain the PIN, so it includes changing settings.
  */
 export function permissionsOf(user, roles) {
-  const granted = user.role ? roles.find((r) => r.id === user.role)?.permissions || [] : user.permissions;
+  const all = user.role ? roles.find((r) => r.id === user.role)?.permissions || [] : user.permissions;
+  const granted = user.token ? all.filter((p) => !PERSONAL.includes(p)) : all;
   if (!granted.includes('manage')) return granted;
-  return user.devices === 'all' && !user.token ? [...new Set([...granted, 'config'])] : granted.filter((p) => p !== 'manage');
+  return user.devices === 'all' ? [...new Set([...granted, 'config'])] : granted.filter((p) => p !== 'manage');
 }
 
 /** Whether somebody may log in at all: not blocked, and the last day of the access has not passed. */
@@ -217,6 +221,19 @@ export class Auth {
     const inGroup = () => this.store.data.devices[deviceId]?.groups.some((g) => user.groups?.includes(g));
     if (user.devices !== 'all' && !user.devices.includes(deviceId) && !inGroup()) return false;
     return !permission || this.has(user, permission);
+  }
+
+  /**
+   * Whether somebody who manages users may do that with this one: an ordinary user who cannot do or see more. Whoever can change an account can also
+   * use it. Others with this permission are for the administrators, so that nobody can act in the name of somebody equal.
+   */
+  covers(manager, user) {
+    if (manager.admin) return true;
+    if (user.id === manager.id || user.admin || user.server || user.organizations || user.everywhere) return false;
+    const own = permissionsOf(manager, this.roles);
+    if (!own.includes('users') || !permissionsOf(user, this.roles).every((p) => p !== 'users' && own.includes(p))) return false;
+    if (manager.devices === 'all') return true;
+    return user.devices !== 'all' && user.devices.every((id) => !this.store.data.devices[id] || this.can(manager, id)) && (user.groups || []).every((g) => manager.groups?.includes(g));
   }
 
   get needsSetup() {
@@ -577,11 +594,12 @@ export class Auth {
   }
 
   /** With `invited` the user gets no password yet; see Invitations. `central` checks and returns the access to other organizations; see Central. */
-  async create(body, { invited = false, emailRequired = false, central } = {}) {
+  async create(body, { invited = false, emailRequired = false, central, check } = {}) {
     const username = String(body.username || '').trim().toLowerCase();
     if (!/^[a-z0-9._-]{2,40}$/.test(username)) throw new HttpError(400, 'User name: 2 to 40 letters, digits, dots or dashes');
-    const user = { id: randomToken(9), username, admin: false, permissions: [], devices: [], groups: [], ...this.fields(body), ...this.closing(body), email: this.email(body.email, null, emailRequired), ...(!invited && { password: await this.newPassword(body.password, username) }) };
+    const user = { id: randomToken(9), username, createdAt: Date.now(), admin: false, permissions: [], devices: [], groups: [], ...this.fields(body), ...this.closing(body), email: this.email(body.email, null, emailRequired), ...(!invited && { password: await this.newPassword(body.password, username) }) };
     Object.assign(user, central?.(user));
+    check?.(user);
     this.checkManager(user);
     this.checkServer(user);
     if (this.users.some((u) => u.username === username)) throw new HttpError(409, 'This user name already exists');
@@ -606,12 +624,14 @@ export class Auth {
     if (this.isServer(user) && !this.users.some((u) => u !== user && this.isServer(u) && stays(u))) throw new HttpError(409, 'At least one user must be able to manage the server');
   }
 
-  async update(id, body, { emailRequired = false, central } = {}) {
+  /** `check` gets the user as it will be, and throws if that may not be. */
+  async update(id, body, { emailRequired = false, central, check } = {}) {
     const password = body.password ? await this.newPassword(body.password, this.get(id).username) : this.get(id) && null;
     // Nothing may wait from here on: what is checked has to be what is changed.
     const user = this.get(id);
     const patch = { ...this.fields(body), ...this.closing(body, user), email: this.email(body.email, user, emailRequired), ...central?.(user) };
     if (patch.admin === false && !patch.server) patch.server = undefined;
+    check?.({ ...user, ...patch });
     this.checkServer({ ...user, ...patch });
     this.checkManager({ ...user, ...patch });
     if (patch.admin === false || patch.blocked || patch.until) this.guardLastAdmin(user);

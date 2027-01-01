@@ -7,7 +7,7 @@ import { Check, Code, DataTable, Dim, Field, Form, IconAction, Note, Page, PageT
 import { t, when } from '../i18n.js';
 import { byName, go, groupNames, useDb, useRoute } from '../store.js';
 import { names } from './Connect.jsx';
-import { Permissions, rights } from './Users.jsx';
+import { PERSONAL, Permissions, rights } from './Users.jsx';
 
 const validity = () => [...[30, 90, 365].map((n) => [String(n), t('{count} days', { count: n })]), ['never', t('Until it is revoked')]];
 
@@ -107,7 +107,7 @@ export function Accounts() {
   if (sel === 'new') return <AccountForm key="new" />;
   if (a) return <Page><AccountForm key={a.id} a={a} /><AccountTokens key={`${a.id} tokens`} a={a} /></Page>;
   const role = (x) => db.roles.find((r) => r.id === x.role);
-  const may = (x) => (x.role ? `${role(x)?.name}: ${rights((role(x)?.permissions || []).filter((p) => p !== 'manage'))}` : rights(x.permissions));
+  const may = (x) => (x.role ? `${role(x)?.name}: ${rights((role(x)?.permissions || []).filter((p) => !PERSONAL.includes(p)))}` : rights(x.permissions));
   const tablets = (x) => (x.devices === 'all' ? t('All') : [x.groups.length && t('Groups: {names}', { names: groupNames(db, x.groups) }), ...db.devices.filter((d) => x.devices.includes(d.id)).map((d) => d.name)].filter(Boolean).join(', ') || t('None'));
   return (
     <Page>

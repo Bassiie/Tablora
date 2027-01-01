@@ -314,7 +314,7 @@ export class Oidc {
     if (user) Object.assign(user, rights, { oidc });
     else {
       if (!this.all.create) throw refuse('Log in again');
-      user = { id: randomToken(9), username: this.freeName(oidc.name), admin: false, ...rights, oidc };
+      user = { id: randomToken(9), username: this.freeName(oidc.name), createdAt: Date.now(), admin: false, ...rights, oidc };
       this.auth.users.push(user);
       this.store.audit(user.username, 'Created by logging in through the provider', oidc.name);
     }

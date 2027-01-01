@@ -1,5 +1,6 @@
 import { setImmediate as breathe } from 'node:timers/promises';
 import { STATUS } from './attestation.js';
+import { COLUMNS as ACCESS } from './accessReview.js';
 import { AGENT_PACKAGE } from './devices.js';
 import { HttpError } from './errors.js';
 import { translate } from './i18n.js';
@@ -36,6 +37,7 @@ const COLUMNS = {
   usageApps: [
     { msg: 'Tablet' }, { msg: 'Day' }, { msg: 'Package' }, { msg: 'Mobile data', unit: 'MB' }, { msg: 'Data over wifi', unit: 'MB' }, { msg: 'Screen time', unit: 'min' },
   ],
+  access: ACCESS,
   log: [{ msg: 'Time', time: true }, { msg: 'Who' }, { msg: 'What' }, { msg: 'On what' }],
   measurements: [
     { msg: 'Tablet' }, { msg: 'Time', time: true }, { msg: 'Connection' }, { msg: 'Battery', unit: '%' }, { msg: 'Battery temperature', unit: '°C' },
@@ -52,12 +54,12 @@ const harmless = (s) => s.replace(/(^|[;\t\r\n])(?=(?:"|[^\S\t\r\n])*[=+\-@])|^(
 const quoted = (s) => `"${harmless(String(s)).replaceAll('"', '""')}"`;
 const line = (cells) => `${cells.join(',')}\r\n`;
 
-/** Every report is a list of columns with rows. A cell is a text, a number, null, or { msg, params } that still has to be translated. */
+/** Every report is a list of columns with rows. A cell is a text, a number, null, or { msg, params } that still has to be translated, or a list of those. */
 export class Reports {
   /** `view` gives a tablet as this user may see it, `used` the usage of its apps. */
-  constructor(store, auth, groups, view, used) {
+  constructor(store, auth, groups, view, used, review) {
     const { database } = store;
-    Object.assign(this, { store, auth, groups, view, used });
+    Object.assign(this, { store, auth, groups, view, used, review });
     // Without a connection there is a measurement without values.
     this.summary = database.prepare(`SELECT count(*) AS total, count(coalesce(battery, temp, wifi, storage, memory)) AS online,
       min(battery) AS low, avg(battery) AS average, max(temp) AS heat, min(storage) AS storage FROM measurements WHERE device = ? AND at >= ?`);
@@ -68,13 +70,13 @@ export class Reports {
   /** Checks everything first, so that a refusal comes before the first row. */
   open(user, name, { days = 7, group = '', tablets } = {}) {
     if (!Object.hasOwn(COLUMNS, name)) throw new HttpError(404, 'Not found');
-    if (name === 'log' && !user.admin) throw new HttpError(403, 'Administrators only');
+    if (['log', 'access'].includes(name) && !user.admin) throw new HttpError(403, 'Administrators only');
     if (USAGE.includes(name) && !this.auth.has(user, 'usage')) throw new HttpError(403, 'You do not have permission for this');
     if (name === 'apps' && !this.auth.has(user, 'apps')) throw new HttpError(403, 'You do not have permission for this');
     const period = Number(days);
     if (!Number.isInteger(period) || period < 1 || period > MAX_DAYS) throw new HttpError(400, 'Choose a period from 1 to {max} days', { params: { max: MAX_DAYS } });
     const since = Date.now() - period * DAY;
-    const rows = name === 'log' ? this.log(since) : this[name](this.select(user, group, tablets), since);
+    const rows = name === 'log' ? this.log(since) : name === 'access' ? [this.review.rows(user)] : this[name](this.select(user, group, tablets), since);
     return { columns: COLUMNS[name], batches: this.batches(rows) };
   }
 
@@ -210,6 +212,7 @@ export class Reports {
     const cell = (v, { time }) => {
       if (v === null || v === undefined || v === '') return '';
       if (time) return new Date(v).toISOString().slice(0, 19).replace('T', ' ');
+      if (Array.isArray(v)) return quoted(v.map((x) => translate(language, x.msg, x.params)).join(', '));
       return typeof v === 'number' ? String(v) : quoted(v.msg ? translate(language, v.msg, v.params) : v);
     };
     const unit = (c) => (c.time ? 'UTC' : c.unit);

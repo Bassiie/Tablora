@@ -11,7 +11,7 @@ import { sha256 } from './store.js';
 
 const DEFAULTS = {
   language: 'en', logo: '', httpsUrl: '', httpUrl: '', names: [], require2fa: false, force2fa: false, requireEmail: false, forgot: false, trustProxy: false, proxies: [], httpsOnly: false, adminNetworks: [],
-  session: { hours: 168, idle: 0 },
+  session: { hours: 168, idle: 0 }, unused: { days: 90 },
   mqtt: { enabled: false, host: '', port: 1883, tls: false, insecure: false, user: '', password: '', commands: Object.keys(COMMANDS) },
   smtp: { enabled: false, host: '', port: 587, security: 'starttls', insecure: false, user: '', password: '', from: '', to: [], recovery: true, skip: [] },
   webhook: { enabled: false, url: '', format: 'json', token: '', insecure: false, recovery: true, skip: [] },
@@ -24,7 +24,7 @@ const DEFAULTS = {
 };
 /** What belongs to the whole server: only the main organization can change it. */
 export const SERVER = ['httpsUrl', 'httpUrl', 'names', 'trustProxy', 'proxies', 'httpsOnly', 'force2fa'];
-const GROUPS = ['session', 'mqtt', 'smtp', 'webhook', 'oidc', 'backup', 'location', 'usage', 'attestation', 'log'];
+const GROUPS = ['session', 'unused', 'mqtt', 'smtp', 'webhook', 'oidc', 'backup', 'location', 'usage', 'attestation', 'log'];
 const SECRETS = [['mqtt', 'password'], ['smtp', 'password'], ['webhook', 'token'], ['oidc', 'clientSecret'], ['backup', 'passphrase']];
 
 const text = (max) => (v) => typeof v === 'string' && v.length <= max && !/[\r\n]/.test(v);
@@ -57,6 +57,7 @@ const RULES = {
   httpsOnly: [bool, 'Tablets over https only'],
   adminNetworks: [isRanges, 'Addresses for administrators'],
   session: { hours: [int(1, 720), 'A login ends after'], idle: [(v) => v === 0 || int(5, 1440)(v), 'Log out without activity'] }, // idle in minutes, 0 is off
+  unused: { days: [int(0, 3650), 'Alert about accounts that are not used for (days)'] }, // 0 is off
   mqtt: {
     commands: [(v) => Array.isArray(v) && v.every((x) => typeof x === 'string' && Object.hasOwn(COMMANDS, x)), 'What Home Assistant may do'],
     enabled: [bool, 'Home Assistant on'], port: [int(1, 65535), 'Port'], tls: [bool, 'Encrypted connection'], insecure: [bool, 'Certificate check'],
