@@ -102,6 +102,90 @@ test('sessions: a user sees the own ones and can end them', async (t) => {
   assert.deepEqual([(await phone('GET', 'overview')).status, (await s.api('GET', 'overview')).status, (await other('GET', 'overview')).status], [401, 200, 200]);
 });
 
+test('how long a login lasts, and ending it without activity', async (t) => {
+  const s = await start(t);
+  const b = s.browser();
+  await login(s.api); await login(b);
+  for (const session of [{ hours: 0 }, { hours: 721 }, { idle: 1 }, { idle: 1441 }]) assert.equal((await s.api('PATCH', 'settings', { session })).status, 400);
+  const mine = [...s.auth.sessions.values()].at(-1);
+  mine.at -= 9 * 3600_000;
+  assert.equal((await b('GET', 'overview')).status, 200);
+  await s.api('PATCH', 'settings', { session: { hours: 8 } });
+  assert.equal((await b('GET', 'overview')).status, 401, 'also for who was logged in');
+  assert.deepEqual([(await s.api('GET', 'me/security')).body.hours, (await s.api('GET', 'me/security')).body.idle], [8, 0]);
+
+  await s.api('PATCH', 'settings', { session: { idle: 15 } });
+  await login(b);
+  const now = [...s.auth.sessions.values()].at(-1);
+  now.seenAt -= 10 * 60_000;
+  const before = now.seenAt;
+  await b('GET', 'overview', undefined, { 'x-idle': '1' });
+  assert.equal(now.seenAt, before, 'what a page asks by itself is no activity');
+  await b('POST', 'me/active');
+  assert.ok(now.seenAt > before);
+  now.seenAt -= 16 * 60_000;
+  assert.equal((await b('GET', 'overview')).status, 401);
+});
+
+test('administrators only from some addresses', async (t) => {
+  const s = await start(t);
+  await login(s.api);
+  await s.auth.create({ username: 'guest', password: 'guest-pass-1', devices: 'all' });
+  assert.equal((await s.api('PATCH', 'settings', { adminNetworks: ['10.0.0.0/8'] })).body.msg, 'Your own address {address} is not in the list, so you would lock yourself out');
+  assert.equal((await s.api('PATCH', 'settings', { adminNetworks: ['127.0.0.1'] })).status, 200);
+  assert.equal((await s.api('GET', 'overview')).status, 200);
+  s.settings.save({ adminNetworks: ['10.0.0.0/8'] }); // as if this browser moved
+  assert.equal((await s.api('GET', 'overview')).body.msg, 'Administrators cannot log in from this address');
+  const b = s.browser();
+  assert.equal((await b('POST', 'login', { username: 'admin', password: 'secret123' })).status, 403);
+  assert.equal((await b('POST', 'login', { username: 'admin', password: 'wrong' })).status, 401, 'only who knows the password hears why');
+  assert.equal(b.jar.has('mdm_sid'), false);
+  assert.equal((await b('POST', 'login', { username: 'guest', password: 'guest-pass-1' })).status, 200, 'others can');
+  assert.equal((await b('GET', 'overview')).status, 200);
+  const org = (await s.organizations.add({ name: 'North', code: 'north' }, 'admin', 'x')).id;
+  s.auth.users[0].organizations = { [org]: { admin: true, permissions: [] } };
+  const other = s.browser();
+  assert.equal((await other('POST', 'login', { username: 'admin', password: 'secret123' }, { 'X-Organization': 'north' })).status, 403, 'not through another organization either');
+  assert.equal((await s.api('POST', 'logout')).status, 200);
+
+  // The way back, and a backup does not bring back an old list.
+  fs.writeFileSync(path.join(s.dataDir, 'reset.json'), JSON.stringify({ username: 'admin', password: s.auth.users[0].password }));
+  await s.auth.applyReset();
+  assert.equal((await b('POST', 'login', { username: 'admin', password: 'secret123' })).status, 200);
+  s.settings.save({ backup: { plain: true }, adminNetworks: ['10.0.0.0/8'] });
+  const file = s.backups.path(await s.backups.create());
+  s.settings.save({ adminNetworks: [] });
+  await s.backups.restore(file, '');
+  assert.deepEqual(s.settings.all.adminNetworks, []);
+});
+
+test('searching the log', async (t) => {
+  const s = await start(t);
+  await login(s.api);
+  for (let i = 0; i < 5; i++) s.store.audit('anna', 'Deleted user', `User 100% ${i}`);
+  s.store.audit('bert', 'Queued command failed: {command}', 'Hall', { command: 'reboot' });
+  const find = async (q) => (await s.api('GET', `audit?${new URLSearchParams(q)}`)).body;
+  assert.equal((await find({ user: 'anna' })).length, 5);
+  assert.equal((await find({ user: 'ann' })).length, 0);
+  assert.equal((await find({ text: '100% 3' })).length, 1, 'no wildcards');
+  assert.equal((await find({ text: 'hall', action: 'Queued command failed: {command}' })).length, 1);
+  assert.equal((await find({ text: 'REBOOT' })).length, 1, 'also what was filled in');
+  assert.equal((await find({ user: 'anna', since: Date.now() + 1000 })).length, 0);
+  assert.equal((await find({ user: 'anna', until: Date.now() + 1000 })).length, 5);
+  const [first] = await find({ user: 'anna' });
+  assert.equal((await find({ user: 'anna', before: first.id })).length, 4);
+  assert.equal((await s.api('GET', 'audit?since=x')).status, 400);
+  const { users, actions } = (await s.api('GET', 'audit/choices')).body;
+  assert.ok(users.includes('bert') && actions.includes('Deleted user'));
+  const csv = async (api) => fetch(`http://${s.host}/api/audit/csv?user=anna&language=nl`, { headers: { cookie: [...api.jar].map((x) => x.join('=')).join('; ') } });
+  const text = await (await csv(s.api)).text();
+  assert.equal(text.trim().split('\r\n').length, 6);
+  const guest = s.browser();
+  await s.auth.create({ username: 'guest', password: 'guest-pass-1' });
+  await guest('POST', 'login', { username: 'guest', password: 'guest-pass-1' });
+  assert.deepEqual([(await guest('GET', 'audit/choices')).status, (await csv(guest)).status], [403, 403]);
+});
+
 test('more actions ask who it is after ten minutes', async (t) => {
   const s = await start(t);
   await login(s.api);

@@ -283,8 +283,14 @@ Rollouts and workflows go on where they were. An alert can be sent twice.
   and code. A passkey belongs to the address of the server, so a fake website cannot use it. Browsers only allow this on https with a name and a certificate that they trust, not on
   an IP address. The password keeps working. If the address changes, add a new passkey.
 - **Logged-in browsers** are on the same page, with the place and time of their last use. Log out one of them, or all others. A login ends after 7 days.
+- **How long a login lasts** can be set under **Settings > General > Logins**, from 8 hours to 30 days, also for who is logged in already. There you can also let it end without activity, after 15 minutes for example.
+  A page that is only open does not count as activity. For a user of the server who works in other organizations the settings of the main one count.
+- **Administrators only from some addresses:** on the same page you can fill in addresses or ranges, such as `192.168.1.0/24`. From elsewhere an administrator cannot log in, and a login that was taken along
+  stops working. Other users are not limited. You cannot leave out the address that you are on. Behind a proxy this needs the setting for the [proxy](#server), because otherwise everybody has the
+  address of the proxy. Locked out because the network changed? [Resetting the password](#server) on the server also empties this list. Restoring a backup keeps the list of now. The page of a
+  standby server to take over does not look at it.
 - **Users with permission to change settings** see the contents of the profiles on their own tablets only, and can assign only those.
-- The **log** shows who did what. It is kept for a year, unless you choose another number of days under **Settings > General**. **Two-factor authentication** is turned on under your user name at the top of the page, **Account**, and can be made mandatory under Settings.
+- The **log** shows who did what. Search it by person, action, text and period, and download what you found as CSV. It is kept for a year, unless you choose another number of days under **Settings > General**. **Two-factor authentication** is turned on under your user name at the top of the page, **Account**, and can be made mandatory under Settings.
 - **Mandatory two-factor authentication** also accepts a passkey instead of the code. Somebody who has a passkey and logs in with just the password has to show the passkey as well. So a user with only a passkey needs
   it on an address where it works; an administrator can remove a passkey that got lost. With several organizations, who manages the server can also make it mandatory in all of them, with *Also mandatory in all
   other organizations* under **Settings > General** of the main one. Their administrators cannot turn that off.
@@ -333,7 +339,7 @@ Users can log in with an account that they already have, at Entra ID, Keycloak, 
 - **Two-factor authentication** of Tablora is not asked when logging in through the provider, also if it is mandatory here. Make it mandatory at the provider. It is still asked
   after the password.
 - **Confirming:** users without a password confirm by logging in again at the provider, in a new window. The provider has to tell when that happened (`auth_time`); otherwise Tablora refuses it.
-- **Logging out** ends the login on Tablora, not at the provider. A login through the provider ends after 12 hours. Until then somebody who is blocked at the provider stays logged in;
+- **Logging out** ends the login on Tablora, not at the provider. A login through the provider ends after 12 hours at most. Until then somebody who is blocked at the provider stays logged in;
   delete the user to end that right away.
 - Failed logins are in the log with the reason, and count for the limits and the alert.
 
@@ -1048,6 +1054,8 @@ it can be changed later and have several tokens. Administrators make separate to
 
 - **What a token can do:** the same as a user with those permissions, on those tablets. Without permissions it can only view. Everything for administrators is refused, such as users,
   tokens, settings, backups, groups, scripts and erasing a tablet, and so is everything that asks for your password again. Tokens also work if two-factor authentication is mandatory.
+- **Only from some addresses:** a token or service account can be limited to addresses or ranges, such as that of the other system. From elsewhere it is refused, and the log shows that.
+- **Before a token ends** there is an alert, 14 days and 2 days ahead. Turn it off per channel under **Settings > Alerts**.
 - **To change a token**, make a new one and revoke the old one. Revoking works right away. A token does not end when the user who made it is deleted, so look at the list then.
 - **Log:** what a token does is there under its name, followed by `(API)`. The list shows when each token was last used.
 - **Wrong or expired tokens** are in the log. After 8 failures an address has to wait for 5 minutes, also with a right token, and you get an alert.

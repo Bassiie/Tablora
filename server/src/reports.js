@@ -142,7 +142,21 @@ export class Reports {
   }
 
   *log(since) {
-    yield this.store.log({ since }).map((a) => [a.at, a.user, { msg: a.action, params: a.params }, a.target]);
+    yield* this.lines({ since });
+  }
+
+  *lines(filter) {
+    let rows, before;
+    do {
+      rows = this.store.log({ ...filter, before, limit: BATCH });
+      yield rows.map((a) => [a.at, a.user, { msg: a.action, params: a.params }, a.target]);
+      before = rows.at(-1)?.id;
+    } while (rows.length === BATCH);
+  }
+
+  /** The lines of the log that were searched for, however old, for csv(). */
+  found(filter) {
+    return { columns: COLUMNS.log, batches: this.batches(this.lines(filter)) };
   }
 
   /** In parts, because this can be hundreds of thousands of rows. */

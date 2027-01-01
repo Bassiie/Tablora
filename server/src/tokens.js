@@ -1,5 +1,6 @@
 import { randomToken, safeEqual, sha256 } from './store.js';
 import { HttpError } from './errors.js';
+import { inRanges, isRanges } from './network.js';
 
 const PREFIX = 'tablora_';
 const DAY = 86400_000;
@@ -9,6 +10,12 @@ const WARN = [14, 2];
 
 /** Everything that a token can reach, whatever its permissions. A new part of the server is closed for tokens until it is added here. */
 const PATHS = /^\/(about|overview|devices|reports)(\/|$)/;
+
+/** From where a token works: addresses and ranges. An empty list is from everywhere. */
+export function checkNetworks(list) {
+  if (!isRanges(list)) throw new HttpError(400, 'Fill in addresses or ranges, such as 192.168.1.20 or 192.168.1.0/24');
+  return [...new Set(list)];
+}
 
 const expired = (t) => !!t.expiresAt && t.expiresAt <= Date.now();
 
@@ -24,13 +31,14 @@ export function keepTokens(db, current) {
 }
 
 /**
- * Tokens with which other systems use the API: { id, name, hash, permissions or role, devices, groups, expiresAt, createdAt, createdBy, usedAt }.
+ * Tokens with which other systems use the API: { id, name, hash, permissions or role, devices, groups, networks, expiresAt, createdAt, createdBy, usedAt }.
  * A token of a service account also has its id in `account`. Then that account decides everything, and the token itself may do nothing.
  */
 export class Tokens {
   constructor(store, auth, accounts) {
     Object.assign(this, { store, auth, accounts });
     this.onFail = () => {}; // (token, ip, last): an attempt with an expired token, or an unknown one; `last` as in Auth
+    this.onElsewhere = () => {}; // (token, ip): a good token from an address where it may not be used
   }
 
   get list() {
@@ -43,7 +51,7 @@ export class Tokens {
   }
 
   /** The only moment that the token itself is known. `days` is how long it is valid; null is forever. */
-  create({ name, days, role, permissions, devices = [], groups = [] }, by, account) {
+  create({ name, days, role, permissions, devices = [], groups = [], networks = [] }, by, account) {
     const clean = String(name ?? '').replace(/\s+/g, ' ').trim();
     if (!clean) throw new HttpError(400, 'The name cannot be empty');
     if (clean.length > 60) throw new HttpError(400, 'The name can be at most 60 characters');
@@ -51,7 +59,7 @@ export class Tokens {
     if (days !== null && !(Number.isInteger(days) && days >= 1 && days <= 3650)) throw new HttpError(400, 'Choose how long the token is valid, from 1 to 3650 days');
     if (this.list.length >= MAX) throw new HttpError(409, 'There can be at most {max} API tokens', { params: { max: MAX } });
     // Only these fields: a token is never an administrator.
-    const access = account ? { account: account.id, devices: [], groups: [] } : this.auth.fields({ role, permissions, devices, groups });
+    const access = account ? { account: account.id, devices: [], groups: [] } : { ...this.auth.fields({ role, permissions, devices, groups }), networks: checkNetworks(networks) };
     if (access.permissions?.includes('manage')) throw new HttpError(400, 'Only a user can manage tablets, profiles and groups');
     const token = PREFIX + randomToken(32);
     const t = {
@@ -79,7 +87,7 @@ export class Tokens {
     // A user name cannot have brackets, so in the log nobody can take a token for a user.
     return {
       id: t.account ? `account ${a.id}` : `token ${t.id}`, tokenId: t.id, username: `${a.name} (API)`, token: true, admin: false,
-      role: a.role, permissions: a.permissions, devices: a.devices, groups: a.groups, language: 'en',
+      role: a.role, permissions: a.permissions, devices: a.devices, groups: a.groups, networks: a.networks || [], language: 'en',
     };
   }
 
@@ -132,6 +140,10 @@ export class Tokens {
     const user = this.identity(t);
     // The token is right, so this is no attempt to guess one.
     if (!user) throw new HttpError(403, 'This service account is switched off');
+    if (user.networks.length && !inRanges(ip, user.networks)) {
+      this.onElsewhere(t, ip);
+      throw new HttpError(403, 'This token cannot be used from this address');
+    }
     if (Date.now() - (t.usedAt || 0) > 60_000) {
       t.usedAt = Date.now();
       this.store.save();

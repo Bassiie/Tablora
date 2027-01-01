@@ -13,8 +13,8 @@ import { checkTotp, newSecret } from './totp.js';
 const scrypt = promisify(crypto.scrypt);
 export const RESET_FILE = 'reset.json';
 export const NO_INVITE = 'This link does not work any more. Ask the administrator of the server for a new one';
-const SESSION_MS = 7 * 24 * 3600 * 1000;
 const MIN = 60_000;
+const HOUR = 60 * MIN;
 /** For so long after logging in or confirming, sensitive actions are possible without entering the password again. */
 const RECENT_MS = 10 * MIN;
 
@@ -146,6 +146,7 @@ export class Auth {
     this.byUser = new Limiter(20, 15);
     this.onFail = () => {}; // (user, ip, last, why) after a failed login; `last` if the next attempt is refused, `why` only from Oidc
     this.mustUseProvider = () => false; // set by Oidc
+    this.limits = () => ({ hours: 168, idle: 0 }); // `session` of Settings, set by the app
     this.pending = new Map(); // userId -> 2FA secret that is not confirmed yet
   }
 
@@ -202,6 +203,7 @@ export class Auth {
       delete user.totp; // also the way back when the phone is lost
       delete user.passkeys;
       delete user.oidc;
+      if (this.store.data.system) this.store.data.system.adminNetworks = []; // the network can be another one by now
       this.store.audit(username, 'Password reset on the server');
       this.store.flush();
     }
@@ -315,7 +317,8 @@ export class Auth {
   }
 
   /** `provider`: logged in through OpenID Connect, which then takes care of two-factor authentication. `passkey`: showed a passkey, which is as good; see hasFactor. */
-  session(user, { provider, passkey, maxAge = SESSION_MS, provenAt = Date.now() } = {}) {
+  session(user, { provider, passkey, maxAge = Infinity, provenAt = Date.now() } = {}) {
+    maxAge = Math.min(maxAge, this.limits().hours * HOUR);
     const sid = randomToken(32);
     const now = Date.now();
     user.loginAt = now;
@@ -329,14 +332,26 @@ export class Auth {
     return this.sessions.get(sid) || this.organization?.central.session(sid);
   }
 
-  /** From where a session is used, for the list on the page of the user. */
-  seen(sid, ip, agent) {
+  /** From where a session is used, for the list on the page of the user. `idle`: a page asked this by itself, while nobody was there. */
+  seen(sid, ip, agent, idle = false) {
     const s = this.sessionOf(sid);
-    if (s) Object.assign(s, { seenAt: Date.now(), ip, agent: String(agent || '').slice(0, 300) });
+    if (s) Object.assign(s, { ...(!idle && { seenAt: Date.now() }), ip, agent: String(agent || '').slice(0, 300) });
+  }
+
+  /** Somebody is doing something, over a connection that is open already. */
+  active(sid) {
+    const s = this.sessionOf(sid);
+    if (s) s.seenAt = Date.now();
+  }
+
+  /** Looks at the settings every time, so a change also counts for who is logged in already. */
+  isAlive(s) {
+    const now = Date.now(), { hours, idle } = this.limits();
+    return s.exp > now && s.at + hours * HOUR > now && (!idle || now - s.seenAt < idle * MIN);
   }
 
   sessionsOf(user, own) {
-    return [...this.sessions].filter(([, s]) => s.userId === user.id && s.exp > Date.now()).sort((a, b) => b[1].seenAt - a[1].seenAt)
+    return [...this.sessions].filter(([, s]) => s.userId === user.id && this.isAlive(s)).sort((a, b) => b[1].seenAt - a[1].seenAt)
       .map(([sid, { id, at, seenAt, ip, agent }]) => ({ id, at, seenAt, ip, agent, current: sid === own }));
   }
 
@@ -435,7 +450,7 @@ export class Auth {
   user(sid) {
     const s = sid && this.sessions.get(sid);
     if (!s) return (sid && this.organization?.central.user(sid)) || null;
-    if (s.exp < Date.now()) {
+    if (!this.isAlive(s)) {
       this.sessions.delete(sid);
       return null;
     }

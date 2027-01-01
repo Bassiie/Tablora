@@ -17,6 +17,7 @@ import { ask, askText, sortBy, toast, useDb, useRoute } from '../store.js';
 import { PROBLEMS } from '../workflows.js';
 import { HomeAssistantPanel, ServerPanel, names } from './Connect.jsx';
 import { ProviderPanel } from './Provider.jsx';
+import { lasts } from './Security.jsx';
 
 const enc = encodeURIComponent;
 const kept = () => t('Set; leave empty to keep it');
@@ -52,6 +53,28 @@ function Company({ s, save }) {
         <FileButton accept="image/png,image/jpeg,image/webp,image/svg+xml" loading={busy} onFiles={([file]) => go(async () => save({ logo: await toLogo(file) }), t('Saved'))}>{t('Choose file')}</FileButton>
         {s.logo && <RunButton danger ok={t('Saved')} onRun={() => save({ logo: '' })}>{t('Remove')}</RunButton>}
       </Row>
+    </Section>
+  );
+}
+
+/** How long a login lasts, and from where administrators can log in. */
+function Logins({ s, save }) {
+  const { hours, idle } = s.session;
+  const withOwn = (list, own) => [...new Set([...list, own])].sort((a, b) => a - b);
+  return (
+    <Section title={t('Logins')}>
+      <Form ok={t('Saved')} onSend={(f) => save({ session: { hours: Number(f.get('hours')), idle: Number(f.get('idle')) }, adminNetworks: names(f.get('networks')) })}>
+        {(busy) => (
+          <Page>
+            <Fields>
+              <Field label={t('A login ends after')} name="hours" defaultValue={hours} options={withOwn([8, 12, 24, 72, 168, 720], hours).map((h) => [h, lasts(h)])} help={t('Also for who is logged in now. Through a provider it is 12 hours at most.')} />
+              <Field label={t('Log out without activity')} name="idle" defaultValue={idle} options={withOwn([0, 15, 30, 60, 240], idle).map((m) => [m, m ? t('After {count} minutes', { count: m }) : t('Off')])} help={t('A page that is only open does not count as activity, and neither does watching a screen without touching it.')} />
+              <Field label={t('Administrators only from these addresses (optional)')} name="networks" defaultValue={s.adminNetworks.join(', ')} placeholder="192.168.1.0/24" autoComplete="off" help={t('Addresses or ranges, separated by commas. Empty is from everywhere. From another address an administrator cannot log in or go on with a login.')} />
+            </Fields>
+            <div><Submit busy={busy}>{t('Save')}</Submit></div>
+          </Page>
+        )}
+      </Form>
     </Section>
   );
 }
@@ -361,6 +384,7 @@ export function Settings() {
       {Object.hasOwn(tabs, tab ?? '') ? tabs[tab] : (
         <>
           <General key={key('general')} s={s} save={save('general')} />
+          <Logins key={key('logins')} s={s} save={save('logins')} />
           <Company s={s} save={save('company')} />
           <Location key={key('location')} s={s} save={save('location')} />
           <Usage key={key('usage')} s={s} save={save('usage')} />
