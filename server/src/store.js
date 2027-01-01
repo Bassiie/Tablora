@@ -141,6 +141,7 @@ export class Store {
   audit(user, action, target = '', params) {
     this.lines.push({ at: Date.now(), user, action, target, ...(params && { params }) });
     this.save();
+    this.onAudit?.();
   }
 
   /** Lines of the log, the newest first; see Database. */

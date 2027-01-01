@@ -2721,5 +2721,19 @@
  "Failed attempt to unlock": "Fehlgeschlagener Entsperrversuch",
  "Event {tag}: {details}": "Ereignis {tag}: {details}",
  "Android refused the security log: {reason}": "Android hat das Sicherheitsprotokoll abgelehnt: {reason}",
- "Android refused the network log: {reason}": "Android hat das Netzwerkprotokoll abgelehnt: {reason}"
+ "Android refused the network log: {reason}": "Android hat das Netzwerkprotokoll abgelehnt: {reason}",
+ "Forward the log": "Protokoll weiterleiten",
+ "Sends every new line of the log to another system, such as a SIEM, with syslog (RFC 5424). Always in English.": "Sendet jede neue Zeile des Protokolls per Syslog (RFC 5424) an ein anderes System, etwa ein SIEM. Immer auf Englisch.",
+ "Address of the syslog server": "Adresse des Syslog-Servers",
+ "Usually 6514 with encryption and 514 without": "Meist 6514 mit Verschlüsselung und 514 ohne",
+ "Encrypted (TLS)": "Verschlüsselt (TLS)",
+ "Unencrypted (TCP)": "Unverschlüsselt (TCP)",
+ "Unencrypted (UDP)": "Unverschlüsselt (UDP)",
+ "Everybody on the network in between can read along.": "Jeder im Netzwerk dazwischen kann mitlesen.",
+ "With UDP nobody notices when messages get lost.": "Bei UDP bemerkt niemand, wenn Nachrichten verloren gehen.",
+ "Accept any certificate": "Jedes Zertifikat akzeptieren",
+ "Only for a server of your own with a certificate that it made itself. The connection is then encrypted, but somebody in between can pretend to be that server.": "Nur für einen eigenen Server mit selbst erstelltem Zertifikat. Die Verbindung ist dann verschlüsselt, aber jemand dazwischen kann sich als dieser Server ausgeben.",
+ "Also the security log and network log of tablets": "Auch das Sicherheits- und Netzwerkprotokoll der Tablets",
+ "As far as these are on for a tablet. Whoever can read the other system then sees them too.": "Soweit diese für ein Tablet eingeschaltet sind. Wer das andere System lesen kann, sieht sie dann ebenfalls.",
+ "Fill in the address of the syslog server": "Geben Sie die Adresse des Syslog-Servers ein"
 }

@@ -2721,5 +2721,19 @@
  "Failed attempt to unlock": "Intento fallido de desbloqueo",
  "Event {tag}: {details}": "Evento {tag}: {details}",
  "Android refused the security log: {reason}": "Android rechazó el registro de seguridad: {reason}",
- "Android refused the network log: {reason}": "Android rechazó el registro de red: {reason}"
+ "Android refused the network log: {reason}": "Android rechazó el registro de red: {reason}",
+ "Forward the log": "Reenviar el registro",
+ "Sends every new line of the log to another system, such as a SIEM, with syslog (RFC 5424). Always in English.": "Envía cada línea nueva del registro a otro sistema, como un SIEM, mediante syslog (RFC 5424). Siempre en inglés.",
+ "Address of the syslog server": "Dirección del servidor syslog",
+ "Usually 6514 with encryption and 514 without": "Normalmente 6514 con cifrado y 514 sin cifrado",
+ "Encrypted (TLS)": "Cifrada (TLS)",
+ "Unencrypted (TCP)": "Sin cifrar (TCP)",
+ "Unencrypted (UDP)": "Sin cifrar (UDP)",
+ "Everybody on the network in between can read along.": "Cualquiera en la red intermedia puede leerlo.",
+ "With UDP nobody notices when messages get lost.": "Con UDP nadie se da cuenta si se pierden mensajes.",
+ "Accept any certificate": "Aceptar cualquier certificado",
+ "Only for a server of your own with a certificate that it made itself. The connection is then encrypted, but somebody in between can pretend to be that server.": "Solo para un servidor propio con un certificado creado por él mismo. La conexión va cifrada, pero alguien en medio puede hacerse pasar por ese servidor.",
+ "Also the security log and network log of tablets": "También el registro de seguridad y el registro de red de las tabletas",
+ "As far as these are on for a tablet. Whoever can read the other system then sees them too.": "En la medida en que estén activados en una tableta. Quien pueda leer el otro sistema también los verá.",
+ "Fill in the address of the syslog server": "Indique la dirección del servidor syslog"
 }

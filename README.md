@@ -44,6 +44,7 @@ One server in Docker, one app on the tablets, no cloud and no accounts elsewhere
 **Keeping an eye on things**
 
 - **Compliance, diagnostics and alerts:** rules that tablets have to follow, a log, and alerts by e-mail or webhook, such as [ntfy](https://ntfy.sh).
+- **Forward the log:** send it to a SIEM with syslog, over TLS.
 - **Authenticity:** the security hardware of a tablet proves that Android was not modified and the bootloader is locked. Without Google Play Services.
 - **Measurements:** choose which values of the tablets are saved and how often, such as the wifi signal or the output of a script, with charts and CSV.
 - **Reports:** tablets, availability and battery, apps, compliance and the log, per group and period, also as CSV.

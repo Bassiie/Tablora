@@ -2721,5 +2721,19 @@
  "Failed attempt to unlock": "Mislukte poging om te ontgrendelen",
  "Event {tag}: {details}": "Gebeurtenis {tag}: {details}",
  "Android refused the security log: {reason}": "Android weigerde het beveiligingslog: {reason}",
- "Android refused the network log: {reason}": "Android weigerde het netwerklog: {reason}"
+ "Android refused the network log: {reason}": "Android weigerde het netwerklog: {reason}",
+ "Forward the log": "Het logboek doorsturen",
+ "Sends every new line of the log to another system, such as a SIEM, with syslog (RFC 5424). Always in English.": "Stuurt elke nieuwe regel van het logboek met syslog (RFC 5424) naar een ander systeem, zoals een SIEM. Altijd in het Engels.",
+ "Address of the syslog server": "Adres van de syslogserver",
+ "Usually 6514 with encryption and 514 without": "Meestal 6514 met versleuteling en 514 zonder",
+ "Encrypted (TLS)": "Versleuteld (TLS)",
+ "Unencrypted (TCP)": "Onversleuteld (TCP)",
+ "Unencrypted (UDP)": "Onversleuteld (UDP)",
+ "Everybody on the network in between can read along.": "Iedereen op het netwerk ertussen kan meelezen.",
+ "With UDP nobody notices when messages get lost.": "Met UDP merkt niemand het als er berichten verloren gaan.",
+ "Accept any certificate": "Elk certificaat accepteren",
+ "Only for a server of your own with a certificate that it made itself. The connection is then encrypted, but somebody in between can pretend to be that server.": "Alleen voor een eigen server met een zelfgemaakt certificaat. De verbinding is dan versleuteld, maar iemand ertussen kan zich als die server voordoen.",
+ "Also the security log and network log of tablets": "Ook het beveiligingslog en netwerklog van tablets",
+ "As far as these are on for a tablet. Whoever can read the other system then sees them too.": "Voor zover die voor een tablet aanstaan. Wie het andere systeem kan lezen, ziet ze dan ook.",
+ "Fill in the address of the syslog server": "Vul het adres van de syslogserver in"
 }

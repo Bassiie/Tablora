@@ -27,6 +27,7 @@ import { QUIET, actionArgs, actionPermission, runAction } from './actions.js';
 import { ONCE, QUEUEABLE, Queue } from './queue.js';
 import { Rollouts } from './rollouts.js';
 import { Software } from './software.js';
+import { Syslog } from './syslog.js';
 import { SystemUpdates } from './systemUpdates.js';
 import { Resources } from './resources.js';
 import { History } from './history.js';
@@ -175,6 +176,7 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
   const locations = new Locations(database, devices, settings);
   const usage = new Usage(database, devices, settings);
   const tabletLogs = new TabletLogs(database, devices, settings);
+  const syslog = new Syslog(store, settings, devices, outbound);
   const systemUpdates = new SystemUpdates(store, devices);
   const metrics = new Metrics(store, devices, scripts);
   const areas = new Areas(store, devices, locations, workflows);
@@ -217,9 +219,10 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
   /** Puts the settings of the server into effect, at the start and after every change. */
   const applySettings = async () => {
     await tls?.load(certNames());
-    locations.last = usage.last = 0; // the number of days can be different
+    locations.last = usage.last = tabletLogs.last = 0; // the number of days can be different
     store.trim(Date.now() - settings.all.log.days * 86400_000);
     attestation.refresh();
+    syslog.apply();
     homeAssistant.apply().catch((e) => console.error('MQTT', e));
   };
   await applySettings();
@@ -804,7 +807,7 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
     onHttp: Object.values(store.data.devices).filter((d) => d.secure === false).map((d) => d.name),
     homeAssistant: homeAssistant.view(), commands: COMMANDS,
     oidcRedirect: oidc.redirect,
-    mail: mailer.status, webhookStatus: webhook.status,
+    mail: mailer.status, webhookStatus: webhook.status, syslogStatus: syslog.status,
     attestationStatus: attestation.status, backupStatus: backups.status, backups: backups.list(),
   });
   app.get('/api/settings', serverOnly, (req, res) => res.json(settingsView(req)));
@@ -855,6 +858,15 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
     const message = translate(settings.all.language, 'The webhook of Tablora works.');
     try {
       await webhook.deliver(next.webhook, { at: Date.now(), event: 'test', recovery: false, tablet: null, message, text: message });
+    } catch (e) {
+      throw new HttpError(502, 'Sending failed: {reason}', { params: { reason: e.message } });
+    }
+    res.json({ ok: true });
+  });
+  app.post('/api/settings/testsyslog', serverOnly, json, async (req, res) => {
+    const next = settings.merged({ syslog: { ...req.body, enabled: true } });
+    try {
+      await syslog.test(next.syslog, 'Forwarding the log of Tablora works.');
     } catch (e) {
       throw new HttpError(502, 'Sending failed: {reason}', { params: { reason: e.message } });
     }
@@ -1807,6 +1819,7 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
   const close = () => {
     [beat, minute, daily].forEach(clearInterval);
     alerts.close();
+    syslog.close();
     workflows.close();
     homeAssistant.close();
     for (const res of requests) res.destroy();
@@ -1814,5 +1827,5 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
     store.close();
   };
   groups.refresh(); // what became too old while the server was off
-  return { id: organization?.id ?? null, app, systemUpdates, tabletLogs, upgrade, requests, kickCentral, kickWithoutFactor, mayFrom, review, close, store, groups, accounts, tokens, events, database, devices, scripts, auth, oidc, invitations, notices, enrollments, settings, mailer, webhook, alerts, backups, tls, queue, rollouts, software, resources, history, metrics, locations, usage, workflows, areas, attestation, homeAssistant, applySettings };
+  return { id: organization?.id ?? null, app, systemUpdates, tabletLogs, syslog, upgrade, requests, kickCentral, kickWithoutFactor, mayFrom, review, close, store, groups, accounts, tokens, events, database, devices, scripts, auth, oidc, invitations, notices, enrollments, settings, mailer, webhook, alerts, backups, tls, queue, rollouts, software, resources, history, metrics, locations, usage, workflows, areas, attestation, homeAssistant, applySettings };
 }

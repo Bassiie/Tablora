@@ -1013,6 +1013,21 @@ The fields in JSON:
   address. Redirects are not followed.
 - The token is not shown again after saving. The address is visible to administrators. Backups contain both, so encrypt them.
 
+## Forwarding the log to a SIEM
+
+Under **Settings > General > Forward the log**, Tablora sends every new line of the log to another system with syslog, for example a SIEM such as Wazuh, Graylog or Splunk. Try it with
+**Send test message** before you save.
+
+- **Format:** RFC 5424, facility 13 (audit), always in English. The message is a readable text, or JSON with separate fields: `time`, `source`, `user`, `action`, `target`, `params` and `message`. `action` is the
+  fixed text with `{places}` for the values, so rules can use it. Lines about something that failed or was refused have the level *warning*, the others *informational*.
+- **Connection:** TLS is best. Without encryption, everybody on the network in between can read along. Over TCP and TLS every message has its length in front (RFC 6587, octet counting). The certificate of the
+  server is checked, unless you turn that off.
+- **If it fails,** Tablora tries again, and goes on where it was, also after a restart. Settings shows the error and how many lines wait. Syslog itself has no confirmation, so what was on its way when a
+  connection broke can be lost. With UDP nobody notices.
+- **Logs of tablets:** the [security log and network log](#security-log-and-network-log) can go along, with `source` `security` and `network`. At most 5000 of these events wait, and not after a restart.
+- **Only new lines** from the moment of turning it on are sent. Other organizations on the server have their own log and forward it themselves; without permission for the network of the server they only reach
+  public addresses.
+
 ## Home Assistant
 
 There are two ways to connect. Use one of them, or every tablet appears twice.

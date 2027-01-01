@@ -2721,5 +2721,19 @@
  "Failed attempt to unlock": "Tentative de déverrouillage échouée",
  "Event {tag}: {details}": "Événement {tag} : {details}",
  "Android refused the security log: {reason}": "Android a refusé le journal de sécurité : {reason}",
- "Android refused the network log: {reason}": "Android a refusé le journal réseau : {reason}"
+ "Android refused the network log: {reason}": "Android a refusé le journal réseau : {reason}",
+ "Forward the log": "Transférer le journal",
+ "Sends every new line of the log to another system, such as a SIEM, with syslog (RFC 5424). Always in English.": "Envoie chaque nouvelle ligne du journal à un autre système, comme un SIEM, par syslog (RFC 5424). Toujours en anglais.",
+ "Address of the syslog server": "Adresse du serveur syslog",
+ "Usually 6514 with encryption and 514 without": "En général 6514 avec chiffrement et 514 sans",
+ "Encrypted (TLS)": "Chiffrée (TLS)",
+ "Unencrypted (TCP)": "Non chiffrée (TCP)",
+ "Unencrypted (UDP)": "Non chiffrée (UDP)",
+ "Everybody on the network in between can read along.": "Toute personne sur le réseau intermédiaire peut lire.",
+ "With UDP nobody notices when messages get lost.": "Avec UDP, personne ne remarque les messages perdus.",
+ "Accept any certificate": "Accepter n’importe quel certificat",
+ "Only for a server of your own with a certificate that it made itself. The connection is then encrypted, but somebody in between can pretend to be that server.": "Seulement pour votre propre serveur avec un certificat qu’il a créé lui-même. La connexion est alors chiffrée, mais un intermédiaire peut se faire passer pour ce serveur.",
+ "Also the security log and network log of tablets": "Aussi le journal de sécurité et le journal réseau des tablettes",
+ "As far as these are on for a tablet. Whoever can read the other system then sees them too.": "Dans la mesure où ils sont activés pour une tablette. Ceux qui peuvent lire l’autre système les voient alors aussi.",
+ "Fill in the address of the syslog server": "Indiquez l’adresse du serveur syslog"
 }
