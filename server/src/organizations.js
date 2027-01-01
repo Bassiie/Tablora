@@ -7,13 +7,20 @@ import { Limiter } from './auth.js';
 import { Backups } from './backup.js';
 import { Central } from './central.js';
 import { DB_FILE, deviceIds } from './database.js';
-import { Disk } from './disk.js';
+import { Disk, GB } from './disk.js';
 import { HttpError } from './errors.js';
 import { Settings } from './settings.js';
 import { Store, randomToken, safeEqual, sha256 } from './store.js';
+import { PARTS, copyInto } from './template.js';
 
 const MAX = 100;
-const INVITE_MS = 7 * 86400_000;
+const MAX_TABLETS = 100_000;
+const HOUR = 3600_000;
+const DAY = 24 * HOUR;
+const INVITE_MS = 7 * DAY;
+/** When there is an alert: days before the end date, and percentages of the storage. */
+const ENDS = [1, 7, 30];
+const FULL = [95, 80];
 /** The folder of an organization that is being removed. The next start finishes what was interrupted. */
 const REMOVED = '.removed';
 const bad = (message, params) => { throw new HttpError(400, message, { params }); };
@@ -28,7 +35,8 @@ const hostname = (url) => (url ? new URL(url).hostname : '');
  * Users of the main organization can get access to others; see Central.
  *
  * The list is in the database of the main organization:
- * { id, name, code (typed when logging in), host (own name of the server, or empty), quota (GB or null), local, suspended, createdAt, createdBy, invite }.
+ * { id, name, code (typed when logging in), host (own name of the server, or empty), quota (GB or null), maxTablets (or null),
+ * until (the end date, or null), local, suspended, createdAt, createdBy, invite, warned }.
  */
 export class Organizations {
   /** `make` makes the objects of an organization from { dataDir, backupDir, vault, organization, others, disk }. */
@@ -79,6 +87,7 @@ export class Organizations {
       if (f.endsWith(REMOVED)) this.erase(path.join(this.dir, f));
       else if (!this.list.some((r) => r.id === f)) console.warn(`The folder ${path.join(this.dir, f)} does not belong to an organization any more`);
     }
+    for (const r of this.list) if (r.until && r.until <= Date.now()) r.suspended = true; // it passed while the server was off
     for (const r of this.list) if (!r.suspended) await this.open(r).catch(() => {});
   }
 
@@ -129,6 +138,11 @@ export class Organizations {
       get code() { return record().code; },
       get local() { return record().local; },
       get host() { return record().host; },
+      get maxTablets() { return record().maxTablets ?? null; },
+      limits: () => {
+        const { quota, until = null } = record();
+        return { quota, until, used: this.disk(id).used() };
+      },
       get path() { return this.host ? '' : pathOf(record()); }, // after the address of the server
       get server() {
         const { httpsUrl, httpUrl, trustProxy, proxies, httpsOnly, force2fa } = main.settings.all;
@@ -190,7 +204,7 @@ export class Organizations {
   }
 
   /** `here` is the name in the address of the browser that asks. */
-  clean({ name, code, host, quota, local }, old, here) {
+  clean({ name, code, host, quota, maxTablets, until, local }, old, here) {
     const r = {};
     r.name = String(name ?? old?.name ?? '').replace(/\s+/g, ' ').trim();
     if (!r.name) bad('The name cannot be empty');
@@ -206,6 +220,11 @@ export class Organizations {
     }
     r.quota = quota === undefined ? old?.quota ?? 10 : quota;
     if (r.quota !== null && !(Number.isInteger(r.quota) && r.quota >= 1 && r.quota <= 100_000)) bad('Storage: 1 to 100000 GB');
+    r.maxTablets = maxTablets === undefined ? old?.maxTablets ?? null : maxTablets;
+    if (r.maxTablets !== null && !(Number.isInteger(r.maxTablets) && r.maxTablets >= 1 && r.maxTablets <= MAX_TABLETS)) bad('Tablets: 1 to {max}', { max: MAX_TABLETS });
+    r.until = until === undefined ? old?.until ?? null : until;
+    if (r.until !== null && !Number.isSafeInteger(r.until)) bad('Invalid settings');
+    if (r.until !== null && r.until !== old?.until && r.until <= Date.now()) bad('The end date has to be in the future');
     r.local = local ?? old?.local ?? false;
     if (typeof r.local !== 'boolean') bad('Invalid settings');
     for (const x of this.list) {
@@ -216,8 +235,17 @@ export class Organizations {
     return r;
   }
 
-  add(body, by, here) {
+  /** Whether this user may copy from an organization: only an administrator of it. An empty `id` is the main one. */
+  mayCopy(user, id) {
+    return !id || (this.running.has(id) && !!user && !!this.central.access(user, id)?.admin);
+  }
+
+  /** `copy`: { from, parts } to start with what another organization has; see template.js. */
+  add({ copy, ...body }, by, here) {
     return this.exclusive(async () => {
+      if (copy && !(Array.isArray(copy.parts) && copy.parts.every((p) => PARTS.includes(p)))) bad('Invalid settings');
+      const source = copy?.parts.length ? (copy.from ? this.running.get(copy.from) : this.main) : null;
+      if (copy?.parts.length && !source) throw new HttpError(404, 'Organization not found');
       if (this.list.length >= MAX) throw new HttpError(409, 'There can be at most {max} organizations', { params: { max: MAX } });
       const r = { id: crypto.randomBytes(6).toString('hex'), ...this.clean(body, null, here), suspended: false, createdAt: Date.now(), createdBy: by, invite: null };
       this.main.store.data.organizations = [...this.list, r];
@@ -225,7 +253,13 @@ export class Organizations {
         const app = await this.open(r);
         // Backups start by themselves as soon as there is a passphrase, as on a new server.
         app.settings.save({ language: this.main.settings.all.language });
+        if (source) {
+          await copyInto(source.store, app.store, copy.parts, r.quota);
+          app.store.audit('Tablora', 'The administrators of the server copied profiles, groups or roles to this organization');
+          source.store.audit(by, 'Copied profiles, groups or roles to a new organization');
+        }
       } catch (e) {
+        this.close(r.id);
         this.main.store.data.organizations = this.list.filter((x) => x !== r);
         this.errors.delete(r.id);
         this.erase(this.folder(r.id));
@@ -253,7 +287,10 @@ export class Organizations {
       const { suspended = r.suspended } = body;
       if (typeof suspended !== 'boolean') bad('Invalid settings');
       const before = r.host;
-      Object.assign(r, this.clean(body, r, here));
+      const next = this.clean(body, r, here);
+      if (r.suspended && !suspended && next.until && next.until <= Date.now()) bad('The end date has passed. Choose a later one first');
+      if (next.until !== (r.until ?? null)) r.warned = { ...r.warned, end: null };
+      Object.assign(r, next);
       if (suspended && !r.suspended) {
         this.running.get(id)?.store.audit('Tablora', 'The administrators of the server suspended this organization');
         this.close(id);
@@ -271,6 +308,56 @@ export class Organizations {
       }
       if (before !== r.host) await this.main.applySettings();
       return r;
+    });
+  }
+
+  /** Every minute: suspends what reached its end date, and warns before that and before the storage is full. */
+  async tick(now = Date.now()) {
+    const look = now - (this.lookedAt || 0) >= HOUR; // adding up the files takes a while
+    if (look) this.lookedAt = now;
+    for (const r of [...this.list]) {
+      const app = this.running.get(r.id);
+      if (!app) continue;
+      if (r.until && r.until <= now) {
+        await this.expire(r, now);
+        continue;
+      }
+      const days = Math.ceil((r.until - now) / DAY);
+      const end = r.until ? ENDS.find((n) => days <= n) : undefined;
+      if (end && end < (r.warned?.end ?? Infinity)) {
+        r.warned = { ...r.warned, end };
+        this.warn(r, app, 'ending', ['this organization ends in {days} day(s), and will then be suspended', { days }], ['the organization {name} ends in {days} day(s), and will then be suspended', { name: r.name, days }]);
+      }
+      if (look) this.checkStorage(r, app);
+    }
+  }
+
+  checkStorage(r, app) {
+    const percent = r.quota === null ? 0 : Math.floor((this.disk(r.id).used() / (r.quota * GB)) * 100);
+    const before = r.warned?.disk || 0;
+    const level = FULL.find((n) => percent >= n) || 0;
+    if (level === before || (level < before && percent > before - 5)) return; // around a limit there is one alert
+    r.warned = { ...r.warned, disk: level };
+    const params = { percent, max: r.quota };
+    if (level > before) this.warn(r, app, 'quota', ['the storage of this organization is {percent}% full, of {max} GB', params], ['the storage of the organization {name} is {percent}% full, of {max} GB', { name: r.name, ...params }]);
+    else this.main.store.flush();
+  }
+
+  /** Tells the organization itself, and the administrators of the server. */
+  warn(r, app, event, own, main) {
+    this.main.store.flush();
+    this.context.run(r.id, () => app.alerts.event(...own, undefined, { event }));
+    this.main.alerts.event(...main, undefined, { event });
+  }
+
+  expire(r, now) {
+    return this.exclusive(async () => {
+      if (!this.list.includes(r) || r.suspended || !r.until || r.until > now) return; // changed in the meantime
+      this.running.get(r.id)?.store.audit('Tablora', 'The end date of this organization has passed, so it was suspended');
+      this.close(r.id);
+      r.suspended = true;
+      this.main.store.flush();
+      this.main.alerts.event('the organization {name} reached its end date and was suspended', { name: r.name }, undefined, { event: 'ending' });
     });
   }
 
@@ -325,11 +412,11 @@ export class Organizations {
   }
 
   /** Only counts: what is in an organization is not for the administrators of the server. */
-  view() {
-    return this.list.map(({ invite, unlogged, ...r }) => {
+  view(user) {
+    return this.list.map(({ invite, unlogged, warned, ...r }) => {
       const app = this.running.get(r.id);
       return {
-        ...r, state: app ? 'running' : r.suspended ? 'suspended' : 'failed', error: this.errors.get(r.id) || null,
+        ...r, copy: this.mayCopy(user, r.id), state: app ? 'running' : r.suspended ? 'suspended' : 'failed', error: this.errors.get(r.id) || null,
         tablets: app ? Object.keys(app.store.data.devices).length : this.stored(r.id).length, online: app ? app.devices.conns.size : 0,
         users: app ? app.auth.users.length : null, waiting: !!app?.auth.needsSetup, inviteUntil: app?.auth.needsSetup && invite ? invite.until : null, ...this.central.count(r.id),
         used: this.disk(r.id).used(), backupAt: app?.backups.status.okAt || null,

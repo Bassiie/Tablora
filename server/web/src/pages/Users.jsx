@@ -99,8 +99,8 @@ function Login({ u, onMade }) {
 }
 
 /** For a date field, in the time zone of the browser. */
-const toField = (at) => (at ? new Date(at - new Date(at).getTimezoneOffset() * 60_000).toISOString().slice(0, 10) : '');
-const endOfDay = (text) => (text ? new Date(`${text}T23:59:59.999`).getTime() : null);
+export const toField = (at) => (at ? new Date(at - new Date(at).getTimezoneOffset() * 60_000).toISOString().slice(0, 10) : '');
+export const endOfDay = (text) => (text ? new Date(`${text}T23:59:59.999`).getTime() : null);
 
 const kindOf = (a) => (!a ? '' : a.none ? 'none' : a.role ? `role:${a.role}` : a.admin ? 'admin' : 'some');
 const ALL = 'all';
