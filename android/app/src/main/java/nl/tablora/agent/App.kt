@@ -301,6 +301,8 @@ object Prefs {
 
     val usageData get() = config.optBoolean("usageData")
     val usageScreen get() = config.optBoolean("usageScreen")
+    val securityLog get() = config.optBoolean("securityLog")
+    val networkLog get() = config.optBoolean("networkLog")
     val dataLimitMb get() = config.optLong("dataLimitMb")
     val dataLimitDay get() = config.optInt("dataLimitDay", 1)
     val dataWarnPercent get() = config.optInt("dataWarnPercent", 80)

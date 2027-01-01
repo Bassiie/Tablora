@@ -37,6 +37,20 @@ const TABLES = {
     columns: ['device', 'day', 'app', 'seconds'],
     sql: 'device TEXT NOT NULL, day TEXT NOT NULL, app TEXT NOT NULL, seconds INTEGER NOT NULL, PRIMARY KEY (device, day, app)',
   },
+  security_events: {
+    columns: ['device', 'at', 'id', 'tag', 'level', 'data'],
+    sql: 'device TEXT NOT NULL, at INTEGER NOT NULL, id TEXT NOT NULL, tag INTEGER NOT NULL, level INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY (device, at, id)',
+  },
+  // Added up per hour. Port 0 is a name that was looked up.
+  network_events: {
+    columns: ['device', 'hour', 'app', 'host', 'port', 'count'],
+    sql: 'device TEXT NOT NULL, hour INTEGER NOT NULL, app TEXT NOT NULL, host TEXT NOT NULL, port INTEGER NOT NULL, count INTEGER NOT NULL, PRIMARY KEY (device, hour, app, host, port)',
+  },
+  // What was already received from the logs of a tablet.
+  log_batches: {
+    columns: ['device', 'id', 'at'],
+    sql: 'device TEXT NOT NULL, id TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (device, id)',
+  },
   // The value is a number or a text, so its column has no type.
   samples: {
     columns: ['metric', 'device', 'at', 'value'],

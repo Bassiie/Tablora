@@ -6,6 +6,8 @@
     <string name="motion_active">Motion detection is active</string>
     <string name="location_active">Your organization can see where this tablet is</string>
     <string name="usage_active">Your organization can see how apps are used on this tablet</string>
+    <string name="security_active">Your organization can see security events on this tablet, such as unlocking and started apps</string>
+    <string name="network_active">Your organization can see which addresses the apps on this tablet use</string>
     <string name="being_watched">An administrator is viewing this screen</string>
     <string name="black_screen">An administrator is working on this tablet</string>
     <string name="step_remote">Remote screen: turn on \"Tablora remote screen\"</string>
@@ -29,7 +31,7 @@
     <string name="consent_title">This tablet will be managed</string>
     <string name="consent_who">The administrator of %1$s will manage this tablet. Only continue if you agree with that.</string>
     <string name="consent_sees_title">The administrator can see</string>
-    <string name="consent_sees">• The state of the tablet, such as the battery, network, storage and installed apps\n• The page that is open in Tablora\n• The screen, the clipboard and the files, for remote control\n• The location, if the administrator turns that on or marks the tablet as lost</string>
+    <string name="consent_sees">• The state of the tablet, such as the battery, network, storage and installed apps\n• The page that is open in Tablora\n• The screen, the clipboard and the files, for remote control\n• The location, if the administrator turns that on or marks the tablet as lost\n• Security events, such as unlocking and started apps, and the addresses that apps and websites use, if the administrator turns that on</string>
     <string name="consent_does_title">The administrator can</string>
     <string name="consent_does">• Control, lock and restart the tablet from a distance\n• Install, update, hide and remove apps\n• Change settings, networks and the permissions of apps, and run scripts\n• Erase the tablet</string>
     <string name="consent_data">Tablora sends this information to the server above. Motion detection compares the images of the camera on the tablet itself and does not send them.</string>

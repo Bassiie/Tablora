@@ -747,6 +747,24 @@ what it used earlier in that month and while roaming. Your provider can count di
 - **Wifi:** Android does not block mobile data as such, but every metered network. That includes wifi that Android or the user sees as metered, such as the hotspot of a phone. Other wifi is not limited.
 - The tablet goes by its own clock. **Block changing the date and time** prevents that somebody starts a new month by hand.
 
+## Security log and network log
+
+Under **Logs of the tablet** in a profile, or for one tablet, you turn on two logs of Android. Both are off by default. The page of the tablet shows them under **Logs**, and **Reports** gives them
+as CSV.
+
+- **Security log:** failed attempts to unlock, USB debugging and the commands that were run with it, started, installed and removed apps, storage that was connected, certificates, wifi and Bluetooth, and
+  policies that changed. Which of these a tablet writes down depends on its version of Android.
+- **Network log:** which app looked up or connected to which address, and how often, added up per hour. Never what was sent, but this does show which websites somebody visits. Web pages in
+  the kiosk count as Tablora.
+- **Privacy:** these logs say a lot about a person. In many countries you need a good reason for them and have to tell the person. While one is on, the notification of the app says so, and for the network
+  log Android shows a notification of its own.
+- **Who sees it:** administrators, and users with the permission **See the security log and network log of tablets**. Nobody else gets that permission by itself. The logs do not go to Home Assistant. They are
+  part of backups, so encrypt those.
+- **Delay:** Android hands over the events in parts, often after one or two hours. Without a connection the app keeps them and sends them later, up to 400 parts.
+- **When you turn one off,** the server refuses new events right away. What was stored stays until it is too old: 30 days, unless you choose another number under **Settings > General**. Only administrators can
+  delete it earlier, and the log mentions that.
+- **Needs** Device Owner, and no other users on the tablet. If Android refuses a log, the tablet is no longer compliant and shows why.
+
 ## Areas
 
 An area is a circle around a place. Administrators make them under **Areas**, for all tablets or for groups, and choose the centre by typing

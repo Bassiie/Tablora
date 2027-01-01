@@ -251,6 +251,21 @@ function Usage({ s, save }) {
   );
 }
 
+function TabletLogs({ s, save }) {
+  return (
+    <Section title={t('Logs of the tablets')}>
+      <Form ok={t('Saved')} onSend={(f) => save({ tabletLogs: { days: Number(f.get('days')) } })}>
+        {(busy) => (
+          <Page>
+            <Fields><Field label={t('Keep the security log and network log of tablets for (days)')} name="days" type="number" defaultValue={s.tabletLogs.days} required help={t('Older events are deleted, also after lowering this.')} htmlInput={{ min: 1, max: 3650 }} /></Fields>
+            <div><Submit busy={busy}>{t('Save')}</Submit></div>
+          </Page>
+        )}
+      </Form>
+    </Section>
+  );
+}
+
 function Log({ s, save }) {
   return (
     <Section title={t('Log')}>
@@ -389,6 +404,7 @@ export function Settings() {
           <Company s={s} save={save('company')} />
           <Location key={key('location')} s={s} save={save('location')} />
           <Usage key={key('usage')} s={s} save={save('usage')} />
+          <TabletLogs key={key('tabletLogs')} s={s} save={save('tabletLogs')} />
           <Log key={key('log')} s={s} save={save('log')} />
           <Authenticity key={key('attestation')} s={s} save={save('attestation')} />
         </>

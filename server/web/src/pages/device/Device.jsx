@@ -15,6 +15,7 @@ import { Diagnostics } from './Diagnostics.jsx';
 import { Files } from './Files.jsx';
 import { Location } from './Location.jsx';
 import { LostNotes } from './Lost.jsx';
+import { Logs } from './Logs.jsx';
 import { Overview, restartQuestion } from './Overview.jsx';
 import { Screen } from './Screen.jsx';
 import { Shell } from './Shell.jsx';
@@ -94,7 +95,7 @@ export function Device() {
   if (!d) return <Page><Typography>{t('This tablet no longer exists.')}</Typography><Box><Button href="#/">{t('Tablets')}</Button></Box></Page>;
   const tabs = [
     ['overview', t('Overview'), null, Overview], ['screen', t('Screen'), 'remote', Screen], ['files', t('Files'), 'files', Files],
-    ['apps', t('Apps'), 'apps', Apps], ['location', t('Location'), 'location', Location], ['usage', t('Usage'), 'usage', Usage], ['diagnostics', t('Diagnostics'), null, Diagnostics], ['shell', t('Script'), 'admin', Shell], ['settings', t('Settings'), 'config', Config],
+    ['apps', t('Apps'), 'apps', Apps], ['location', t('Location'), 'location', Location], ['usage', t('Usage'), 'usage', Usage], ['logs', t('Logs'), 'logs', Logs], ['diagnostics', t('Diagnostics'), null, Diagnostics], ['shell', t('Script'), 'admin', Shell], ['settings', t('Settings'), 'config', Config],
   ].filter(([, , need]) => !need || may(db, need)); // 'admin' is no permission, so only administrators have it
   const [tab, , , Shown] = tabs.find(([k]) => k === wanted) || tabs[0];
   return (

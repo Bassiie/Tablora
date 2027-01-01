@@ -39,6 +39,7 @@ function receive(m) {
   if (m.type === 'groups') return setDb({ groups: m.groups });
   if (m.type === 'located') return setDb((db) => ({ located: { ...db.located, [m.tablet]: Date.now() } })); // the page of the tablet fetches it
   if (m.type === 'used') return setDb((db) => ({ used: { ...db.used, [m.tablet]: Date.now() } })); // the same
+  if (m.type === 'logged') return setDb((db) => ({ logged: { ...db.logged, [m.tablet]: Date.now() } })); // the same
   const id = m.id || m.device.id;
   setDb((db) => ({ devices: [...db.devices.filter((d) => d.id !== id), ...(m.device ? [m.device] : [])] }));
 }

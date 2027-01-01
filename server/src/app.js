@@ -31,6 +31,7 @@ import { SystemUpdates } from './systemUpdates.js';
 import { Resources } from './resources.js';
 import { History } from './history.js';
 import { Locations } from './locations.js';
+import { TabletLogs } from './tabletLogs.js';
 import { Usage, isDay } from './usage.js';
 import { Groups } from './groups.js';
 import { Metrics, SOURCES } from './metrics.js';
@@ -173,6 +174,7 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
   const history = new History(database, devices, dataDir);
   const locations = new Locations(database, devices, settings);
   const usage = new Usage(database, devices, settings);
+  const tabletLogs = new TabletLogs(database, devices, settings);
   const systemUpdates = new SystemUpdates(store, devices);
   const metrics = new Metrics(store, devices, scripts);
   const areas = new Areas(store, devices, locations, workflows);
@@ -615,7 +617,7 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
     return v;
   };
   const review = new AccessReview({ store, auth, tokens, accounts, settings, organizations, organization });
-  const reports = new Reports(store, auth, groups, deviceView, usage, review);
+  const reports = new Reports(store, auth, groups, deviceView, usage, review, tabletLogs);
 
   app.post('/api/logout', (req, res) => {
     const sid = auth.sid(req);
@@ -1581,6 +1583,20 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
     if (!isDay(from) || !isDay(to)) throw new HttpError(400, 'Choose a period');
     res.json(usage.view(req.params.id, from, to));
   });
+  app.get('/api/devices/:id/logs/:kind', allowed('logs'), (req, res) => {
+    const { kind } = req.params;
+    if (!['security', 'network'].includes(kind)) throw new HttpError(404, 'Not found');
+    const [from, to, offset] = [req.query.from, req.query.to, req.query.offset ?? 0].map(Number);
+    if (!Number.isFinite(from) || !Number.isFinite(to) || !Number.isSafeInteger(offset) || offset < 0) throw new HttpError(400, 'Choose a period');
+    const text = (v) => (typeof v === 'string' ? v.slice(0, 200) : '');
+    res.set('Cache-Control', 'no-store').json({ reporting: tabletLogs.reporting(req.params.id)[kind], ...tabletLogs[kind](req.params.id, { from, to, offset, kind: text(req.query.kind), text: text(req.query.text) }) });
+  });
+  app.delete('/api/devices/:id/logs', adminOnly, (req, res) => {
+    const d = devices.get(req.params.id);
+    tabletLogs.clear(d.id);
+    log(req, 'Deleted the security log and network log', d.name);
+    res.json({ ok: true });
+  });
   app.delete('/api/devices/:id/usage', adminOnly, (req, res) => {
     const d = devices.get(req.params.id);
     usage.clear(d.id);
@@ -1747,6 +1763,7 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
     alerts.check(id);
     broadcast((u) => can(u, id, 'usage') && { type: 'used', tablet: id });
   });
+  devices.on('logged', (id) => broadcast((u) => can(u, id, 'logs') && { type: 'logged', tablet: id }));
   devices.on('removed', (id) => broadcast(() => ({ type: 'removed', id })));
   devices.on('rollouts', () => broadcast((u) => u.admin && { type: 'rollouts', rollouts: store.data.rollouts }));
   devices.on('workflows', () => broadcast((u) => u.admin && { type: 'workflows', workflows: workflows.view() }));
@@ -1762,6 +1779,7 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
       locations.tick();
       usage.tick();
       systemUpdates.tick();
+      tabletLogs.tick();
       metrics.tick();
     } catch (e) {
       console.error('Saving measurements failed', e); // a full disk, for example; the rest has to go on
@@ -1796,5 +1814,5 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
     store.close();
   };
   groups.refresh(); // what became too old while the server was off
-  return { id: organization?.id ?? null, app, systemUpdates, upgrade, requests, kickCentral, kickWithoutFactor, mayFrom, review, close, store, groups, accounts, tokens, events, database, devices, scripts, auth, oidc, invitations, notices, enrollments, settings, mailer, webhook, alerts, backups, tls, queue, rollouts, software, resources, history, metrics, locations, usage, workflows, areas, attestation, homeAssistant, applySettings };
+  return { id: organization?.id ?? null, app, systemUpdates, tabletLogs, upgrade, requests, kickCentral, kickWithoutFactor, mayFrom, review, close, store, groups, accounts, tokens, events, database, devices, scripts, auth, oidc, invitations, notices, enrollments, settings, mailer, webhook, alerts, backups, tls, queue, rollouts, software, resources, history, metrics, locations, usage, workflows, areas, attestation, homeAssistant, applySettings };
 }

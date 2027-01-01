@@ -19,12 +19,13 @@ const DEFAULTS = {
   backup: { enabled: true, time: '03:30', keep: 14, passphrase: '', plain: false },
   location: { days: 30, map: false },
   usage: { days: 90 },
+  tabletLogs: { days: 30 },
   attestation: { revocation: false },
   log: { days: 365 },
 };
 /** What belongs to the whole server: only the main organization can change it. */
 export const SERVER = ['httpsUrl', 'httpUrl', 'names', 'trustProxy', 'proxies', 'httpsOnly', 'force2fa'];
-const GROUPS = ['session', 'unused', 'mqtt', 'smtp', 'webhook', 'oidc', 'backup', 'location', 'usage', 'attestation', 'log'];
+const GROUPS = ['session', 'unused', 'mqtt', 'smtp', 'webhook', 'oidc', 'backup', 'location', 'usage', 'tabletLogs', 'attestation', 'log'];
 const SECRETS = [['mqtt', 'password'], ['smtp', 'password'], ['webhook', 'token'], ['oidc', 'clientSecret'], ['backup', 'passphrase']];
 
 const text = (max) => (v) => typeof v === 'string' && v.length <= max && !/[\r\n]/.test(v);
@@ -88,6 +89,7 @@ const RULES = {
   },
   location: { days: [int(1, 3650), 'Keep locations for (days)'], map: [bool, 'Show locations on a map'] },
   usage: { days: [int(1, 3650), 'Keep the usage of apps for (days)'] },
+  tabletLogs: { days: [int(1, 3650), 'Keep the security log and network log of tablets for (days)'] },
   attestation: { revocation: [bool, 'Check for revoked keys'] },
   log: { days: [int(1, 3650), 'Keep the log for (days)'] },
 };

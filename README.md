@@ -48,6 +48,7 @@ One server in Docker, one app on the tablets, no cloud and no accounts elsewhere
 - **Measurements:** choose which values of the tablets are saved and how often, such as the wifi signal or the output of a script, with charts and CSV.
 - **Reports:** tablets, availability and battery, apps, compliance and the log, per group and period, also as CSV.
 - **Data usage and screen time, if you want it:** per app and per day, and a monthly limit for mobile data that can send an alert or block it. Off by default.
+- **Security log and network log, if you want them:** failed unlock attempts, USB debugging and started apps, and which addresses apps use. Off by default, and only for users with permission.
 - **Lost mode:** lock a lost tablet with a message, a phone number and an alarm, or erase it.
 - **Location, if you want it:** the last position of a tablet and its history. Off by default, and only for users with permission.
 

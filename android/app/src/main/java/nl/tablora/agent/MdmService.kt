@@ -211,7 +211,8 @@ class MdmService : Service() {
     /** The notification says so while the location is reported. Android requires a type of its own for as long as the screen can be recorded. */
     fun foreground(projecting: Boolean = video.allowed) {
         val reporting = Locations.reporting
-        val seen = listOfNotNull(if (reporting) R.string.location_active else null, if (Usage.reporting) R.string.usage_active else null)
+        val seen = listOfNotNull(if (reporting) R.string.location_active else null, if (Usage.reporting) R.string.usage_active else null,
+            if (Prefs.securityLog) R.string.security_active else null, if (Prefs.networkLog) R.string.network_active else null)
         val note = Notification.Builder(this, "mdm").setSmallIcon(R.drawable.ic_notification).setContentTitle(getString(R.string.active))
             .setContentText(seen.joinToString("\n", transform = ::getString).ifEmpty { null }).setOngoing(true).build()
         val base = ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or if (projecting) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION else 0
@@ -305,6 +306,7 @@ class MdmService : Service() {
                 sendReceipts()
                 sendLocations()
                 Usage.connected()
+                DeviceLogs.connected()
                 Apn.connected()
                 KioskActivity.refresh()
             }
@@ -471,6 +473,7 @@ class MdmService : Service() {
             }
             "message.ack" -> Messages.acknowledged(a.getString("id"))
             "location.ack" -> return Locations.acknowledged(a.getJSONArray("ids"))
+            "logs.ack" -> DeviceLogs.acknowledged(a.getString("id"))
             "usage.ack" -> return Usage.acknowledged(a.getJSONArray("days"))
             "reboot" -> {
                 Policy.requireOwner(this)
@@ -732,7 +735,7 @@ class MdmService : Service() {
         .put("usageAccess", Usage.allowed(this))
         .put("device", Build.DEVICE).put("fingerprint", Build.FINGERPRINT).put("buildTime", Build.TIME / 1000)
         .put("adb", Settings.Global.getInt(contentResolver, Settings.Global.ADB_ENABLED, 0) == 1)
-        .put("features", JSONArray(listOf("sync", "lost", "messages", "location", "appPolicy", "attestation", "network", "look", "clipboard", "scripts", "androidSettings", "pinLimit", "protection", "splitApks", "nestedSettings", "screenLock", "enterpriseWifi", "screenVideo", "usage", "apn", "liveTouch", "systemUpdate") + if (Build.VERSION.SDK_INT >= 34) listOf("blackScreen") else emptyList())).put("packages", packages())
+        .put("features", JSONArray(listOf("sync", "lost", "messages", "location", "appPolicy", "attestation", "network", "look", "clipboard", "scripts", "androidSettings", "pinLimit", "protection", "splitApks", "nestedSettings", "screenLock", "enterpriseWifi", "screenVideo", "usage", "apn", "liveTouch", "systemUpdate", "logs") + if (Build.VERSION.SDK_INT >= 34) listOf("blackScreen") else emptyList())).put("packages", packages())
 
     /** Version per app, without the apps that came with the tablet unless they are updated or required. */
     private fun packages() = JSONObject().also { o ->
@@ -769,7 +772,7 @@ class MdmService : Service() {
             .put("currentUrl", KioskActivity.instance?.currentUrl.orEmpty())
             .put("ip", ip).put("black", RemoteService.instance?.isBlack == true)
             .put("video", video.way).put("videoError", video.error)
-            .put("policyProblems", JSONArray(Protection.problems() + Usage.problems() + Apn.problems())).put("apn", Apn.status).put("networkProblems", NetworkPolicy.problems()).put("networkTrial", NetworkPolicy.onTrial)
+            .put("policyProblems", JSONArray(Protection.problems() + Usage.problems() + Apn.problems() + DeviceLogs.problems())).put("apn", Apn.status).put("networkProblems", NetworkPolicy.problems()).put("networkTrial", NetworkPolicy.onTrial)
             .put("wifiRssi", wifi.rssi).put("wifiSpeed", wifi.linkSpeed).put("wifiFrequency", wifi.frequency)
             .put("storageFree", disk.availableBytes).put("storageTotal", disk.totalBytes)
             .put("ramFree", ram.availMem).put("ramTotal", ram.totalMem)

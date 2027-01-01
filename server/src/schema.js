@@ -121,6 +121,10 @@ export const SCHEMA = [
     { key: 'dataLimitAction', type: 'choice', def: 'alert', options: { alert: 'Only send an alert', block: 'Block mobile data for apps' }, label: 'When the limit is reached', help: 'Blocking lasts until the new month, also without a connection to this server. It also applies to wifi that Android sees as metered, such as a hotspot. Tablora itself, with the web pages in the kiosk, keeps working and using data.' },
     { key: 'dataLimitExcept', type: 'packages', def: [], label: 'Apps that may always use mobile data', help: 'Package names, separated by commas. VPN apps are never blocked, because the tablet may need one to reach this server.' },
   ].map((f) => ({ ...f, feature: 'usage' }))),
+  ...G('Logs of the tablet', [
+    { key: 'securityLog', type: 'bool', def: false, label: 'Security log', help: 'Android then writes down what matters for security, such as failed attempts to unlock, USB debugging, started and installed apps, and certificates. Only users with permission for it see this. Tell whoever uses the tablet.' },
+    { key: 'networkLog', type: 'bool', def: false, label: 'Network log', help: 'Which app looks up or connects to which address, added up per hour. Not what is sent. This shows which websites somebody visits, so only turn it on if you need it and tell them. Android shows a notification about it too.' },
+  ].map((f) => ({ ...f, feature: 'logs' }))),
   ...G('Network', [
     { key: 'vpnPackage', type: 'package', def: '', label: 'VPN app that is always on', help: 'Package name. The VPN has to be set up in that app, which you can install under Apps. Empty is off.' },
     { key: 'vpnLockdown', type: 'bool', def: false, label: 'No network without the VPN', help: 'Except for Tablora itself, with the web pages in the kiosk. Otherwise you could not manage the tablet when the VPN does not work.' },
