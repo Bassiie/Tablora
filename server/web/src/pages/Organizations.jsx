@@ -9,7 +9,7 @@ import { Check, Code, DataTable, Dim, Field, Fields, Form, IconAction, Note, Pag
 import { size, t, when } from '../i18n.js';
 import { byName, go, setState, toast, useRoute } from '../store.js';
 
-const state = (x) => (x.state === 'failed' ? t('Cannot be opened: {reason}', { reason: x.error }) : x.state === 'suspended' ? t('Suspended') : x.waiting ? (x.inviteUntil > Date.now() ? t('Waits for its first administrator') : t('The link has expired')) : t('In use'));
+const state = (x) => (x.state === 'failed' ? t('Cannot be opened: {reason}', { reason: x.error }) : x.state === 'suspended' ? t('Suspended') : x.waiting && !x.managed ? (x.inviteUntil > Date.now() ? t('Waits for its first administrator') : t('The link has expired')) : t('In use'));
 
 function OrganizationForm({ x, save }) {
   const send = (f) => save({
@@ -77,7 +77,7 @@ export function Organizations() {
   return (
     <Page>
       <PageTitle action={<Button variant="contained" href="#/organizations/new">{t('New organization')}</Button>}>{t('Organizations')}</PageTitle>
-      <Typography color="textSecondary">{t('Each organization has its own tablets, users, settings and backups on this server, and sees nothing of the others. You see how much there is in it, but not what.')}</Typography>
+      <Typography color="textSecondary">{t('Each organization has its own tablets, users, settings and backups on this server, and sees nothing of the others. You see how much there is in it, but not what. To let a user of this server work in one, open that user under Users.')}</Typography>
       {made && (
         <Note severity="success" onClose={() => setMade(null)}>
           {t('Send this link to the first administrator of {name}. It works once, until {time}, and is not shown again. Whoever has it can use it.', { name: made.name, time: when(made.until) })}
@@ -88,7 +88,7 @@ export function Organizations() {
         {list.length ? (
           <DataTable head={[t('Name'), t('Short name'), t('State'), t('Tablets'), t('Users'), t('Storage'), t('Last backup'), '']} rows={byName(list).map((o) => ({
             key: o.id,
-            cells: [o.name, [o.code, o.host].filter(Boolean).join(', '), state(o), t('{count}, {online} online', { count: o.tablets, online: o.online }), o.users ?? '-', o.quota === null ? size(o.used) : t('{used} of {max} GB', { used: size(o.used), max: o.quota }), when(o.backupAt),
+            cells: [o.name, [o.code, o.host].filter(Boolean).join(', '), state(o), t('{count}, {online} online', { count: o.tablets, online: o.online }), (o.users ?? 0) + o.central || (o.users ?? '-'), o.quota === null ? size(o.used) : t('{used} of {max} GB', { used: size(o.used), max: o.quota }), when(o.backupAt),
               <>
                 {o.waiting && <IconAction icon={LinkIcon} label={t('New link for the first administrator')} onRun={async () => { setMade(await api('POST', `organizations/${o.id}/invite`)); await refresh(); }} />}
                 <IconAction icon={Edit} label={t('Edit')} href={`#/organizations/${o.id}`} />

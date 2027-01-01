@@ -17,7 +17,7 @@ import Translate from '@mui/icons-material/Translate';
 import { run } from '../api.js';
 import { LANGUAGES, t } from '../i18n.js';
 import { chooseLanguage, logout } from '../session.js';
-import { may, useRoute, useStore } from '../store.js';
+import { may, maySet, useRoute, useStore } from '../store.js';
 import { CompanyLogo, Logo } from './Logo.jsx';
 
 const WIDTH = 240;
@@ -89,14 +89,14 @@ export const PlainLayout = ({ children, width }) => <Box sx={{ display: 'flex' }
 /** The menu: groups of [address, name, whether this user may see it]. */
 const menu = (db) => {
   const { admin } = db.me;
-  const manager = may(db, 'manage');
+  const manager = may(db, 'manage'), sets = maySet(db);
   return [
     ['tablets', t('Tablets'), TabletIcon, [['', t('All tablets'), true], ['groups', t('Groups'), manager], ['areas', t('Areas'), admin], ['add', t('Add tablet'), manager]]],
     ['configuration', t('Configuration'), Layers, [['profiles', t('Profiles'), manager], ['scripts', t('Scripts'), admin], ['workflows', t('Workflows'), admin]]],
     ['apps', t('Updates & apps'), Apps, [['apps', t('Apps'), may(db, 'apps')], ['rollouts', t('Staged rollouts'), admin], ['files', t('Files for profiles'), admin]]],
     ['monitoring', t('Monitoring'), Assessment, [['compliance', t('Compliance'), true], ['reports', t('Reports'), true], ['metrics', t('Measurements'), admin], ['log', t('Log'), admin]]],
     ['users', t('Users'), People, [['users', t('Users'), admin], ['roles', t('Roles'), admin], ['accounts', t('Service accounts'), admin], ['tokens', t('API tokens'), admin]]],
-    ['settings', t('Settings'), SettingsIcon, [['settings', t('General'), admin], ['settings/server', t('Address and certificate'), admin && !db.organization], ['settings/home-assistant', t('Home Assistant'), admin], ['settings/login', t('Log in through a provider'), admin], ['settings/alerts', t('Alerts'), admin], ['settings/backup', t('Backup'), admin], ['organizations', t('Organizations'), db.organizations !== undefined]]],
+    ['settings', t('Settings'), SettingsIcon, [['settings', t('General'), sets], ['settings/server', t('Address and certificate'), sets && !db.organization], ['settings/home-assistant', t('Home Assistant'), sets], ['settings/login', t('Log in through a provider'), sets], ['settings/alerts', t('Alerts'), sets], ['settings/backup', t('Backup'), sets], ['organizations', t('Organizations'), db.organizations !== undefined]]],
     ['about', t('About Tablora'), Info, [['about', t('About Tablora'), true]]],
   ].map(([id, label, icon, items]) => ({ id, label, icon, items: items.filter(([, , show]) => show) })).filter((g) => g.items.length);
 };

@@ -3,7 +3,7 @@ import { Box, CircularProgress } from '@mui/material';
 import { reload } from './api.js';
 import { Layout } from './components/Layout.jsx';
 import { DialogHost, ToastHost, UploadHost } from './components/Hosts.jsx';
-import { may, useRoute, useStore } from './store.js';
+import { may, maySet, useRoute, useStore } from './store.js';
 import { Login } from './pages/Login.jsx';
 
 /** Every page is a file of its own, which the browser only fetches when it is opened. */
@@ -38,7 +38,7 @@ const Workflows = page(() => import('./pages/Workflows.jsx'), 'Workflows');
 
 const PAGES = { about: About, device: Device, account: Account, compliance: Compliance, reports: Reports };
 const MANAGER_PAGES = { add: AddTablet, profiles: Profiles, groups: Groups };
-const ADMIN_PAGES = { areas: Areas, workflows: Workflows, scripts: Scripts, metrics: Metrics, rollouts: Rollouts, files: ProfileFiles, users: Users, roles: Roles, accounts: Accounts, tokens: Tokens, log: AuditLog, settings: Settings };
+const ADMIN_PAGES = { areas: Areas, workflows: Workflows, scripts: Scripts, metrics: Metrics, rollouts: Rollouts, files: ProfileFiles, users: Users, roles: Roles, accounts: Accounts, tokens: Tokens, log: AuditLog };
 
 const Loading = ({ height = '60vh' }) => <Box sx={{ display: 'grid', placeItems: 'center', height }}><CircularProgress /></Box>;
 
@@ -53,7 +53,7 @@ function Page() {
     last.current = name;
     reload().catch(() => {});
   }, [name]);
-  const Shown = PAGES[name] || (name === 'organizations' && db.organizations !== undefined && Organizations) || (name === 'apps' && may(db, 'apps') && Releases) || (may(db, 'manage') && MANAGER_PAGES[name]) || (db.me.admin && ADMIN_PAGES[name]) || Tablets;
+  const Shown = PAGES[name] || (name === 'organizations' && db.organizations !== undefined && Organizations) || (name === 'settings' && maySet(db) && Settings) || (name === 'apps' && may(db, 'apps') && Releases) || (may(db, 'manage') && MANAGER_PAGES[name]) || (db.me.admin && ADMIN_PAGES[name]) || Tablets;
   return <Suspense fallback={<Loading />}><Shown /></Suspense>;
 }
 
@@ -65,7 +65,7 @@ function Screen() {
   if (phase === 'welcome') return <Welcome />;
   if (phase === 'login' || !db) return <Login />;
   if (db.mustSetup2fa) return <Layout bare><TwoFactor must /></Layout>;
-  if (db.setup || (db.me.admin && name === 'setup')) return <SetupSteps />;
+  if (db.setup || (maySet(db) && name === 'setup')) return <SetupSteps />;
   return <Layout><Page /></Layout>;
 }
 

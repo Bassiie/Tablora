@@ -32,6 +32,8 @@ const onHash = (f) => { window.addEventListener('hashchange', f); return () => w
 export const useRoute = () => useSyncExternalStore(onHash, () => window.location.hash).split('/').slice(1);
 export const go = (to) => { window.location.hash = to; };
 
+/** Whether the settings and backups are for this user: those of the main organization are also of the server, which is a right of its own. */
+export const maySet = (db) => db.me.admin && !!(db.organization || db.me.server);
 export const may = (db, p) => db.me.admin || db.me.permissions.includes(p);
 export const profileNames = (db, ids) => ids.map((id) => db.profiles.find((p) => p.id === id)?.name).filter(Boolean).join(', ');
 export const groupNames = (db, ids = []) => byName(db.groups.filter((g) => ids.includes(g.id))).map((g) => g.name).join(', ');

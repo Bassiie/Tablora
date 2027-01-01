@@ -57,6 +57,7 @@ const HTTPS_ONLY = 'This server only accepts tablets over https';
 const FORWARDED = ['x-forwarded-for', 'x-forwarded-proto', 'x-forwarded-host'];
 const INPUTS = new Set(['input.tap', 'input.path', 'input.down', 'input.move', 'input.up', 'input.key', 'input.text']);
 
+const SERVER_ONLY = 'Only for users who manage the server';
 /** How a user wants to see the table of tablets: { columns: [names], sort: [name, 'asc' or 'desc'] or null }, or null for the standard. */
 const validGrid = (grid) => {
   const name = (x) => typeof x === 'string' && /^[\w:-]{1,60}$/.test(x);
@@ -372,7 +373,7 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
   app.get('/api/login/oidc/callback', async (req, res) => {
     const session = await oidc.finish(req.ip, flowId(req), new URL(req.originalUrl, 'http://x').searchParams);
     if (session) startSession(req, res, session);
-    kick((c) => !auth.sessions.has(c.sid) || c.userId === session?.user.id);
+    kick((c) => !auth.user(c.sid) || c.userId === session?.user.id);
     if (session) changed();
     res.redirect(302, '/#/oidc'); // the page asks for the result
   });
@@ -466,7 +467,7 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
   });
 
   /** Whoever logged in through the provider has two-factor authentication there. An API token cannot have it. */
-  const mustSetup = (user, sid) => settings.all.require2fa && !user.totp && !user.token && !(user.oidc && auth.sessions.get(sid)?.provider);
+  const mustSetup = (user, sid) => (settings.all.require2fa || (user.central && organization.central.require2fa)) && !user.totp && !user.token && !(user.oidc && auth.sessionOf(sid)?.provider);
   // Required two-factor authentication: until it is set up, only the own account is available.
   app.use('/api', (req, res, next) => {
     if (!mustSetup(req.user, auth.sid(req)) || req.path === '/logout' || req.path.startsWith('/me/')) return next();
@@ -484,6 +485,11 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
     next();
   };
   const adminOnly = (req, res, next) => next(req.user.admin ? undefined : new HttpError(403, 'Administrators only'));
+  /**
+   * The settings and backups of an organization are for its administrators. Those of the main one are also of the server, and give access to everything,
+   * the accounts that reach other organizations included. So there they are only for who manages the server.
+   */
+  const serverOnly = (req, res, next) => next(req.user.admin && (organization || auth.isServer(req.user)) ? undefined : new HttpError(403, organization || !req.user.admin ? 'Administrators only' : SERVER_ONLY));
   /** Administrators, and users who manage tablets, profiles and groups. */
   const manages = (user) => auth.has(user, 'manage');
   const managerOnly = (req, res, next) => next(manages(req.user) ? undefined : new HttpError(403, 'You do not have permission for this'));
@@ -551,7 +557,7 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
   const accountView = (req) => ({ sessions: auth.sessionsOf(req.user, auth.sid(req)), passkeys: auth.passkeys.view(req.user) });
   app.get('/api/me/security', (req, res) => res.json(accountView(req)));
   /** Closes the screens that belong to a session that was ended. */
-  const kickEnded = () => kick((c) => !auth.sessions.has(c.sid));
+  const kickEnded = () => kick((c) => !auth.user(c.sid));
   app.delete('/api/me/sessions', (req, res) => {
     auth.endSessions(req.user.id, auth.sid(req));
     kickEnded();
@@ -624,11 +630,12 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
       agentPackage: AGENT_PACKAGE,
       httpsUrl: settings.all.httpsUrl,
       ...(organization && { organization: { name: organization.name } }),
-      ...(organizations && admin && { organizations: organizations.list.length }),
+      ...(organizations && auth.isServer(user) && { organizations: organizations.list.length, others: organizations.list.map(({ id, name }) => ({ id, name })) }),
+      ...(organization && admin && { central: organization.central.users() }),
       logo: settings.logoId,
       map: settings.all.location.map,
-      provider: oidc.name,
-      ...(admin && store.data.setup && { setup: true }),
+      provider: user.central ? organization.central.provider : oidc.name,
+      ...(admin && (organization || auth.isServer(user)) && store.data.setup && { setup: true }),
       // To choose from in a profile. What is in a script is only for administrators.
       ...(manages(user) && { enrollments: enrollments.views(), files: store.data.files, scripts: admin ? scripts.list : scripts.list.map(({ id, name }) => ({ id, name })) }),
       ...(admin && { inviting: { mail: settings.all.smtp.enabled, required: settings.all.requireEmail } }),
@@ -652,7 +659,7 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
   }));
 
   // ---------- administrators only ----------
-  app.post('/api/setup/finish', adminOnly, (req, res) => {
+  app.post('/api/setup/finish', serverOnly, (req, res) => {
     delete store.data.setup;
     store.flush();
     res.json({ ok: true });
@@ -668,8 +675,8 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
     mail: mailer.status, webhookStatus: webhook.status,
     attestationStatus: attestation.status, backupStatus: backups.status, backups: backups.list(),
   });
-  app.get('/api/settings', adminOnly, (req, res) => res.json(settingsView(req)));
-  app.patch('/api/settings', adminOnly, recent, json, async (req, res) => {
+  app.get('/api/settings', serverOnly, (req, res) => res.json(settingsView(req)));
+  app.patch('/api/settings', serverOnly, recent, json, async (req, res) => {
     const { certificate, ...patch } = req.body || {}; // certificate: { cert, key } as PEM text, or null to go back to our own
     if (patch.require2fa === true && !req.user.totp) throw new HttpError(400, 'Turn on two-factor authentication for your own account first');
     const next = settings.merged(patch);
@@ -693,10 +700,10 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
     organizations?.serverChanged();
     log(req, 'Changed server settings', Object.keys(req.body || {}).join(', '));
     if (patch.language) devices.emit('reset'); // names in Home Assistant
-    kick((c) => map !== next.location.map || mustSetup(auth.get(c.userId), c.sid)); // open pages fetch the overview again and follow the map
+    kick((c) => map !== next.location.map || mustSetup(auth.user(c.sid), c.sid)); // open pages fetch the overview again and follow the map
     res.json(settingsView(req));
   });
-  app.post('/api/settings/testmail', adminOnly, json, async (req, res) => {
+  app.post('/api/settings/testmail', serverOnly, json, async (req, res) => {
     const { smtp } = settings.merged({ smtp: { ...req.body, enabled: true } });
     try {
       const text = (s) => translate(settings.all.language, s);
@@ -707,7 +714,7 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
     }
     res.json({ ok: true });
   });
-  app.post('/api/settings/testwebhook', adminOnly, json, async (req, res) => {
+  app.post('/api/settings/testwebhook', serverOnly, json, async (req, res) => {
     const next = settings.merged({ webhook: { ...req.body, enabled: true } });
     const message = translate(settings.all.language, 'The webhook of Tablora works.');
     try {
@@ -717,12 +724,12 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
     }
     res.json({ ok: true });
   });
-  app.post('/api/settings/testoidc', adminOnly, json, async (req, res) => {
+  app.post('/api/settings/testoidc', serverOnly, json, async (req, res) => {
     await oidc.test(settings.merged({ oidc: { ...req.body, enabled: true } }).oidc);
     res.json({ ok: true });
   });
-  app.get('/api/settings/mqtt', adminOnly, (req, res) => res.json(homeAssistant.view()));
-  app.post('/api/settings/testmqtt', adminOnly, json, async (req, res) => {
+  app.get('/api/settings/mqtt', serverOnly, (req, res) => res.json(homeAssistant.view()));
+  app.post('/api/settings/testmqtt', serverOnly, json, async (req, res) => {
     await testMqtt(settings.merged({ mqtt: { ...req.body, enabled: true } }).mqtt, undefined, broker);
     res.json({ ok: true });
   });
@@ -733,13 +740,13 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
 
   if (organizations) {
     const here = (req) => String(req.headers.host || '').toLowerCase().replace(/:\d+$/, '');
-    app.get('/api/organizations', adminOnly, (req, res) => res.json(organizations.view()));
-    app.post('/api/organizations', adminOnly, recent, json, async (req, res) => {
+    app.get('/api/organizations', serverOnly, (req, res) => res.json(organizations.view()));
+    app.post('/api/organizations', serverOnly, recent, json, async (req, res) => {
       const made = await organizations.add(req.body || {}, req.user.username, here(req));
       log(req, 'Created organization', made.name);
       res.json(made);
     });
-    app.patch('/api/organizations/:id', adminOnly, recent, json, async (req, res) => {
+    app.patch('/api/organizations/:id', serverOnly, recent, json, async (req, res) => {
       const before = organizations.get(req.params.id).suspended;
       const r = await organizations.update(req.params.id, req.body || {}, here(req));
       if (r.suspended && !before) log(req, 'Suspended organization', r.name);
@@ -747,12 +754,12 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
       else log(req, 'Changed organization', r.name);
       res.json({ ok: true });
     });
-    app.post('/api/organizations/:id/invite', adminOnly, recent, (req, res) => {
+    app.post('/api/organizations/:id/invite', serverOnly, recent, (req, res) => {
       const made = organizations.invite(req.params.id);
       log(req, 'Created a link for the first administrator of an organization', made.name);
       res.json(made);
     });
-    app.delete('/api/organizations/:id', adminOnly, recent, json, async (req, res) => {
+    app.delete('/api/organizations/:id', serverOnly, recent, json, async (req, res) => {
       const { name } = organizations.get(req.params.id);
       const backup = await organizations.remove(req.params.id, req.body || {});
       log(req, 'Removed organization', [name, backup].filter(Boolean).join(', '));
@@ -760,16 +767,16 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
     });
   }
 
-  app.post('/api/backups', adminOnly, recent, async (req, res) => {
+  app.post('/api/backups', serverOnly, recent, async (req, res) => {
     log(req, 'Created backup', await backups.create());
     res.json(settingsView(req));
   });
-  app.get('/api/backups/:name', adminOnly, recent, (req, res) => {
+  app.get('/api/backups/:name', serverOnly, recent, (req, res) => {
     const file = backups.path(req.params.name);
     log(req, 'Downloaded backup', req.params.name);
     res.download(path.resolve(file), req.params.name, { dotfiles: 'allow' });
   });
-  app.delete('/api/backups/:name', adminOnly, recent, (req, res) => {
+  app.delete('/api/backups/:name', serverOnly, recent, (req, res) => {
     fs.rmSync(backups.path(req.params.name));
     log(req, 'Deleted backup', req.params.name);
     res.json(settingsView(req));
@@ -781,6 +788,7 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
     metrics.load();
     groups.refresh();
     await applySettings();
+    auth.claimServer();
     auth.sessions.clear();
     auth.pending.clear();
     oidc.reset();
@@ -825,45 +833,67 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
     const { username } = req.user;
     const safety = await backups.restore(file, passphrase);
     await afterRestore(username, source);
-    res.clearCookie('mdm_sid').json({ ok: true, safety });
+    if (!req.user.central) res.clearCookie('mdm_sid'); // that session is of the main organization, and goes on
+    res.json({ ok: true, safety });
   };
-  app.post('/api/backups/:name/restore', adminOnly, recent, json, (req, res) =>
+  app.post('/api/backups/:name/restore', serverOnly, recent, json, (req, res) =>
     restore(req, res, backups.path(req.params.name), String(req.body?.passphrase || ''), req.params.name));
-  app.put('/api/restore', adminOnly, recent, (req, res) =>
+  app.put('/api/restore', serverOnly, recent, (req, res) =>
     receiveBackup(req, backups.dir, (file, passphrase) => restore(req, res, file, passphrase, 'upload')));
 
   /** As the administrator sees this server; only a browser sends Origin. */
   const browserAddress = (req) => (URL.canParse(req.headers.origin) ? new URL(req.headers.origin).origin : `${req.protocol}://${req.headers.host}`);
+  /** Whoever can change the account of somebody who manages the server, or works in other organizations, can use it. */
+  const guarded = (req, u) => {
+    if (!organization && (u.server || u.organizations) && !auth.isServer(req.user)) throw new HttpError(403, SERVER_ONLY);
+  };
+  /** For Auth: the access to other organizations after this change. `seen` remembers what it was before, for the log. */
+  const centralOf = (req, seen) => (u) => {
+    guarded(req, u);
+    seen.before = u.organizations;
+    const { server, organizations: wanted } = req.body || {};
+    if (organization || (server === undefined && wanted === undefined)) return {};
+    if (!auth.isServer(req.user)) throw new HttpError(403, SERVER_ONLY);
+    return wanted === undefined ? {} : { organizations: organizations.central.clean(wanted, u.organizations) };
+  };
   app.post('/api/users', adminOnly, recent, json, async (req, res) => {
+    const seen = {};
     const { invite, ...body } = req.body || {}; // 'mail' or 'link' instead of a password
     const emailRequired = settings.all.requireEmail;
     if (invite) invitations.check(invite, String(body.email ?? '').trim());
-    const u = await auth.create(body, { invited: !!invite, emailRequired });
+    const u = await auth.create(body, { invited: !!invite, emailRequired, central: centralOf(req, seen) });
     log(req, 'Created user', u.username);
+    organizations?.central.report(req.user, u, {}, u.organizations);
     const sent = invite && await invitations.send(u, invite, browserAddress(req));
     res.json({ ...auth.view(u), ...(sent && { invitation: sent }) });
   });
   app.post('/api/users/:id/invite', adminOnly, recent, json, async (req, res) => {
     const u = auth.get(req.params.id);
+    guarded(req, u);
     const sent = await invitations.send(u, req.body?.how, browserAddress(req));
     log(req, 'Created a new invitation', u.username);
     res.json({ username: u.username, invitation: sent });
   });
   app.delete('/api/users/:id/invite', adminOnly, (req, res) => {
     const u = auth.get(req.params.id);
+    guarded(req, u);
     invitations.withdraw(u);
     log(req, 'Withdrew the invitation', u.username);
     res.json({ ok: true });
   });
   app.patch('/api/users/:id', adminOnly, recent, json, async (req, res) => {
-    const u = await auth.update(req.params.id, req.body || {}, { emailRequired: settings.all.requireEmail });
+    const seen = {};
+    const u = await auth.update(req.params.id, req.body || {}, { emailRequired: settings.all.requireEmail, central: centralOf(req, seen) });
     log(req, 'Changed user', u.username);
+    organizations?.central.report(req.user, u, seen.before, u.organizations);
     kick((c) => c.userId === u.id);
     res.json(auth.view(u));
   });
   app.delete('/api/users/:id', adminOnly, recent, (req, res) => {
+    guarded(req, auth.get(req.params.id));
     const u = auth.remove(req.params.id);
     log(req, 'Deleted user', u.username);
+    organizations?.central.report(req.user, u, u.organizations);
     kick((c) => c.userId === u.id);
     res.json({ ok: true });
   });
@@ -1386,6 +1416,11 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
   /** Closes screens of users whose permissions or session changed; the web UI connects again. */
   function kick(match) {
     for (const [ws, c] of uiClients) if (match(c)) ws.close(4003, 'permissions changed');
+    organizations?.kick(match);
+  }
+  /** The same for users of the server who work here; `match` is about their own account. */
+  function kickCentral(match) {
+    for (const [ws, { sid, central }] of uiClients) if (central && match({ sid, userId: central })) ws.close(4003, 'permissions changed');
   }
   const deny = (socket, status = '401 Unauthorized') => socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\n\r\n`);
 
@@ -1423,13 +1458,13 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
       const sid = auth.sid(req);
       const user = auth.user(sid);
       if (!sameOrigin || !user || mustSetup(user, sid) || !(secure || allowHttp)) return deny(socket);
-      return wss.handleUpgrade(req, socket, head, (ws) => attachUi(ws, sid, user.id));
+      return wss.handleUpgrade(req, socket, head, (ws) => attachUi(ws, sid, user));
     }
     deny(socket);
   };
 
-  function attachUi(ws, sid, userId) {
-    uiClients.set(ws, { sid, userId });
+  function attachUi(ws, sid, { id: userId, central }) {
+    uiClients.set(ws, { sid, userId, central });
     let watching = null;
     const stop = () => {
       if (watching) devices.screens.unwatch(watching, ws);
@@ -1531,5 +1566,5 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
     store.close();
   };
   groups.refresh(); // what became too old while the server was off
-  return { id: organization?.id ?? null, app, upgrade, requests, close, store, groups, accounts, tokens, events, database, devices, scripts, auth, oidc, enrollments, settings, mailer, webhook, alerts, backups, tls, queue, rollouts, software, resources, history, metrics, locations, usage, workflows, areas, attestation, homeAssistant, applySettings };
+  return { id: organization?.id ?? null, app, upgrade, requests, kickCentral, close, store, groups, accounts, tokens, events, database, devices, scripts, auth, oidc, enrollments, settings, mailer, webhook, alerts, backups, tls, queue, rollouts, software, resources, history, metrics, locations, usage, workflows, areas, attestation, homeAssistant, applySettings };
 }

@@ -1,8 +1,10 @@
 import express from 'express';
-import { sha256 } from './store.js';
+import { randomToken, sha256 } from './store.js';
 import { flowId } from './oidc.js';
 
 const BY_BODY = new Set(['/device/enroll', '/device/challenge', '/device/session']);
+/** /o/<organization>/api/...: for a user of the server who works in more than one; see Central. */
+const NAMED = /^\/o\/([^/?#]*)(\/api\/.*)$/is;
 const json = express.json({ limit: '256kb' });
 
 /** The path as Express compares it: without the difference between upper and lower case, or a slash at the end. */
@@ -50,6 +52,8 @@ export class Router {
     if (path.startsWith('/enroll/')) return this.find((a) => a.enrollments.mayDownload(req.url.split(/[/?]/)[2]));
     const own = this.byHost(req);
     if (own) return own;
+    const [, name, rest] = NAMED.exec(req.url) || [];
+    if (rest) return this.named(req, name, rest);
     const [, token] = /^Bearer +(tablora_.*)$/i.exec(req.headers.authorization || '') || [];
     if (token) {
       const hash = sha256(token);
@@ -62,13 +66,41 @@ export class Router {
     return this.find((a) => a.auth.sessions.has(sid));
   }
 
+  /**
+   * The address says which organization. One that is not there, or not open, answers like one where nobody is logged in: nobody finds out which there
+   * are, and what the browser is logged in to elsewhere does not count.
+   */
+  named(req, name, rest) {
+    req.url = rest;
+    const path = pathOf(rest);
+    const app = this.running(name);
+    if (path !== '/api/setup/finish' && /^\/api\/(login|setup)(\/|$)/.test(path)) {
+      req.chosen = true;
+      req.nobody = !app;
+      return app || this.main;
+    }
+    if (!app) {
+      delete req.headers.cookie;
+      if (/^Bearer +tablora_/i.test(req.headers.authorization || '')) req.headers.authorization = `Bearer tablora_${randomToken()}`;
+      return this.main;
+    }
+    // The account of a user of the server, with the password and the sessions, is in the main organization.
+    const own = /^\/api\/(me|logout)(\/|$)/.test(path) && app.auth.user(app.auth.sid(req))?.central;
+    return own ? this.main : app;
+  }
+
+  /** By its short name or id. */
+  running(name) {
+    const r = this.organizations.list.find((x) => x.code === name.toLowerCase() || x.id === name.toLowerCase());
+    return r && this.organizations.running.get(r.id);
+  }
+
   /** The login page says which organization was filled in. `nobody` lets the main organization answer as one where this user is unknown. */
   chosen(req) {
     const name = String(req.headers['x-organization'] || '').trim().toLowerCase(); // sent encoded, but a name that exists never needs that
     if (!name) return this.main;
     req.chosen = true;
-    const r = this.organizations.list.find((x) => x.code === name || x.id === name);
-    const app = r && this.organizations.running.get(r.id);
+    const app = this.running(name);
     if (!app) req.nobody = true;
     return app || this.main;
   }

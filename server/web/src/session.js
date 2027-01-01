@@ -82,8 +82,8 @@ export const logout = async () => { await api('POST', 'logout'); toLogin(); };
 export async function chooseLanguage(code) {
   await setLanguage(code);
   if (getState().db) {
-    const me = await api('PATCH', 'me', { language: code });
-    setDb({ me });
+    await api('PATCH', 'me', { language: code });
+    setDb((db) => ({ me: { ...db.me, language: code } })); // the rest can be different in this organization
   }
 }
 
