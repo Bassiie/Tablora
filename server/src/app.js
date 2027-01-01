@@ -1305,13 +1305,14 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
   });
   app.patch('/api/devices/:id', json, (req, res) => {
     const d = allow(req, 'config');
-    const { name, config, profileIds } = req.body || {};
+    const { name, config, profileIds, inventory } = req.body || {};
     // Assigning a profile shows its contents, so that is only possible with profiles that this user already sees.
     const known = knownProfiles(req.user);
     if (Array.isArray(profileIds) && profileIds.some((p) => !known.has(p) && store.data.profiles.some((x) => x.id === p))) throw new HttpError(403, 'Only administrators can assign a profile that is on none of your tablets');
-    if (name !== undefined) groups.checkRename(req.user, d, name);
+    const described = name !== undefined || inventory !== undefined;
+    if (described) groups.checkChange(req.user, d, devices.changed(d.id, { name, inventory }));
     if (config || profileIds !== undefined) devices.setConfig(d.id, config, profileIds);
-    if (name !== undefined) devices.rename(d.id, name);
+    if (described) devices.describe(d.id, { name, inventory });
     log(req, 'Changed settings', d.name);
     res.json(deviceView(req.user, d.id));
   });

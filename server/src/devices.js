@@ -11,6 +11,7 @@ import { Resources } from './resources.js';
 import { waiting } from './queue.js';
 import { activeIds, checkIds, checkTogether, fallbackIds, merge } from './profiles.js';
 import { checkGroups } from './groups.js';
+import { cleanInventory } from './inventory.js';
 import { cleanInfo, cleanState } from './tabletData.js';
 import { TabletKeys } from './tabletKeys.js';
 import { Screens } from './screens.js';
@@ -447,13 +448,29 @@ export class Devices extends EventEmitter {
   }
 
   rename(id, name) {
-    const clean = String(name || '').trim().slice(0, 60);
-    if (!clean) throw new HttpError(400, 'The name cannot be empty');
-    this.get(id).name = clean;
+    this.describe(id, { name });
+  }
+
+  /** The tablet as it will be with another name or inventory, of which only the fields that are given change. */
+  changed(id, { name, inventory }) {
+    const d = { ...this.get(id) };
+    if (name !== undefined) {
+      d.name = String(name || '').trim().slice(0, 60);
+      if (!d.name) throw new HttpError(400, 'The name cannot be empty');
+    }
+    if (inventory !== undefined) d.inventory = cleanInventory(d.inventory, inventory);
+    return d;
+  }
+
+  describe(id, change) {
+    const d = this.get(id);
+    const { name, inventory } = this.changed(id, change);
+    const renamed = name !== d.name;
+    Object.assign(d, { name, ...(inventory && { inventory }) });
     this.store.flush();
     this.emit('described', id);
     this.emit('change', id);
-    this.resources.sync(id); // the name can be the user name for wifi
+    if (renamed) this.resources.sync(id); // the name can be the user name for wifi
   }
 
   remove(id) {

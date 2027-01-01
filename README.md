@@ -26,6 +26,7 @@ One server in Docker, one app on the tablets, no cloud and no accounts elsewhere
 - **Groups and several tablets at once:** assign a profile to tablets or to a group, with exceptions, and rename, install apps or send files for a whole selection. A group can also fill
   itself by rules, such as the model or the version of Android.
 - **One table of all tablets:** choose the columns, sort, filter, search and export.
+- **Inventory:** serial number, MAC address and IMEI, with a place, owner, warranty date and note, for the table, reports and the rules of groups.
 - **Apps and updates:** install, update, hide and remove apps silently. Update the app itself over the air (see [limitations](#limitations)), in stages or at a planned time, and plan the
   updates of Android.
 - **App permissions and settings:** allow or refuse the permissions of apps, such as the camera, and fill in their settings from a distance, also those of OEMConfig apps.

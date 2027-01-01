@@ -38,6 +38,10 @@ const AGE = {
   ops: { older: age((a, b) => a > b), newer: age((a, b) => a <= b) },
 };
 
+/** Days from now until a date, which is in the past when it is less than zero. */
+const left = (test) => (have, want, now) => Number.isFinite(Date.parse(have)) && test(Date.parse(have) - now, want * DAY);
+const LEFT = { clean: AGE.clean, ops: { within: left((a, b) => a <= b), later: left((a, b) => a > b) } };
+
 const APP = {
   clean(v) {
     if (!/^[\w.]{1,255}$/.test(v || '')) throw new HttpError(400, 'Invalid package name');
@@ -55,6 +59,11 @@ const FIELDS = {
   patch: { ...AGE, get: (d) => d.info.patch },
   version: { ...VERSION, get: (d) => d.info.versionName },
   app: { ...APP, get: (d) => d.info.packages },
+  serial: { ...TEXT, get: (d) => d.info.serial },
+  place: { ...TEXT, get: (d) => d.inventory?.place },
+  owner: { ...TEXT, get: (d) => d.inventory?.owner },
+  note: { ...TEXT, get: (d) => d.inventory?.note },
+  warranty: { ...LEFT, get: (d) => d.inventory?.warranty },
 };
 const own = (list, key) => (typeof key === 'string' && Object.hasOwn(list, key) ? list[key] : null);
 

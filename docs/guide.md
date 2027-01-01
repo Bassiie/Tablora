@@ -319,8 +319,8 @@ Rollouts and workflows go on where they were. An alert can be sent twice.
 
 Choose **By rules** on the page of a group. Tablets then join and leave by themselves, and with that get or lose the profiles, workflows, areas and so on of the group.
 
-- **Rules** are about the model, the manufacturer, the name in Tablora, the version of Android, the age of the security patch, the version of the MDM app or an installed
-  app. Choose whether all rules have to fit, or at least one. While you edit, you see which tablets fit now.
+- **Rules** are about the model, the manufacturer, the name in Tablora, the version of Android, the age of the security patch, the version of the MDM app, an installed
+  app, the serial number or the [inventory](#inventory): the place, owner, note and the days until the warranty ends. Choose whether all rules have to fit, or at least one. While you edit, you see which tablets fit now.
 - **Versions:** "is 8" also fits 8.1. A tablet that did not report something yet does not fit. There is no "is not".
 - **When:** after a tablet connects or reports something new, after renaming it, after changing the rules, and every minute for the age of the security patch. An offline
   tablet keeps the last known values, and gets its other settings once it connects. A tablet only gets its settings again if its profiles really change.
@@ -330,7 +330,7 @@ Choose **By rules** on the page of a group. Tablets then join and leave by thems
 - **Going in and out:** a profile of the group can change what a rule is about, for example by removing the app. After joining 5 times within an hour, the tablet stays out for a while.
 - **Be careful with access and secrets.** The rules rely on what a tablet says about itself, and somebody who controls a tablet can change that, also its name when it is
   enrolled. The tablet then gets the profiles of the group, with for example wifi passwords, and the users, service accounts and API tokens with access to the group get access to the tablet. Choose tablets by
-  hand where that matters. Users who are not administrators cannot give a tablet a name with which it would change groups. Users who may install apps can influence a rule about an app.
+  hand where that matters. Users who do not manage groups cannot give a tablet a name or inventory with which it would change groups. Users who may install apps can influence a rule about an app.
 
 ## Logging in through a provider
 
@@ -379,6 +379,16 @@ CSV. The columns and the order are remembered per user. Select tablets to do som
 
 There are columns for among others the last time a tablet was seen, the battery, the wifi signal, the IP address, the free storage, the version of the app and
 everything that you save under [Measurements](#measurements). **Attention** shows problems first; point at it to see everything.
+
+## Inventory
+
+The page of a tablet shows its serial number, the MAC address of its wifi and, if it has a SIM slot, its IMEI. The app reads these as Device Owner; not every tablet
+gives all of them. The MAC address is that of the hardware. Android can show another one to every wifi network, so your router may not know this one.
+
+Under **Inventory** on that page you write down what the tablet does not know: its place, its owner, the end of the warranty and a note. This needs the permission to change
+settings, and everyone who sees the tablet can read it. It is in the columns of the table, in the report **Inventory**, which you can download as CSV, and in the rules of
+[groups](#groups-that-fill-themselves). Other systems change it with `PATCH /api/devices/ID` and `{"inventory": {"place": "Hall"}}`; fields that you leave out stay as they are. A tablet that is enrolled again is
+a new one for Tablora, so copy what you wrote down first.
 
 ## Several tablets at once
 
@@ -892,6 +902,7 @@ Under **Reports** you choose a report and, where it applies, a period of up to 9
 
 - **Availability and battery:** the percentage of the measurements, one per 15 minutes, in which the tablet was connected, with the lowest and
   average battery, the highest temperature and the lowest free storage. While the server is off there are no measurements, so that time does not count.
+- **Inventory** lists the serial numbers and what you wrote down about every tablet, see [Inventory](#inventory).
 - **Apps** needs the permission for apps. Apps that came with the tablet are only included if they were updated or are in a profile. A tablet
   reports the version code; the name of the version is known if that APK was uploaded.
 - **Log** is for administrators. How long it is kept is set under **Settings > General**.

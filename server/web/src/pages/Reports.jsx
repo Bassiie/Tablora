@@ -45,6 +45,7 @@ export function Reports() {
   // [name, title, explanation, has a period]
   const reports = [
     ['tablets', t('Tablets'), t('Battery and storage of a tablet that is offline are the last known values.')],
+    ['inventory', t('Inventory'), t('What the tablets say about themselves, and what was written down about them on the page of the tablet.')],
     ['availability', t('Availability and battery'), t('Based on a measurement every 15 minutes, kept for 90 days. While this server is off there are no measurements.'), true],
     ...(may(db, 'apps') ? [['apps', t('Apps'), t('Apps that came with the tablet are only included if they were updated or are in a profile. The name of a version is known if its APK was uploaded.')]] : []),
     ...(may(db, 'usage') ? [

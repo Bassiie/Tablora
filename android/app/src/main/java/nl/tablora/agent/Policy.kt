@@ -54,7 +54,7 @@ object Policy {
         val lost = Prefs.lost != null
         val home = ComponentName(ctx, "${ctx.packageName}.HomeAlias")
 
-        for (p in listOf(Manifest.permission.POST_NOTIFICATIONS, Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)) {
+        for (p in listOf(Manifest.permission.POST_NOTIFICATIONS, Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO, Manifest.permission.READ_PHONE_STATE)) {
             dpm.setPermissionGrantState(admin, ctx.packageName, p, DevicePolicyManager.PERMISSION_GRANT_STATE_GRANTED)
         }
         dpm.setLockTaskPackages(admin, if (kiosk) (listOf(ctx.packageName) + if (lost) emptyList() else Prefs.allowedApps).toTypedArray() else emptyArray())

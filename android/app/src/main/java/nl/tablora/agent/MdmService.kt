@@ -718,7 +718,7 @@ class MdmService : Service() {
     }
 
     // ---------- data ----------
-    private fun info() = JSONObject()
+    private fun info() = Hardware.describe(this)
         .put("manufacturer", Build.MANUFACTURER).put("model", Build.MODEL)
         .put("android", "${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
         .put("versionCode", BuildConfig.VERSION_CODE).put("versionName", BuildConfig.VERSION_NAME)

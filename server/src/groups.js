@@ -58,9 +58,9 @@ export class Groups {
     return Object.values(this.store.data.devices).filter((d) => d.groups.includes(g.id) !== fits(g.rules, d)).flatMap((d) => this.blocked.get(`${d.id} ${g.id}`) || []);
   }
 
-  /** Only who manages groups decides who is in a group, so others cannot do that with a name either. */
-  checkRename(user, d, name) {
-    if (!this.manages(user) && this.wanted(d).join() !== this.wanted({ ...d, name: String(name || '').trim().slice(0, 60) }).join()) throw new HttpError(403, 'With this name the tablet would change groups. Only administrators can do that');
+  /** Only who manages groups decides who is in a group, so others cannot do that with a name or the inventory either. `next` is the tablet after the change. */
+  checkChange(user, d, next) {
+    if (!this.manages(user) && this.wanted(d).join() !== this.wanted(next).join()) throw new HttpError(403, 'With this change the tablet would change groups. Only administrators can do that');
   }
 
   /**

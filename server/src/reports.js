@@ -25,6 +25,10 @@ const COLUMNS = {
     { msg: 'Tablet' }, { msg: 'Groups' }, { msg: 'Profiles' }, { msg: 'Model' }, { msg: 'Android' }, { msg: 'Security patch' }, { msg: 'MDM app' },
     { msg: 'Last seen', time: true }, { msg: 'Battery', unit: '%' }, { msg: 'Free storage', unit: 'GB' }, { msg: 'Compliance' },
   ],
+  inventory: [
+    { msg: 'Tablet' }, { msg: 'Groups' }, { msg: 'Manufacturer' }, { msg: 'Model' }, { msg: 'Serial number' }, { msg: 'Wifi MAC address' }, { msg: 'IMEI' },
+    { msg: 'Place' }, { msg: 'Owner' }, { msg: 'Warranty until' }, { msg: 'Note' }, { msg: 'Added on', time: true },
+  ],
   availability: [
     { msg: 'Tablet' }, { msg: 'Groups' }, { msg: 'Measurements' }, { msg: 'With a connection', unit: '%' }, { msg: 'Lowest battery', unit: '%' },
     { msg: 'Average battery', unit: '%' }, { msg: 'Highest battery temperature', unit: '°C' }, { msg: 'Lowest free storage', unit: '%' },
@@ -99,6 +103,13 @@ export class Reports {
       d.name, d.groupNames, d.profileNames, `${text(info.manufacturer)} ${text(info.model)}`.trim(), text(info.android), text(info.patch), text(info.versionName),
       d.seenAt, number(state.battery), number(state.storageFree && state.storageFree / 1e9, 1),
       !c ? { msg: 'Not checked' } : c.length ? { msg: 'Not compliant: {count} problem(s)', params: { count: c.length } } : { msg: 'Compliant' },
+    ]);
+  }
+
+  *inventory(devices) {
+    yield devices.map(({ info, inventory = {}, ...d }) => [
+      d.name, d.groupNames, text(info.manufacturer), text(info.model), text(info.serial), text(info.wifiMac), text(info.imei),
+      text(inventory.place), text(inventory.owner), text(inventory.warranty), text(inventory.note), d.enrolledAt,
     ]);
   }
 
