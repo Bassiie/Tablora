@@ -185,11 +185,11 @@ Upload `dist/tablora.apk` in the web UI under **Updates & apps > Apps**. For eve
 
 If Android cannot connect to the wifi from the code, try the checkbox for quotes around the network name.
 
-**Does the QR code not work?** Set up the tablet over USB, with `scripts/provision.ps1` on Windows or `scripts/provision.sh` on Linux or macOS. Under **Add tablet** you
-find the whole command. Both real tablets that Tablora was tried out on were set up that way:
+Play Protect may say that it has not seen the app before. Choose to scan the app; if nothing is found, you can install it. This is how it went on the Galaxy Tab A8.
 
-- On the Galaxy Tab A8 the QR code failed. The cause is not known; Play Protect is one possibility, see [limitations](#limitations).
-- LineageOS on the BMAX I11 Power does not support setting up with a QR code.
+**Does the QR code not work?** Set up the tablet over USB, with `scripts/provision.ps1` on Windows or `scripts/provision.sh` on Linux or macOS. Under **Add tablet** you
+find the whole command. The BMAX I11 Power was set up that way, because its LineageOS does not support setting up with a QR code. Play Protect can also be a reason, see
+[limitations](#limitations).
 
 ## Home Assistant
 
@@ -238,7 +238,7 @@ Found a vulnerability? Please report it privately to the maintainer instead of o
 - Location only comes from what the tablet itself can measure; many wall tablets have no GPS.
 - The authenticity check needs security hardware that Google vouches for. An emulator or a very cheap tablet does not have it.
 - On tablets with Google Play services, Play Protect can block the setup with a QR code: Google only allows
-  [approved management apps](https://support.google.com/work/android/answer/16694822) there, and Tablora is not one of them. Setting up over USB may still work.
+  [approved management apps](https://support.google.com/work/android/answer/16694822) there, and Tablora is not one of them. On the Galaxy Tab A8 the app could be installed after a scan by Play Protect. If it is blocked, setting up over USB may still work.
 - On tablets with the Google Play Store, Play Protect can block an update of the app until somebody at the tablet allows it. See the
   [guide](docs/guide.md#if-play-protect-blocks-an-update).
 - File management sees the shared storage, not the private data of other apps.
