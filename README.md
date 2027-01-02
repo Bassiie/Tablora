@@ -76,7 +76,7 @@ One server in Docker, one app on the tablets, no cloud and no accounts elsewhere
 
 - A computer, NAS or server that is always on, with Docker.
 - Tablets with Android 13 or newer (14 for the black screen) that you may **reset to factory settings**. Android only gives an app full control during setup.
-- To build the app: [Android Studio](https://developer.android.com/studio), on Windows, Linux or macOS. The scripts for macOS have not been tried out on a real Mac yet.
+- Only to build the app yourself: [Android Studio](https://developer.android.com/studio), on Windows, Linux or macOS. The scripts for macOS have not been tried out on a real Mac yet.
 - For Home Assistant: version 2026.3 or later for the integration, or an MQTT broker such as the Mosquitto add-on.
 
 ## Quick start
@@ -130,13 +130,30 @@ docker compose up -d
 
 Check that everything is there before you remove the old volume with `docker volume rm`.
 
-Then build the app again, as described below, and install it on the tablets: many new features only work once a tablet has the new app.
+Then get the new app, as described below, and install it on the tablets: many new features only work once a tablet has the new app.
 A backup of a newer server cannot be restored on an older one, so keep the backup that you made before updating. The
 [releases page](https://github.com/Bassiie/Tablora/releases) tells what changed.
 
-### 2. Build the app
+### 2. Get the app
 
-Android only accepts updates that are signed with the same key, so you create your own key once:
+Download `tablora-<version>.apk` from the [releases page](https://github.com/Bassiie/Tablora/releases), and upload it in the web UI under **Updates & apps > Apps**.
+Releases up to 0.9.9 do not have this file yet; build the app yourself for those.
+
+Android only accepts updates that are signed with the same key. So choose once: the app from the releases page, or one that you build yourself. To switch later, you have to
+reset the tablets.
+
+<details><summary>Check that the download is real</summary>
+
+The official app is signed with a certificate with this SHA-256 fingerprint. `apksigner verify --print-certs` shows it; it is part of the Android SDK.
+
+```
+8e87d9e00de3615299aa15486045c8bed5e4f829f47599b37c15a6df93f3a215
+```
+</details>
+
+<details><summary>Build the app yourself</summary>
+
+First create your own key, once:
 
 ```powershell
 .\scripts\create-key.ps1
@@ -154,6 +171,7 @@ On Linux or macOS:
 can only update your tablets by resetting them.
 
 Upload `dist/tablora.apk` in the web UI under **Updates & apps > Apps**. For every new version, build with a higher version code.
+</details>
 
 ### 3. Set up a tablet
 
@@ -262,7 +280,9 @@ and passes requests on to the server; set `TABLORA_URL` if that is not `https://
 
 A tag such as `v0.9.0` on `main`, equal to the version in `server/package.json` and in `custom_components/tablora/manifest.json`, makes GitHub test, build and publish the image
 `ghcr.io/bassiie/tablora`. Changes on `develop` are tested and built, but not published.
-HACS only offers versions that have a release on GitHub, so also make a release of the tag.
+
+GitHub also builds the app for that tag. After the maintainer approves it, the app is signed and put in a draft of the release; the key is in the secrets of the environment `release`.
+Write the text of the draft and publish it. HACS only offers the version after that. A tag such as `v1.0.0-beta.1` gets an image, but no app and no draft.
 
 Texts of the web UI are in `server/public/i18n/`, with the English text as key; the tests check that no translation is missing. Texts of
 the app are in `android/app/src/main/res/values*/`.
