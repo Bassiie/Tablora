@@ -7,8 +7,8 @@ One server in Docker, one app on the tablets, no cloud and no accounts elsewhere
 
 ![Overview of the tablets](docs/images/tablets.png)
 
-> **Status:** young project. It has automated tests for the server, and the app was tried out on an emulator with Android 16. Experience on
-> real tablets is still limited, so try it on one tablet first.
+> **Status:** young project. It has automated tests for the server. The app was tried out on a Samsung Galaxy Tab A8, a BMAX I11 Power with LineageOS and
+> an emulator with Android 16. Experience with other tablets is still limited, so try it on one tablet first.
 
 ## Features
 
@@ -21,7 +21,7 @@ One server in Docker, one app on the tablets, no cloud and no accounts elsewhere
 
 **Managing tablets**
 
-- **Set up with a QR code** after a factory reset; no Google account needed.
+- **Set up with a QR code or over USB** after a factory reset; no Google account needed.
 - **Profiles:** built from modules, such as the browser or wifi networks. Combine several per tablet, for example one for wifi, one for the kiosk and one for apps.
 - **Groups and several tablets at once:** assign a profile to tablets or to a group, with exceptions, and rename, install apps or send files for a whole selection. A group can also fill
   itself by rules, such as the model or the version of Android.
@@ -76,8 +76,7 @@ One server in Docker, one app on the tablets, no cloud and no accounts elsewhere
 
 - A computer, NAS or server that is always on, with Docker.
 - Tablets with Android 13 or newer (14 for the black screen) that you may **reset to factory settings**. Android only gives an app full control during setup.
-- To build the app: [Android Studio](https://developer.android.com/studio) and Windows with PowerShell. On Linux or macOS you can build
-  with Gradle directly.
+- To build the app: [Android Studio](https://developer.android.com/studio), on Windows, Linux or macOS. The scripts for macOS have not been tried out on a real Mac yet.
 - For Home Assistant: version 2026.3 or later for the integration, or an MQTT broker such as the Mosquitto add-on.
 
 ## Quick start
@@ -144,22 +143,17 @@ Android only accepts updates that are signed with the same key, so you create yo
 .\scripts\build.ps1 -VersionCode 1 -VersionName 0.9.9
 ```
 
+On Linux or macOS:
+
+```
+./scripts/create-key.sh
+./scripts/build.sh --version-code 1 --version-name 0.9.9
+```
+
 **Keep a copy of `android/release.jks` and `android/keystore.properties` somewhere safe, and never publish them.** Without this key you
 can only update your tablets by resetting them.
 
-Upload `dist/tablora.apk` in the web UI under **Updates & apps > Apps**. For every new version, build with a higher `-VersionCode`.
-
-<details><summary>Linux or macOS</summary>
-
-```
-cd android
-keytool -genkeypair -keystore release.jks -storetype PKCS12 -alias tablora -keyalg RSA -keysize 4096 -validity 10000
-printf 'storeFile=release.jks\nstorePassword=YOUR_PASSWORD\nkeyAlias=tablora\n' > keystore.properties
-ANDROID_HOME=~/Android/Sdk ./gradlew assembleRelease -PversionCode=1 -PversionName=0.9.9
-```
-
-The APK ends up in `app/build/outputs/apk/release/`. This route has not been tested yet.
-</details>
+Upload `dist/tablora.apk` in the web UI under **Updates & apps > Apps**. For every new version, build with a higher version code.
 
 ### 3. Set up a tablet
 
@@ -169,8 +163,13 @@ The APK ends up in `app/build/outputs/apk/release/`. This route has not been tes
 4. Follow the steps, read what the administrator can see and do, and agree. Only then does the tablet connect to your server.
 5. Grant the last permissions that the app asks for. Android does not let an app do that by itself.
 
-Without a QR code it also works over USB, with `scripts/provision.ps1`. If Android cannot connect to the wifi from the code, try the
-checkbox for quotes around the network name.
+If Android cannot connect to the wifi from the code, try the checkbox for quotes around the network name.
+
+**Does the QR code not work?** Set up the tablet over USB, with `scripts/provision.ps1` on Windows or `scripts/provision.sh` on Linux or macOS. Under **Add tablet** you
+find the whole command. Both real tablets that Tablora was tried out on were set up that way:
+
+- On the Galaxy Tab A8 the QR code failed. The cause is not known; Play Protect is one possibility, see [limitations](#limitations).
+- LineageOS on the BMAX I11 Power does not support setting up with a QR code.
 
 ## Home Assistant
 
@@ -218,6 +217,8 @@ Found a vulnerability? Please report it privately to the maintainer instead of o
 - With two servers, one is in use at a time. If only the connection between them breaks, both can be active for a while; see the [guide](docs/guide.md).
 - Location only comes from what the tablet itself can measure; many wall tablets have no GPS.
 - The authenticity check needs security hardware that Google vouches for. An emulator or a very cheap tablet does not have it.
+- On tablets with Google Play services, Play Protect can block the setup with a QR code: Google only allows
+  [approved management apps](https://support.google.com/work/android/answer/16694822) there, and Tablora is not one of them. Setting up over USB may still work.
 - On tablets with the Google Play Store, Play Protect can block an update of the app until somebody at the tablet allows it. See the
   [guide](docs/guide.md#if-play-protect-blocks-an-update).
 - File management sees the shared storage, not the private data of other apps.
@@ -233,7 +234,7 @@ Found a vulnerability? Please report it privately to the maintainer instead of o
 | `server/` | Node server with an API, MQTT and SQLite as database |
 | `server/web/` | Web UI, made with React and [Material UI](https://mui.com/material-ui/) and built with Vite |
 | `custom_components/` | Integration for Home Assistant; its tests are in `tests/integration/` |
-| `scripts/` | Create a key, build the app, set up a tablet over USB |
+| `scripts/` | Create a key, build the app, set up a tablet over USB. `.ps1` for Windows, `.sh` for Linux and macOS; the tests of the latter are in `tests/scripts/` |
 
 ```
 cd server

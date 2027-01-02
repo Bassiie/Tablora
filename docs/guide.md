@@ -484,7 +484,7 @@ The module **Android settings** of a profile sets values in the tables `global` 
 `global stay_on_while_plugged_in` = `7`, or `system font_scale` = `1.15`.
 
 - **Android decides what is allowed.** Tablora can set a few of them as the owner of the tablet. Most others need the permission
-  `WRITE_SECURE_SETTINGS`, which Android only gives over USB: `scripts/provision.ps1` does that. After setting up with a QR code you can still give it with
+  `WRITE_SECURE_SETTINGS`, which Android only gives over USB: `scripts/provision.ps1` (or `.sh`) does that. After setting up with a QR code you can still give it with
   `adb shell pm grant nl.tablora.agent android.permission.WRITE_SECURE_SETTINGS`. What Android refuses is shown with the tablet, and counts for compliance.
 - **Settings that Tablora takes care of itself**, such as the screen timeout or private DNS, are refused here; the message says which module has them.
 - **Taking a line away** puts back the value from before.
@@ -742,7 +742,7 @@ is off by default. The page of the tablet then shows it under **Usage**: a chart
 - **Data usage per app** is separate for mobile data and wifi. The total comes from Android and includes the system, a hotspot and apps that were removed, so
   it can be more than the apps together. Networks other than mobile and wifi, such as a cable, are not counted. Apps that share an id with Android show up under the name of one of them.
 - **Screen time per app** is how long an app is in front with the screen on. The kiosk and its web pages count as Tablora. Android has no way for a Device Owner to
-  allow this by itself. `scripts/provision.ps1` does it over USB. After setting up with a QR code, somebody has to do it once: unlock the kiosk, open the admin menu
+  allow this by itself. `scripts/provision.ps1` (or `.sh`) does it over USB. After setting up with a QR code, somebody has to do it once: unlock the kiosk, open the admin menu
   and choose **Allow seeing the screen time of apps**, or run `adb shell appops set nl.tablora.agent GET_USAGE_STATS allow`. Until then the page of the tablet says so, and everything else works.
 - **How often:** about every hour, but only while the tablet is awake, and with **Update now**. Days are those of the time zone of the tablet. Without a connection the tablet keeps up to 40 days and sends them later.
 - **When you turn it off,** the server refuses new reports right away. What is stored stays until it is too old. Only administrators can delete it earlier, and the log mentions that.
@@ -819,7 +819,7 @@ Without anything else you see about 3 separate images per second. With a permiss
 instead. The icon next to **Actions** tells which of the two you see. Click it to see why, and to ask for the permission.
 
 - **Once, over USB:** `adb shell appops set nl.tablora.agent PROJECT_MEDIA allow`. Nobody at the tablet has to approve anything after that, also not
-  after a restart or an update of the app. `scripts/provision.ps1` does this by itself; for a tablet that you set up with a QR code or before this
+  after a restart or an update of the app. `scripts/provision.ps1` (or `.sh`) does this by itself; for a tablet that you set up with a QR code or before this
   existed, run the command once and open the Screen tab again.
 - **Without USB:** choose **Ask at the tablet**. Android then asks for permission on the tablet, and somebody there has to approve it. You cannot do that from
   a distance; the back key cancels the question. The approval stays valid when you leave the tab, and Android keeps showing on the tablet that the screen

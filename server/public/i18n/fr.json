@@ -593,6 +593,7 @@
  "Link your account at the provider, and you can log in with it. The provider then also takes care of two-factor authentication.": "Associez votre compte chez le fournisseur pour vous connecter avec celui-ci. Le fournisseur se charge alors aussi de l’authentification à deux facteurs.",
  "Linked an account at the provider": "Compte chez le fournisseur associé",
  "Linked users only through the provider": "Utilisateurs associés uniquement via le fournisseur",
+ "Linux or macOS": "Linux ou macOS",
  "List of groups": "Liste de groupes",
  "Lock after at most (seconds)": "Verrouiller au plus tard après (secondes)",
  "Lock code": "Code de verrouillage",

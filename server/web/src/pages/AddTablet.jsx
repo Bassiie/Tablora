@@ -26,7 +26,10 @@ function Enrollment({ r }) {
         {r.qr && r.wifiPassword && <Note severity="warning">{t('This QR code contains your wifi password. Do not share it or take a picture of it.')}</Note>}
         <Collapsible title={t('Set up over USB instead')}>
           <Typography>{t('Reset the tablet without a Google account, turn on USB debugging and run this in the project folder:')}</Typography>
+          <Typography variant="body2">Windows (PowerShell)</Typography>
           <Code>{`.\\scripts\\provision.ps1 -Server ${r.server} -Token ${r.token}${r.pin ? ` -Pin ${r.pin}` : ''}`}</Code>
+          <Typography variant="body2">{t('Linux or macOS')}</Typography>
+          <Code>{`./scripts/provision.sh --server ${r.server} --token ${r.token}${r.pin ? ` --pin ${r.pin}` : ''}`}</Code>
         </Collapsible>
       </Section>
     </Box>
