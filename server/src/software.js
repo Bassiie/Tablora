@@ -13,6 +13,18 @@ export class Software {
     });
   }
 
+  /** Every minute. When the cooldown of a version ends, what tablets should have changes without anybody doing something. */
+  tick(now = Date.now()) {
+    const cooling = this.store.data.releases.filter((r) => this.store.cooling(r, now)).map((r) => r.id);
+    const ended = this.cooling?.some((id) => !cooling.includes(id));
+    this.cooling = cooling;
+    if (ended) {
+      for (const id of Object.keys(this.store.data.devices)) this.devices.emit('change', id);
+      this.devices.emit('appSources');
+    }
+    this.syncAll();
+  }
+
   syncAll() {
     for (const id of this.devices.conns.keys()) this.sync(id);
   }

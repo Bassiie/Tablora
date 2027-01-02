@@ -395,7 +395,7 @@ a new one for Tablora, so copy what you wrote down first.
 Tick tablets on the **Tablets** page and choose an action. You only see actions that you have permission for.
 
 - **Rename:** `{n}` becomes a number, in the order shown. You see the new names before you save them.
-- **Install app** offers the newest version of every uploaded app that is not held back. Installing and uninstalling wait for a tablet that
+- **Install app** offers the newest version of every uploaded app that is not held back or in the cooldown. Installing and uninstalling wait for a tablet that
   is offline. An app that is in a profile under Apps comes back after uninstalling.
 - **Send file** only works for tablets that are online, and overwrites a file with the same name. To keep a file on tablets, put it in a
   profile.
@@ -439,6 +439,18 @@ password, or PEM files, with an RSA or EC key.
 - **Private keys** go to the tablet over https only and are never shown again. The server stores them readable, unless the database is
   encrypted, and they are in the backups, so encrypt those too.
 
+## The MDM app: from GitHub or your own
+
+The app on the tablets is Tablora itself, the MDM app. Choose once where it comes from, because a tablet refuses an app with another signature until you reset it.
+
+- **From GitHub (recommended):** choose **Use the app from GitHub** under **Updates & apps > Apps**. The server looks for a new version every day, and after an update of the server.
+  It never takes an app that is newer than the server, and refuses one that is not signed with the key of Tablora.
+- **New versions are held back** until you release them or make a staged rollout; only the very first one is ready right away. Turn off **Hold back** to skip that. Tablets then update by
+  themselves if their profile says so.
+- **Your own build:** make your own key, build the app and upload it, as in the [README](../README.md#2-get-the-app). Tablora then does not fetch the app from GitHub. Do you already
+  have tablets with your own build? Nothing changes for them.
+- **No internet on the server?** Download the app from the [releases page](https://github.com/Bassiie/Tablora/releases) and upload it.
+
 ## Apps from an F-Droid repository or GitHub
 
 Under **Updates & apps > Apps > Automatic sources** the server fetches new versions of an app by itself, once a day. Only administrators can add a source.
@@ -449,6 +461,7 @@ Under **Updates & apps > Apps > Automatic sources** the server fetches new versi
   there are more, the page shows their names.
 - **Hold back:** is on by default. A new version then waits under **Available APKs** until an administrator releases it or makes a staged rollout. If you turn it off, tablets with the app in their
   profile install every new version by themselves, so whoever controls the source decides what runs on them.
+- **Hold back or cooldown?** Hold back waits for a person, whatever the age. For updates without a person but not right away, turn off **Hold back** and set a [cooldown](#cooldown-for-new-versions).
 - **What is checked:** everything goes over https, and the size and SHA-256 that the source gives have to match. The first version that arrives, or the newest one that you uploaded, decides which app it is and who signs it. Anything with another
   signature is refused, and Android would do the same. Tablora does not check the signature of the F-Droid index itself, so check the first version when it matters.
 - **Older versions** are never fetched, and a version that you delete does not come back. Nothing is deleted by itself, so remove old versions now and then.
@@ -484,7 +497,7 @@ The module **Android settings** of a profile sets values in the tables `global` 
 `global stay_on_while_plugged_in` = `7`, or `system font_scale` = `1.15`.
 
 - **Android decides what is allowed.** Tablora can set a few of them as the owner of the tablet. Most others need the permission
-  `WRITE_SECURE_SETTINGS`, which Android only gives over USB: `scripts/provision.ps1` does that. After setting up with a QR code you can still give it with
+  `WRITE_SECURE_SETTINGS`, which Android only gives over USB: `scripts/provision.ps1` (or `.sh`) does that. After setting up with a QR code you can still give it with
   `adb shell pm grant nl.tablora.agent android.permission.WRITE_SECURE_SETTINGS`. What Android refuses is shown with the tablet, and counts for compliance.
 - **Settings that Tablora takes care of itself**, such as the screen timeout or private DNS, are refused here; the message says which module has them.
 - **Taking a line away** puts back the value from before.
@@ -527,6 +540,17 @@ in the list to install or delete that. Three ways to install it:
   - **Backup:** a scheduled rollout from a backup only stays if it is still scheduled on the server at that moment. Otherwise it is
     stopped and mentioned in the log, so an old plan never starts unexpectedly.
 
+### Cooldown for new versions
+
+Under **Updates & apps > Apps > Cooldown for new versions** you choose how many days old a version from an automatic source has to be before tablets install it by themselves, so that there is time to find out
+about a faulty or malicious one. It is off (0) by default, and also counts for the MDM app from GitHub. **What you upload yourself never waits.**
+
+- **Until then** the version has the label **In cooldown until** with the time. Tablets keep what they have, or get the newest version that is old enough.
+- **Release** makes that one version available right away. Installing by hand and staged rollouts do not wait for the cooldown either, and after a finished rollout the version is released.
+- **The age** counts from the date that F-Droid or GitHub gives, or without one from the moment of fetching. Whoever runs an F-Droid repository decides which date is in it.
+- **Held back** is separate: a version that is held back stays that way after the cooldown, until somebody releases it.
+- **A change** of the number of days also counts for versions that are already there, unless they were released. The very first version of the MDM app never waits, because without it no tablet can be added.
+
 ### Updating Android from a file
 
 Normally Android fetches its own updates, at the times that the profile allows. **Updates & apps > Android updates** is for when that is not enough, for example without an
@@ -542,7 +566,7 @@ internet connection. An administrator uploads the update file (OTA) of the manuf
 
 ### If Play Protect blocks an update
 
-On tablets with the Google Play Store, Play Protect can stop an app that it does not know. That includes Tablora, because everybody signs it with a key of
+On tablets with the Google Play Store, Play Protect can stop an app that it does not know. That includes Tablora, because Google has not approved it and many people sign it with a key of
 their own. In a locked kiosk the warning is not visible, so the installation fails after about a minute with `INSTALL_FAILED_VERIFICATION_FAILURE`. This can
 happen again with every update. To install it anyway, somebody has to be at the tablet:
 
@@ -742,7 +766,7 @@ is off by default. The page of the tablet then shows it under **Usage**: a chart
 - **Data usage per app** is separate for mobile data and wifi. The total comes from Android and includes the system, a hotspot and apps that were removed, so
   it can be more than the apps together. Networks other than mobile and wifi, such as a cable, are not counted. Apps that share an id with Android show up under the name of one of them.
 - **Screen time per app** is how long an app is in front with the screen on. The kiosk and its web pages count as Tablora. Android has no way for a Device Owner to
-  allow this by itself. `scripts/provision.ps1` does it over USB. After setting up with a QR code, somebody has to do it once: unlock the kiosk, open the admin menu
+  allow this by itself. `scripts/provision.ps1` (or `.sh`) does it over USB. After setting up with a QR code, somebody has to do it once: unlock the kiosk, open the admin menu
   and choose **Allow seeing the screen time of apps**, or run `adb shell appops set nl.tablora.agent GET_USAGE_STATS allow`. Until then the page of the tablet says so, and everything else works.
 - **How often:** about every hour, but only while the tablet is awake, and with **Update now**. Days are those of the time zone of the tablet. Without a connection the tablet keeps up to 40 days and sends them later.
 - **When you turn it off,** the server refuses new reports right away. What is stored stays until it is too old. Only administrators can delete it earlier, and the log mentions that.
@@ -819,7 +843,7 @@ Without anything else you see about 3 separate images per second. With a permiss
 instead. The icon next to **Actions** tells which of the two you see. Click it to see why, and to ask for the permission.
 
 - **Once, over USB:** `adb shell appops set nl.tablora.agent PROJECT_MEDIA allow`. Nobody at the tablet has to approve anything after that, also not
-  after a restart or an update of the app. `scripts/provision.ps1` does this by itself; for a tablet that you set up with a QR code or before this
+  after a restart or an update of the app. `scripts/provision.ps1` (or `.sh`) does this by itself; for a tablet that you set up with a QR code or before this
   existed, run the command once and open the Screen tab again.
 - **Without USB:** choose **Ask at the tablet**. Android then asks for permission on the tablet, and somebody there has to approve it. You cannot do that from
   a distance; the back key cancels the question. The approval stays valid when you leave the tab, and Android keeps showing on the tablet that the screen

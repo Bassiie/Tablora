@@ -1,12 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { once } from 'node:events';
 import { Readable } from 'node:stream';
-import { createApp } from '../src/app.js';
-import { asset, matches, newest, pick } from '../src/appSources.js';
+import { createApp, VERSION } from '../src/app.js';
+import { asset, matches, newest, OFFICIAL_CERT, pick, upTo } from '../src/appSources.js';
 import { Outbound } from '../src/outbound.js';
 import { apk, sha256 } from './apk.js';
 
@@ -156,6 +157,96 @@ test('app sources: releases on GitHub, with a redirect to the file', async (t) =
   const at = s.appSources.get(id).checkedAt;
   const due = (hours) => { let n = 0; const { check } = s.appSources; s.appSources.check = async (l) => { n = l.length; }; s.appSources.tick(at + hours * 3600_000); s.appSources.check = check; return n; };
   assert.deepEqual([due(17), due(19)], [0, 1]);
+});
+
+test('app sources: our own MDM app from GitHub', async (t) => {
+  const script = fs.readFileSync(new URL('../../.github/scripts/sign-app.sh', import.meta.url), 'utf8');
+  assert.equal(Buffer.from(OFFICIAL_CERT, 'base64url').toString('hex'), /^expected=(\w+)$/m.exec(script)[1]);
+  for (const [tag, version, ok] of [['v0.9.10', '0.9.10', true], ['v0.9.9', '0.9.10', true], ['v0.10.0', '0.9.10', false], ['v1.0.0', '1.0.0-beta.1', true], ['v1.0.0-beta.1', '1.0.0', false], ['x', '1.0.0', false]]) assert.equal(upTo(tag, version), ok, `${tag} ${version}`);
+
+  const s = await start(t);
+  const agent = (code, cert = 'official') => apk('', { pkg: 'nl.tablora.agent', code, cert });
+  s.appSources.official = crypto.createHash('sha256').update('official').digest('base64url');
+  const api = 'https://api.github.com/repos/Bassiie/Tablora/releases?per_page=30';
+  const online = (...list) => s.pages.set(api, JSON.stringify(list.map(([tag, file], i) => {
+    const url = `https://github.com/${tag}.apk`;
+    if (file) s.pages.set(url, file);
+    return { tag_name: tag, assets: file ? [{ id: `${tag}${i}`, name: `tablora-${tag.slice(1)}.apk`, size: file.length, updated_at: 'u', browser_download_url: url, digest: `sha256:${sha256(file)}` }, { id: 9, name: `tablora-${tag.slice(1)}.apk.sha256` }] : [] };
+  })));
+  const codes = () => s.store.data.releases.map((r) => [r.versionCode, !!r.held]);
+
+  online(['v99.0.0', agent(990000)], [`v${VERSION}`]);
+  s.settings.save({ cooldown: { days: 7 } });
+  const { id } = (await s.add({ kind: 'agent', repo: 'evil/app', file: '*' })).body;
+  assert.equal(s.appSources.get(id).repo, 'Bassiie/Tablora');
+  assert.equal(s.appSources.get(id).error.msg, 'GitHub has no MDM app for this version of Tablora yet');
+  assert.equal((await s.admin('POST', 'app-sources', { kind: 'agent' })).status, 409);
+  online([`v${VERSION}`, agent(3, 'other')]);
+  assert.equal((await s.check(id)).error.msg, 'The app on GitHub is not signed with the key of Tablora');
+  // The first one is ready to use, a later one waits.
+  online(['v99.0.0', agent(990000)], ['v0.0.1', agent(1)]);
+  assert.equal((await s.check(id)).error, undefined);
+  online([`v${VERSION}`, agent(909)], ['v0.0.1', agent(1)]);
+  await s.check(id);
+  assert.deepEqual(codes(), [[1, false], [909, true]]);
+  assert.deepEqual(s.store.data.releases.map((r) => !!s.store.cooling(r)), [false, true]);
+  // Looks again right away after an update of the server.
+  const due = () => { let n = 0; const { check } = s.appSources; s.appSources.check = async (l) => { n = l.length; }; s.appSources.tick(); s.appSources.check = check; return n; };
+  assert.equal(due(), 0);
+  s.appSources.get(id).server = '0.0.1';
+  assert.equal(due(), 1);
+});
+
+test('app sources: the cooldown counts from the date of the source', async (t) => {
+  const s = await start(t);
+  const DAY = 86400_000, now = Date.now(), iso = (days) => new Date(now - days * DAY).toISOString();
+  s.settings.save({ cooldown: { days: 7 } });
+  const api = 'https://api.github.com/repos/owner/app/releases?per_page=30';
+  const release = (code, published, updated) => {
+    const file = apk('', { code }), url = `https://github.com/${code}.apk`;
+    s.pages.set(url, file);
+    s.pages.set(api, JSON.stringify([{ tag_name: `v${code}`, published_at: published, assets: [{ id: code, name: 'app.apk', size: file.length, updated_at: updated, browser_download_url: url }] }]));
+  };
+  const until = () => { const r = s.store.latest(PKG); const c = s.store.cooling(r, now); return [r.versionCode, c && Math.round((c - now) / DAY)]; };
+  release(1, iso(10), iso(9));
+  const { id } = (await s.add({ kind: 'github', repo: 'owner/app', hold: false })).body;
+  assert.deepEqual(until(), [1, null], 'old enough');
+  for (const [code, published, updated, days] of [[2, iso(3), iso(4), 4], [3, iso(10), iso(1), 6], [4, iso(-99), iso(-99), 7], [5, undefined, 'x', 7]]) {
+    release(code, published, updated);
+    await s.check(id);
+    assert.deepEqual(until(), [code, days]);
+  }
+  assert.equal(s.store.latest(PKG, true).versionCode, 1);
+  assert.equal(s.store.log().filter((l) => l.action.endsWith('is in the cooldown: {version}')).length, 4);
+
+  const file = apk('', { pkg: 'org.fdroid.app' });
+  publish(s.pages, [{ code: 1, file }], 'org.fdroid.app');
+  const index = JSON.parse(s.pages.get(`${REPO}/index-v2.json`));
+  for (const v of Object.values(index.packages['org.fdroid.app'].versions)) v.added = now - 2 * DAY;
+  const text = JSON.stringify(index);
+  s.pages.set(`${REPO}/index-v2.json`, text);
+  s.pages.set(`${REPO}/entry.json`, JSON.stringify({ index: { name: '/index-v2.json', sha256: sha256(text), size: Buffer.byteLength(text) } }));
+  await s.add({ kind: 'fdroid', url: REPO, package: 'org.fdroid.app' });
+  assert.equal(s.store.latest('org.fdroid.app').publishedAt, now - 2 * DAY);
+
+  // What somebody uploads never waits.
+  const upload = (code) => fetch(`http://127.0.0.1:${s.server.address().port}/api/releases`, {
+    method: 'PUT', headers: { 'X-MDM': '1', cookie: `mdm_sid=${s.auth.session(s.auth.users[0]).sid}` }, body: apk('', { pkg: 'nl.tablora.agent', code }),
+  });
+  for (const code of [1, 2]) assert.equal((await upload(code)).status, 200);
+  assert.equal(s.store.latest('nl.tablora.agent', true).versionCode, 2);
+});
+
+test('app sources: an MDM app of your own stays possible', async (t) => {
+  const s = await start(t);
+  const upload = await fetch(`http://127.0.0.1:${s.server.address().port}/api/releases`, {
+    method: 'PUT', headers: { 'X-MDM': '1', cookie: `mdm_sid=${s.auth.session(s.auth.users[0]).sid}` }, body: apk('', { pkg: 'nl.tablora.agent', cert: 'mine' }),
+  });
+  assert.equal(upload.status, 200);
+  const r = await s.admin('POST', 'app-sources', { kind: 'agent' });
+  assert.equal(r.status, 409);
+  assert.match(r.body.error, /your own key/);
+  assert.deepEqual([s.store.data.releases.length, s.appSources.list.length, s.asked.length], [1, 0, 0]);
 });
 
 test('app sources: only administrators, only https, and only public addresses without permission', async (t) => {

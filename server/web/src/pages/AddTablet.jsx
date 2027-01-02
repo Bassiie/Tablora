@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { Box, FormGroup, Link, Typography } from '@mui/material';
+import { Box, FormGroup, Typography } from '@mui/material';
 import { api, reload } from '../api.js';
 import { Collapsible } from '../components/Collapsible.jsx';
+import { MissingApp } from '../components/OfficialApp.jsx';
 import { ProfilePicker } from '../components/ProfilePicker.jsx';
 import { Check, Code, DataTable, Dim, Field, Fields, Form, LABEL, Note, Page, PageTitle, Row, RunButton, Section, Submit } from '../components/ui.jsx';
 import { t, when } from '../i18n.js';
@@ -26,7 +27,10 @@ function Enrollment({ r }) {
         {r.qr && r.wifiPassword && <Note severity="warning">{t('This QR code contains your wifi password. Do not share it or take a picture of it.')}</Note>}
         <Collapsible title={t('Set up over USB instead')}>
           <Typography>{t('Reset the tablet without a Google account, turn on USB debugging and run this in the project folder:')}</Typography>
+          <Typography variant="body2">Windows (PowerShell)</Typography>
           <Code>{`.\\scripts\\provision.ps1 -Server ${r.server} -Token ${r.token}${r.pin ? ` -Pin ${r.pin}` : ''}`}</Code>
+          <Typography variant="body2">{t('Linux or macOS')}</Typography>
+          <Code>{`./scripts/provision.sh --server ${r.server} --token ${r.token}${r.pin ? ` --pin ${r.pin}` : ''}`}</Code>
         </Collapsible>
       </Section>
     </Box>
@@ -37,7 +41,6 @@ export function AddTablet() {
   const db = useDb();
   const [picked, setPicked] = useState(() => db.profiles.filter((p) => p.id === 'default').map((p) => p.id));
   const [shown, setShown] = useState(null);
-  const agent = db.releases.some((r) => r.package === db.agentPackage && r.cert && !r.held);
   const create = async (f) => {
     const r = await api('POST', 'enrollments', {
       server: f.get('server'), name: f.get('name'), profileIds: picked, groups: f.getAll('group'), maxUses: Number(f.get('uses')), hours: Number(f.get('hours')),
@@ -54,7 +57,7 @@ export function AddTablet() {
   return (
     <Page>
       <PageTitle>{t('Add tablet')}</PageTitle>
-      {!agent && <Note severity="warning">{t('First upload the MDM app (dist\\tablora.apk). Without an APK no QR code can be made.')} <Link href="#/apps">{t('Updates & apps')}</Link></Note>}
+      <MissingApp />
       <Section>
         <Form onSend={create}>
           {(busy) => (

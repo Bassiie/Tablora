@@ -2,12 +2,13 @@ import { Fragment, useState } from 'react';
 import { Box, Chip, FormControl, FormGroup, FormLabel, Typography } from '@mui/material';
 import Delete from '@mui/icons-material/Delete';
 import { api, confirmFirst, reload, useRun } from '../api.js';
-import { byPackage } from '../bulk.js';
+import { byPackage, waits } from '../bulk.js';
 import { AppSources } from '../components/AppSources.jsx';
 import { Collapsible } from '../components/Collapsible.jsx';
+import { OfficialApp } from '../components/OfficialApp.jsx';
 import { Check, DataTable, Dim, Field, Fields, FileButton, Form, IconAction, Page, PageTitle, Row, RunButton, Section, Submit, useVersion } from '../components/ui.jsx';
 import { msg, size, t, when } from '../i18n.js';
-import { byName, useDb } from '../store.js';
+import { byName, maySet, useDb } from '../store.js';
 
 const STATUS = { scheduled: msg('Scheduled'), running: msg('In progress'), paused: msg('Paused'), done: msg('Finished'), stopped: msg('Stopped') };
 const TABLET = { waiting: msg('Waiting'), sent: msg('Installing'), ok: msg('Installed'), failed: msg('Failed') };
@@ -97,6 +98,28 @@ function NewRollout({ releases, onDone }) {
   );
 }
 
+/** How old a new version has to be before tablets install it by themselves. */
+function Cooldown() {
+  const db = useDb();
+  const { cooldown } = db;
+  const save = async (f) => { await confirmFirst(); await api('PATCH', 'settings', { cooldown: { days: Number(f.get('days')) } }); await reload(); };
+  return (
+    <Section title={t('Cooldown for new versions')}>
+      <Dim small>{t('Tablets do not install a version from an automatic source by themselves until it is this old, so that there is time to find out about a faulty or malicious one. You can release one version earlier, or install it by hand or with a rollout. What you upload yourself does not wait.')}</Dim>
+      {maySet(db) ? (
+        <Form key={cooldown} ok={t('Saved')} onSend={save}>
+          {(busy) => (
+            <Page>
+              <Fields><Field label={t('Cooldown (days)')} name="days" type="number" defaultValue={cooldown} required htmlInput={{ min: 0, max: 365 }} help={t('0 is off.')} /></Fields>
+              <Row><Submit busy={busy}>{t('Save')}</Submit></Row>
+            </Page>
+          )}
+        </Form>
+      ) : <Typography>{cooldown ? t('Cooldown: {count} day(s)', { count: cooldown }) : t('The cooldown is off.')}</Typography>}
+    </Section>
+  );
+}
+
 /** One app with all its versions; the buttons are about the version that is chosen. */
 function useVersions(releases) {
   const [chosen, setChosen] = useState({}); // package -> id; the newest version if nothing was chosen, or if that one is gone
@@ -120,25 +143,28 @@ export function Releases() {
     const bad = r.filter((x) => x.status === 'rejected');
     if (bad.length) throw new Error(t('{count} failed: {reason}', { count: bad.length, reason: bad[0].reason.message }));
   };
+  const cooling = (r) => r.coolingUntil > Date.now();
   const name = (r) => `${r.versionName} (${r.versionCode})`;
   const label = (r, only) => (
     <Row>{r.package}
       {r.package === db.agentPackage && <Chip size="small" color="primary" variant="outlined" label={t('MDM app')} />}
       {r.held && only && <Chip size="small" variant="outlined" label={t('Held back')} />}
+      {cooling(r) && <Chip size="small" color="warning" variant="outlined" label={t('In cooldown until {time}', { time: when(r.coolingUntil) })} />}
     </Row>
   );
   const version = ({ pkg, versions, r, choose }) => (versions.length === 1 ? name(r)
-    : <Field label={t('Version of {package}', { package: pkg })} hideLabel value={r.id} onChange={(e) => choose(e.target.value)} options={versions.map((v) => [v.id, v.held ? `${name(v)}, ${t('Held back')}` : name(v)])} sx={{ minWidth: 170 }} />);
+    : <Field label={t('Version of {package}', { package: pkg })} hideLabel value={r.id} onChange={(e) => choose(e.target.value)} options={versions.map((v) => [v.id, [name(v), v.held && t('Held back'), cooling(v) && t('In cooldown')].filter(Boolean).join(', ')])} sx={{ minWidth: 170 }} />);
   const buttons = (r) => (
     <Row sx={{ justifyContent: 'flex-end', flexWrap: 'nowrap' }}>
       <RunButton size="small" disabled={!targets.length} confirm={t('Install {package} {version} on: {names}?', { package: r.package, version: r.versionName, names: targets.map((d) => d.name).join(', ') })} ok={t('Installation sent; offline tablets follow later')} onRun={() => install(r.id)}>{t('Install on all tablets')}</RunButton>
-      {admin && r.held && <RunButton size="small" ok={t('Released')} onRun={async () => { await api('PATCH', `releases/${r.id}`, { held: false }); await reload(); }}>{t('Release')}</RunButton>}
+      {admin && waits(r) && <RunButton size="small" ok={t('Released')} onRun={async () => { await api('PATCH', `releases/${r.id}`, { held: false }); await reload(); }}>{t('Release')}</RunButton>}
       {admin && <IconAction icon={Delete} danger label={t('Delete')} confirm={t('Delete version {version} of {package} from the server?', { package: r.package, version: name(r) })} onRun={async () => { await api('DELETE', `releases/${r.id}`); await reload(); }} />}
     </Row>
   );
   return (
     <Page>
       <PageTitle>{t('Apps')}</PageTitle>
+      {admin && <OfficialApp />}
       <Section title={t('Upload a new version or app')}>
         {admin ? (
           <Row>
@@ -153,6 +179,7 @@ export function Releases() {
         {apps.length ? <DataTable head={[t('Package'), t('Version'), t('Size'), t('Uploaded'), '']} rows={apps.map((a) => ({ key: a.pkg, cells: [label(a.r, a.versions.length === 1), version(a), a.r.parts ? `${size(a.r.size)}, ${t('{count} APKs', { count: a.r.parts })}` : size(a.r.size), when(a.r.uploadedAt), <Fragment key={a.r.id}>{buttons(a.r)}</Fragment>] }))} />
           : <Dim>{t('Nothing uploaded yet.')}</Dim>}
       </Section>
+      {admin && <Cooldown />}
       {admin && <AppSources />}
     </Page>
   );

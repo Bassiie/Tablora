@@ -231,6 +231,7 @@ export class Rollouts {
     if (last && !count('waiting') && !count('sent')) {
       r.status = 'done';
       delete release.held;
+      release.released = true; // it was tried out, so the cooldown adds nothing
       this.notify('Rollout of {package} {version} finished', { package: r.package, version: r.versionName }, true);
       return;
     }

@@ -3,7 +3,7 @@ import { Box, Button, ButtonBase, Typography } from '@mui/material';
 import Add from '@mui/icons-material/Add';
 import { gridExpandedSortedRowIdsSelector, useGridApiRef } from '@mui/x-data-grid';
 import { act, api, reload, useRun } from '../api.js';
-import { newestApps } from '../bulk.js';
+import { newestApps, waits } from '../bulk.js';
 import { BulkDialog } from '../components/BulkDialog.jsx';
 import { TabletGrid, notes } from '../components/TabletGrid.jsx';
 import { Field, Page, PageTitle, Row, Section, Strip } from '../components/ui.jsx';
@@ -63,7 +63,7 @@ export function Tablets() {
   const group = db.groups.some((g) => g.id === wanted) || wanted === 'none' ? wanted : '';
   const inGroup = all.filter((d) => !group || (group === 'none' ? !d.groups.length : d.groups.includes(group)));
   const ds = inGroup.filter(VIEWS[view][1]);
-  const agent = db.releases.filter((r) => r.package === db.agentPackage && !r.held).sort((a, b) => b.versionCode - a.versionCode)[0];
+  const agent = db.releases.filter((r) => r.package === db.agentPackage && !waits(r)).sort((a, b) => b.versionCode - a.versionCode)[0];
   const bulk = [
     ...(may(db, 'control') ? [['reload', t('Reload page')], ['screenOn', t('Screen on')], ['screenOff', t('Screen off')], ['message', t('Show message')], ['speak', t('Speak text')], ['reboot', t('Restart')]] : []),
     ...(may(db, 'apps') && agent ? [['update', t('Update MDM app to {version}', { version: agent.versionName })]] : []),

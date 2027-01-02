@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Box, Button, Step, StepLabel, Stepper, Typography } from '@mui/material';
 import { api, organization, reload } from '../api.js';
 import { PlainLayout } from '../components/Layout.jsx';
+import { fetchOfficialApp, hasApp } from '../components/OfficialApp.jsx';
 import { Dim, Field, Fields, FileButton, Form, Note, Page, PageTitle, Row, RunButton, Section, Submit } from '../components/ui.jsx';
 import { t } from '../i18n.js';
 import { entered } from '../session.js';
@@ -182,7 +183,7 @@ export function SetupSteps() {
         <Typography>{t('What to do next:')}</Typography>
         <Box component="ol" sx={{ my: 0 }}>
           {several && <li>{t('Open an organization with the menu at the top, or add one under Organizations. Do the following in each of them.')}</li>}
-          <li>{t('Upload the MDM app (dist\\tablora.apk) under Updates & apps.')}</li>
+          <li>{t('Get the MDM app: from GitHub, or upload one that you built yourself under Updates & apps.')}</li>
           <li>{t('Create a profile with the start page and the kiosk settings.')}</li>
           <li>{t('Add a tablet with a QR code.')}</li>
           <li>{t('Choose a passphrase for the backups under Settings. Until then none are made.')}</li>
@@ -191,7 +192,8 @@ export function SetupSteps() {
         <Row>
           {several ? <RunButton variant="contained" onRun={finish('#/organizations')}>{t('To the organizations')}</RunButton> : (
             <>
-              <RunButton variant="contained" onRun={finish('#/apps')}>{t('Upload the app')}</RunButton>
+              <RunButton variant="contained" onRun={async () => { if (!hasApp(db)) await fetchOfficialApp(); await finish('#/apps')(); }}>{t('Use the app from GitHub')}</RunButton>
+              <RunButton onRun={finish('#/apps')}>{t('Upload my own app')}</RunButton>
               <RunButton onRun={finish('#/')}>{t('To the overview')}</RunButton>
             </>
           )}

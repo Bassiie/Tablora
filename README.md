@@ -7,8 +7,8 @@ One server in Docker, one app on the tablets, no cloud and no accounts elsewhere
 
 ![Overview of the tablets](docs/images/tablets.png)
 
-> **Status:** young project. It has automated tests for the server, and the app was tried out on an emulator with Android 16. Experience on
-> real tablets is still limited, so try it on one tablet first.
+> **Status:** young project. It has automated tests for the server. The app was tried out on a Samsung Galaxy Tab A8, a BMAX I11 Power with LineageOS and
+> an emulator with Android 16. Experience with other tablets is still limited, so try it on one tablet first.
 
 ## Features
 
@@ -21,7 +21,7 @@ One server in Docker, one app on the tablets, no cloud and no accounts elsewhere
 
 **Managing tablets**
 
-- **Set up with a QR code** after a factory reset; no Google account needed.
+- **Set up with a QR code or over USB** after a factory reset; no Google account needed.
 - **Profiles:** built from modules, such as the browser or wifi networks. Combine several per tablet, for example one for wifi, one for the kiosk and one for apps.
 - **Groups and several tablets at once:** assign a profile to tablets or to a group, with exceptions, and rename, install apps or send files for a whole selection. A group can also fill
   itself by rules, such as the model or the version of Android.
@@ -76,8 +76,7 @@ One server in Docker, one app on the tablets, no cloud and no accounts elsewhere
 
 - A computer, NAS or server that is always on, with Docker.
 - Tablets with Android 13 or newer (14 for the black screen) that you may **reset to factory settings**. Android only gives an app full control during setup.
-- To build the app: [Android Studio](https://developer.android.com/studio) and Windows with PowerShell. On Linux or macOS you can build
-  with Gradle directly.
+- Only to build the app yourself: [Android Studio](https://developer.android.com/studio), on Windows, Linux or macOS. The scripts for macOS have not been tried out on a real Mac yet.
 - For Home Assistant: version 2026.3 or later for the integration, or an MQTT broker such as the Mosquitto add-on.
 
 ## Quick start
@@ -131,34 +130,49 @@ docker compose up -d
 
 Check that everything is there before you remove the old volume with `docker volume rm`.
 
-Then build the app again, as described below, and install it on the tablets: many new features only work once a tablet has the new app.
+Then release the new app under **Updates & apps > Apps**, or build and upload your own, and install it on the tablets: many new features only work once a tablet has the new app.
 A backup of a newer server cannot be restored on an older one, so keep the backup that you made before updating. The
 [releases page](https://github.com/Bassiie/Tablora/releases) tells what changed.
 
-### 2. Build the app
+### 2. Get the app
 
-Android only accepts updates that are signed with the same key, so you create your own key once:
+**Recommended:** choose **Use the app from GitHub**, at the end of the setup or under **Updates & apps > Apps**. The server then fetches the released app, and new versions after
+that. Those wait until you release them. This needs version 0.9.10 or later.
+
+Without internet on the server, download `tablora-<version>.apk` from the [releases page](https://github.com/Bassiie/Tablora/releases) and upload it on that same page.
+
+Would you rather **build the app yourself**, for example because you changed it? That stays possible; see below. Android only accepts updates that are signed with the same key, so
+choose once: to switch between the released app and your own, you have to reset the tablets.
+
+<details><summary>Check that the download is real</summary>
+
+The official app is signed with a certificate with this SHA-256 fingerprint. `apksigner verify --print-certs` shows it; it is part of the Android SDK.
+
+```
+8e87d9e00de3615299aa15486045c8bed5e4f829f47599b37c15a6df93f3a215
+```
+</details>
+
+<details><summary>Build the app yourself</summary>
+
+First create your own key, once:
 
 ```powershell
 .\scripts\create-key.ps1
-.\scripts\build.ps1 -VersionCode 1 -VersionName 0.9.9
+.\scripts\build.ps1 -VersionCode 1 -VersionName 0.9.10
+```
+
+On Linux or macOS:
+
+```
+./scripts/create-key.sh
+./scripts/build.sh --version-code 1 --version-name 0.9.10
 ```
 
 **Keep a copy of `android/release.jks` and `android/keystore.properties` somewhere safe, and never publish them.** Without this key you
 can only update your tablets by resetting them.
 
-Upload `dist/tablora.apk` in the web UI under **Updates & apps > Apps**. For every new version, build with a higher `-VersionCode`.
-
-<details><summary>Linux or macOS</summary>
-
-```
-cd android
-keytool -genkeypair -keystore release.jks -storetype PKCS12 -alias tablora -keyalg RSA -keysize 4096 -validity 10000
-printf 'storeFile=release.jks\nstorePassword=YOUR_PASSWORD\nkeyAlias=tablora\n' > keystore.properties
-ANDROID_HOME=~/Android/Sdk ./gradlew assembleRelease -PversionCode=1 -PversionName=0.9.9
-```
-
-The APK ends up in `app/build/outputs/apk/release/`. This route has not been tested yet.
+Upload `dist/tablora.apk` in the web UI under **Updates & apps > Apps**. For every new version, build with a higher version code.
 </details>
 
 ### 3. Set up a tablet
@@ -169,8 +183,13 @@ The APK ends up in `app/build/outputs/apk/release/`. This route has not been tes
 4. Follow the steps, read what the administrator can see and do, and agree. Only then does the tablet connect to your server.
 5. Grant the last permissions that the app asks for. Android does not let an app do that by itself.
 
-Without a QR code it also works over USB, with `scripts/provision.ps1`. If Android cannot connect to the wifi from the code, try the
-checkbox for quotes around the network name.
+If Android cannot connect to the wifi from the code, try the checkbox for quotes around the network name.
+
+**Does the QR code not work?** Set up the tablet over USB, with `scripts/provision.ps1` on Windows or `scripts/provision.sh` on Linux or macOS. Under **Add tablet** you
+find the whole command. Both real tablets that Tablora was tried out on were set up that way:
+
+- On the Galaxy Tab A8 the QR code failed. The cause is not known; Play Protect is one possibility, see [limitations](#limitations).
+- LineageOS on the BMAX I11 Power does not support setting up with a QR code.
 
 ## Home Assistant
 
@@ -218,6 +237,8 @@ Found a vulnerability? Please report it privately to the maintainer instead of o
 - With two servers, one is in use at a time. If only the connection between them breaks, both can be active for a while; see the [guide](docs/guide.md).
 - Location only comes from what the tablet itself can measure; many wall tablets have no GPS.
 - The authenticity check needs security hardware that Google vouches for. An emulator or a very cheap tablet does not have it.
+- On tablets with Google Play services, Play Protect can block the setup with a QR code: Google only allows
+  [approved management apps](https://support.google.com/work/android/answer/16694822) there, and Tablora is not one of them. Setting up over USB may still work.
 - On tablets with the Google Play Store, Play Protect can block an update of the app until somebody at the tablet allows it. See the
   [guide](docs/guide.md#if-play-protect-blocks-an-update).
 - File management sees the shared storage, not the private data of other apps.
@@ -233,7 +254,7 @@ Found a vulnerability? Please report it privately to the maintainer instead of o
 | `server/` | Node server with an API, MQTT and SQLite as database |
 | `server/web/` | Web UI, made with React and [Material UI](https://mui.com/material-ui/) and built with Vite |
 | `custom_components/` | Integration for Home Assistant; its tests are in `tests/integration/` |
-| `scripts/` | Create a key, build the app, set up a tablet over USB |
+| `scripts/` | Create a key, build the app, set up a tablet over USB. `.ps1` for Windows, `.sh` for Linux and macOS; the tests of the latter are in `tests/scripts/` |
 
 ```
 cd server
@@ -261,7 +282,9 @@ and passes requests on to the server; set `TABLORA_URL` if that is not `https://
 
 A tag such as `v0.9.0` on `main`, equal to the version in `server/package.json` and in `custom_components/tablora/manifest.json`, makes GitHub test, build and publish the image
 `ghcr.io/bassiie/tablora`. Changes on `develop` are tested and built, but not published.
-HACS only offers versions that have a release on GitHub, so also make a release of the tag.
+
+GitHub also builds the app for that tag. After the maintainer approves it, the app is signed and put in a draft of the release; the key is in the secrets of the environment `release`.
+Write the text of the draft and publish it. HACS only offers the version after that. A tag such as `v1.0.0-beta.1` gets an image, but no app and no draft.
 
 Texts of the web UI are in `server/public/i18n/`, with the English text as key; the tests check that no translation is missing. Texts of
 the app are in `android/app/src/main/res/values*/`.

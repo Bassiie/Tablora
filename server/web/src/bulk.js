@@ -19,10 +19,13 @@ export function newNames(pattern, start, count) {
 export const byPackage = (releases) => Object.values(Object.groupBy(releases, (r) => r.package))
   .map((versions) => versions.sort((a, b) => b.versionCode - a.versionCode)).sort(([a], [b]) => a.package.localeCompare(b.package));
 
-/** Newest version of every app that is not held back, without the MDM app: that one has its own action. */
+/** Whether a version is not installed by itself yet: it is held back or still in the cooldown. */
+export const waits = (r) => !!r.held || r.coolingUntil > Date.now();
+
+/** Newest version of every app that is not held back or in the cooldown, without the MDM app: that one has its own action. */
 export function newestApps(releases, agentPackage) {
   const newest = new Map();
-  for (const r of releases) if (!r.held && r.package !== agentPackage && !(newest.get(r.package)?.versionCode >= r.versionCode)) newest.set(r.package, r);
+  for (const r of releases) if (!waits(r) && r.package !== agentPackage && !(newest.get(r.package)?.versionCode >= r.versionCode)) newest.set(r.package, r);
   return [...newest.values()].sort((a, b) => a.package.localeCompare(b.package));
 }
 

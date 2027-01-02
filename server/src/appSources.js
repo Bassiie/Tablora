@@ -20,6 +20,9 @@ const MAX_APP = 8 * 1000 ** 2; // what the index says about one app
 const SHORT = 60_000, LONG = 30 * 60_000;
 const REDIRECTS = 5;
 const GITHUB = 'https://api.github.com/repos/';
+/** The MDM app that we release ourselves. The certificate is also in .github/scripts/sign-app.sh. */
+const OFFICIAL = { repo: 'Bassiie/Tablora', file: 'tablora-*.apk' };
+export const OFFICIAL_CERT = Buffer.from('8e87d9e00de3615299aa15486045c8bed5e4f829f47599b37c15a6df93f3a215', 'hex').toString('base64url');
 /** What F-Droid calls a processor, which is also what Android calls it. */
 export const ABIS = ['arm64-v8a', 'armeabi-v7a', 'x86_64', 'x86'];
 const PACKAGE = /^[a-zA-Z]\w*(\.[a-zA-Z]\w*)+$/;
@@ -100,11 +103,11 @@ export async function pick(stream, names) {
   return found;
 }
 
-/** The newest version in an F-Droid index that fits: { name, sha256, size, versionCode }. `cert` is the key that it has to be signed with, if that is known. */
+/** The newest version in an F-Droid index that fits: { name, sha256, size, versionCode, added }. `cert` is the key that it has to be signed with, if that is known. */
 export function newest(app, { abi, prerelease }, cert) {
   const key = cert ? Buffer.from(cert, 'base64url').toString('hex') : app.metadata?.preferredSigner;
-  const all = Object.values(app.versions || {}).map(({ file, manifest, releaseChannels }) => ({
-    name: file?.name, sha256: file?.sha256, size: file?.size, versionCode: manifest?.versionCode, abis: manifest?.nativecode, test: releaseChannels?.length > 0, signers: manifest?.signer?.sha256,
+  const all = Object.values(app.versions || {}).map(({ file, manifest, releaseChannels, added }) => ({
+    name: file?.name, sha256: file?.sha256, size: file?.size, added, versionCode: manifest?.versionCode, abis: manifest?.nativecode, test: releaseChannels?.length > 0, signers: manifest?.signer?.sha256,
   })).filter((v) => typeof v.name === 'string' && /\.apk$/i.test(v.name) && SHA256.test(v.sha256) && v.size > 0 && Number.isSafeInteger(v.versionCode));
   const fits = all.filter((v) => (prerelease || !v.test) && (!v.abis?.length || v.abis.includes(abi)));
   if (!fits.length) fail('The source has no version of this app for this processor');
@@ -113,7 +116,16 @@ export function newest(app, { abi, prerelease }, cert) {
   return own.sort((a, b) => b.versionCode - a.versionCode)[0];
 }
 
-/** The file of the newest release on GitHub that has one that fits: { url, size, sha256, seen }. */
+/** Whether a tag such as v0.9.10 is a version that is not newer than `version`. */
+export function upTo(tag, version) {
+  const parts = (v) => /^v?(\d+)\.(\d+)\.(\d+)$/.exec(v)?.slice(1).map(Number);
+  const a = parts(tag), b = parts(version.replace(/-.*$/, ''));
+  if (!a || !b) return false;
+  const i = a.findIndex((n, k) => n !== b[k]);
+  return i < 0 || a[i] < b[i];
+}
+
+/** The file of the newest release on GitHub that has one that fits: { url, size, sha256, seen, added }. A file can be replaced later, so the last date counts. */
 export function asset(releases, { file, prerelease }) {
   if (!Array.isArray(releases)) unclear();
   for (const r of releases) {
@@ -123,7 +135,7 @@ export function asset(releases, { file, prerelease }) {
     if (fits.length) {
       const [a] = fits;
       const sha256 = /^sha256:([0-9a-f]{64})$/.exec(a.digest || '')?.[1];
-      return { url: a.browser_download_url, size: a.size, sha256, seen: `${a.id} ${a.updated_at}` };
+      return { url: a.browser_download_url, size: a.size, sha256, seen: `${a.id} ${a.updated_at}`, added: Math.max(Date.parse(r.published_at), Date.parse(a.updated_at)) };
     }
   }
   return fail('No release has a file with this name');
@@ -131,11 +143,11 @@ export function asset(releases, { file, prerelease }) {
 
 /**
  * Apps that the server fetches by itself from an F-Droid repository or the releases of a project on GitHub. The first version decides which app it is and who
- * signs it; anything else is refused after that. `add(write, check)` stores an app the way an upload does.
+ * signs it; anything else is refused after that. Our own MDM app is the kind `agent`, of which the project and the signature are fixed. `add(write, check)` stores an app the way an upload does.
  */
 export class AppSources {
-  constructor(store, { add, changed, outbound = null, disk = null, alerts }) {
-    Object.assign(this, { store, add, changed, outbound, disk, alerts, busy: new Set(), stop: new AbortController() });
+  constructor(store, { add, changed, version, outbound = null, disk = null, alerts }) {
+    Object.assign(this, { store, add, changed, version, outbound, disk, alerts, official: OFFICIAL_CERT, busy: new Set(), stop: new AbortController() });
     this.fetch = outbound ? (...args) => outbound.fetch(...args) : (url, options) => fetch(url, { ...options, redirect: 'manual' });
   }
 
@@ -156,6 +168,11 @@ export class AppSources {
     const { kind, abi = ABIS[0] } = body || {};
     const own = (k) => String(body?.[k] ?? '').trim();
     const common = { kind, prerelease: !!body?.prerelease, hold: body?.hold !== false };
+    if (kind === 'agent') {
+      const cert = this.store.latest(AGENT_PACKAGE)?.cert;
+      if (cert && cert !== this.official) throw new HttpError(409, 'The MDM app here is signed with your own key, so tablets would refuse the one from GitHub. Upload new versions yourself.');
+      return { ...common, ...OFFICIAL, prerelease: false, package: AGENT_PACKAGE };
+    }
     if (kind === 'github') {
       const repo = own('repo').replace(/^https:\/\/github\.com\//i, '').replace(/^([^/]+\/[^/]+)\/.*$/, '$1').replace(/\.git$/, '');
       if (!REPO.test(repo) || repo.split('/').some((x) => /^\.+$/.test(x))) bad('Fill in the project on GitHub as owner/name');
@@ -203,7 +220,8 @@ export class AppSources {
   }
 
   tick(now = Date.now()) {
-    const due = this.list.filter((s) => !(now - (s.checkedAt ?? 0) < Math.min(EVERY, (s.fails || 4) * AGAIN)));
+    // After an update of the server there can be a newer app that fits.
+    const due = this.list.filter((s) => (s.kind === 'agent' && s.server !== this.version) || !(now - (s.checkedAt ?? 0) < Math.min(EVERY, (s.fails || 4) * AGAIN)));
     if (due.length && !this.busy.size) this.check(due).catch((e) => console.error('Checking the sources of apps failed', e));
   }
 
@@ -227,7 +245,7 @@ export class AppSources {
       for (const s of group) {
         try {
           if (index instanceof Error) throw index;
-          await (s.kind === 'github' ? this.github(s) : this.fdroid(s, index));
+          await (s.kind === 'fdroid' ? this.fdroid(s, index) : this.github(s));
           delete s.error;
           delete s.fails;
         } catch (e) {
@@ -235,6 +253,7 @@ export class AppSources {
         } finally {
           this.busy.delete(s.id);
           s.checkedAt = Date.now();
+          if (s.kind === 'agent') s.server = this.version;
           if (!this.stop.signal.aborted && this.list.includes(s)) this.save();
         }
       }
@@ -329,7 +348,13 @@ export class AppSources {
   }
 
   async github(s) {
-    const a = asset(await this.json(`${GITHUB}${s.repo}/releases?per_page=30`, { accept: 'application/vnd.github+json' }), s);
+    let releases = await this.json(`${GITHUB}${s.repo}/releases?per_page=30`, { accept: 'application/vnd.github+json' });
+    if (s.kind === 'agent' && Array.isArray(releases)) {
+      // An app that is newer than the server can expect things that the server does not know yet.
+      releases = releases.filter((r) => upTo(String(r.tag_name), this.version) && r.assets?.some((x) => matches(s.file, String(x.name))));
+      if (!releases.length) fail('GitHub has no MDM app for this version of Tablora yet');
+    }
+    const a = asset(releases, s);
     if (a.seen === s.seen) return;
     if (!(a.size > 0)) unclear();
     await this.download(s, a);
@@ -347,6 +372,8 @@ export class AppSources {
 
   async download(s, what) {
     let old = false;
+    // Without any version of the MDM app no tablet can be added, so the first one is never held back.
+    const first = s.kind === 'agent' && !this.store.latest(AGENT_PACKAGE);
     const r = await this.add(async (file) => {
       this.disk?.meter()(what.size);
       const { body } = await this.open(what.url, LONG);
@@ -354,20 +381,24 @@ export class AppSources {
       const room = this.disk?.meter();
       const self = this;
       await pipeline(Readable.from((async function* () { sha256 = yield* self.exact(body, what, room); })()), await writer(file));
-      return { size: what.size, sha256 };
+      // For the cooldown. Without a correct date in the past the moment of fetching counts.
+      return { size: what.size, sha256, publishedAt: what.added > 0 && what.added < Date.now() ? what.added : Date.now() };
     }, (r) => {
       if (!this.list.includes(s)) throw new HttpError(404, 'Source not found');
-      if (r.package === AGENT_PACKAGE) fail('The MDM app cannot come from a source');
+      if (s.kind === 'agent') {
+        if (r.package === AGENT_PACKAGE && r.cert !== this.official) fail('The app on GitHub is not signed with the key of Tablora');
+      } else if (r.package === AGENT_PACKAGE) fail('The MDM app cannot come from a source');
       if (s.package && r.package !== s.package) fail('The source gives another app: {package}', { package: r.package });
       const cert = this.cert(r.package, s);
       if (cert && r.cert !== cert) fail('The source signs this app with another key than the versions that are already here, so tablets would refuse it');
       old = r.versionCode <= this.have(r.package, s);
       Object.assign(s, { package: r.package, cert: r.cert });
       return !old;
-    }, s.hold);
+    }, s.hold && !first);
     if (old) return;
     Object.assign(s, { versionCode: r.versionCode, versionName: r.versionName, fetchedAt: Date.now() });
     if (r.held) this.alerts.event('a new version of {package} was fetched and is held back: {version}', { package: r.package, version: r.versionName }, undefined, { event: 'source' });
+    else if (this.store.cooling(r)) this.alerts.event('a new version of {package} was fetched and is in the cooldown: {version}', { package: r.package, version: r.versionName }, undefined, { event: 'source' });
     else this.alerts.event('a new version of {package} was fetched: {version}', { package: r.package, version: r.versionName }, undefined, { event: 'source' });
   }
 

@@ -28,7 +28,7 @@ import { QUIET, actionArgs, actionPermission, runAction } from './actions.js';
 import { ONCE, QUEUEABLE, Queue } from './queue.js';
 import { Rollouts } from './rollouts.js';
 import { Software } from './software.js';
-import { AppSources } from './appSources.js';
+import { AppSources, OFFICIAL_CERT } from './appSources.js';
 import { Syslog } from './syslog.js';
 import { SystemUpdates } from './systemUpdates.js';
 import { Resources } from './resources.js';
@@ -731,6 +731,8 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
     if (user.central) return organization.central.places(user);
     return organizations ? organizations.central.places(user) : [];
   };
+  /** The versions of apps for the browser: how many parts they have, and until when they are in the cooldown. */
+  const releaseViews = () => store.data.releases.map((r) => ({ ...r, ...(r.parts && { parts: r.parts.length }), coolingUntil: store.cooling(r) }));
   app.get('/api/overview', (req, res) => {
     const { user } = req;
     const atHost = !!organization?.host && req.hostname === organization.host;
@@ -741,12 +743,14 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
       devices: Object.keys(store.data.devices).filter((id) => can(user, id)).map((id) => deviceView(user, id)),
       profiles: store.data.profiles.filter((p) => known.has(p.id)).map((p) => profileView(user, p)),
       groups: groups.visible(user),
-      releases: auth.has(user, 'apps') || manages(user) ? store.data.releases.map((r) => (r.parts ? { ...r, parts: r.parts.length } : r)) : [],
+      releases: auth.has(user, 'apps') || manages(user) ? releaseViews() : [],
+      cooldown: settings.all.cooldown.days,
       images: auth.has(user, 'config') ? resources.images() : [],
       schema: SCHEMA,
       permissions: PERMISSIONS,
       metrics: metrics.view(admin),
       agentPackage: AGENT_PACKAGE,
+      officialCert: OFFICIAL_CERT,
       httpsUrl: settings.all.httpsUrl,
       ...(organization && { organization: { name: organization.name, path: atHost ? '' : pathOf(organization) } }),
       places: placesOf(user, atHost),
@@ -834,6 +838,7 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
     oidc.apply(auth.sid(req));
     kickEnded();
     await applySettings();
+    if (patch.cooldown) released();
     if (next.httpsOnly) devices.disconnectInsecure();
     organizations?.serverChanged();
     log(req, 'Changed server settings', Object.keys(req.body || {}).join(', '));
@@ -1485,6 +1490,8 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
       if (store.data.releases.some((x) => x.package === r.package && x.versionCode === r.versionCode)) {
         throw new HttpError(409, '{package} version {code} already exists; raise the versionCode', { params: { package: r.package, code: r.versionCode } });
       }
+      // Without any version of the MDM app no tablet can be added, so the first one skips the cooldown.
+      if (r.package === AGENT_PACKAGE && !known) r.released = true;
       store.data.releases.push(r);
       store.flush();
       released();
@@ -1500,7 +1507,7 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
     res.json(r);
   });
   const appSources = new AppSources(store, {
-    add: addRelease, outbound, disk, alerts, changed: () => devices.emit('appSources'),
+    add: addRelease, version: VERSION, outbound, disk, alerts, changed: () => devices.emit('appSources'),
   });
   const sourceName = (s) => s.repo || `${s.package} (${s.url})`;
   const checkSources = (list) => { appSources.check(list).catch((e) => console.error('Checking the sources of apps failed', e)); };
@@ -1533,6 +1540,7 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
     if (req.body?.held === false) {
       if (rollouts.uses(r.id)) throw new HttpError(409, 'This APK is part of a rollout; stop it first');
       delete r.held;
+      r.released = true; // also ends the cooldown
       log(req, 'Released APK for automatic installation', `${r.package} ${r.versionName}`);
       store.flush();
       released();
@@ -1814,7 +1822,7 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
   devices.on('removed', (id) => broadcast(() => ({ type: 'removed', id })));
   devices.on('rollouts', () => broadcast((u) => u.admin && { type: 'rollouts', rollouts: store.data.rollouts }));
   // A new version is in the list of apps, which everybody fetches again.
-  devices.on('appSources', () => broadcast((u) => u.admin && { type: 'appSources', appSources: appSources.view(), releases: store.data.releases.map((r) => (r.parts ? { ...r, parts: r.parts.length } : r)) }));
+  devices.on('appSources', () => broadcast((u) => u.admin && { type: 'appSources', appSources: appSources.view(), releases: releaseViews() }));
   devices.on('workflows', () => broadcast((u) => u.admin && { type: 'workflows', workflows: workflows.view() }));
   const beat = setInterval(() => {
     devices.heartbeat();
@@ -1837,7 +1845,7 @@ async function build(store, started, { dataDir, backupDir, vault, adminPassword,
     workflows.tick();
     rollouts.tick();
     queue.tick();
-    software.syncAll();
+    software.tick();
     resources.syncAll();
     attestation.tick();
     appSources.tick();
