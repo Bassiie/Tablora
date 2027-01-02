@@ -137,7 +137,7 @@ A backup of a newer server cannot be restored on an older one, so keep the backu
 ### 2. Get the app
 
 **Recommended:** choose **Use the app from GitHub**, at the end of the setup or under **Updates & apps > Apps**. The server then fetches the released app, and new versions after
-that. Those wait until you release them. This works from the first release after 0.9.9.
+that. Those wait until you release them. This needs version 0.9.10 or later.
 
 Without internet on the server, download `tablora-<version>.apk` from the [releases page](https://github.com/Bassiie/Tablora/releases) and upload it on that same page.
 
@@ -159,14 +159,14 @@ First create your own key, once:
 
 ```powershell
 .\scripts\create-key.ps1
-.\scripts\build.ps1 -VersionCode 1 -VersionName 0.9.9
+.\scripts\build.ps1 -VersionCode 1 -VersionName 0.9.10
 ```
 
 On Linux or macOS:
 
 ```
 ./scripts/create-key.sh
-./scripts/build.sh --version-code 1 --version-name 0.9.9
+./scripts/build.sh --version-code 1 --version-name 0.9.10
 ```
 
 **Keep a copy of `android/release.jks` and `android/keystore.properties` somewhere safe, and never publish them.** Without this key you
