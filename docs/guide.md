@@ -542,7 +542,7 @@ internet connection. An administrator uploads the update file (OTA) of the manuf
 
 ### If Play Protect blocks an update
 
-On tablets with the Google Play Store, Play Protect can stop an app that it does not know. That includes Tablora, because everybody signs it with a key of
+On tablets with the Google Play Store, Play Protect can stop an app that it does not know. That includes Tablora, because Google has not approved it and many people sign it with a key of
 their own. In a locked kiosk the warning is not visible, so the installation fails after about a minute with `INSTALL_FAILED_VERIFICATION_FAILURE`. This can
 happen again with every update. To install it anyway, somebody has to be at the tablet:
 

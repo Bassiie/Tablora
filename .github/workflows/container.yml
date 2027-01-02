@@ -1,6 +1,6 @@
 name: Build and test
 
-# Tests every change on its way to a release. Only a version tag publishes an image.
+# Tests every change on its way to a release. Only a version tag publishes an image and makes a release.
 # Actions are pinned to a commit, because a tag can be moved to other code.
 on:
   push:
@@ -80,7 +80,7 @@ jobs:
           java-version: 21
       - run: /bin/bash tests/scripts/test.sh
 
-  # Tests, checks and builds the app. The APK for tablets is still made with your own key; see scripts/build.ps1 and build.sh.
+  # Tests, checks and builds the app. The APK for tablets is made further down, or with your own key; see scripts/build.ps1 and build.sh.
   app:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -92,7 +92,7 @@ jobs:
           distribution: temurin
           java-version: 21
           cache: gradle
-      - run: ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --console=plain
+      - run: ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleRelease --console=plain
         working-directory: android
 
   publish:
@@ -127,3 +127,67 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+
+  # The app for a release, still without a signature. Without a cache, so nothing of an earlier run gets in.
+  # Not for versions such as 1.0.0-beta.1: Android needs a number that goes up, and 1.0.0 would get the same one.
+  release-app:
+    needs: [test, integration, scripts, app]
+    if: startsWith(github.ref, 'refs/tags/') && !contains(github.ref_name, '-')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Build
+        working-directory: android
+        run: |
+          # 0.9.10 becomes 910 and 1.2.3 becomes 10203, so every version is higher than the one before.
+          [[ "$GITHUB_REF_NAME" =~ ^v([0-9]+)\.([0-9]{1,2})\.([0-9]{1,2})$ ]] || { echo "No version code for $GITHUB_REF_NAME"; exit 1; }
+          code=$((10#${BASH_REMATCH[1]} * 10000 + 10#${BASH_REMATCH[2]} * 100 + 10#${BASH_REMATCH[3]}))
+          ./gradlew :app:assembleRelease "-PversionCode=$code" "-PversionName=${GITHUB_REF_NAME#v}" --console=plain
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-app
+          path: android/app/build/outputs/apk/release/app-release-unsigned.apk
+          if-no-files-found: error
+          retention-days: 7
+
+  # Signs the app and puts it in a draft of the release. The key is in the environment "release", which only works for version tags
+  # and waits for approval by the maintainer.
+  release:
+    needs: release-app
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unsigned-app
+          path: unsigned
+      - name: Sign
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          mkdir signed
+          bash .github/scripts/sign-app.sh unsigned/app-release-unsigned.apk "signed/tablora-${GITHUB_REF_NAME#v}.apk"
+          cd signed && sha256sum ./*.apk | sed 's# \./# #' > "tablora-${GITHUB_REF_NAME#v}.apk.sha256"
+      - name: Add it to a draft of the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" signed/* --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" signed/* --draft --verify-tag --title "Tablora ${GITHUB_REF_NAME#v}" --generate-notes
+          fi
