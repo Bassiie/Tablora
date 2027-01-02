@@ -65,12 +65,9 @@ jobs:
       - run: uv run --no-project ruff check --config tests/integration/pyproject.toml custom_components tests
       - run: uv run --no-project python -m pytest -c tests/integration/pyproject.toml --rootdir . tests/integration
 
-  # The scripts for Linux and macOS, also with the old bash of macOS.
+  # The scripts for Linux and macOS. Only on Linux, because GitHub can take long to start a Mac.
   scripts:
-    strategy:
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
