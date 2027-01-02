@@ -130,17 +130,19 @@ docker compose up -d
 
 Check that everything is there before you remove the old volume with `docker volume rm`.
 
-Then get the new app, as described below, and install it on the tablets: many new features only work once a tablet has the new app.
+Then release the new app under **Updates & apps > Apps**, or build and upload your own, and install it on the tablets: many new features only work once a tablet has the new app.
 A backup of a newer server cannot be restored on an older one, so keep the backup that you made before updating. The
 [releases page](https://github.com/Bassiie/Tablora/releases) tells what changed.
 
 ### 2. Get the app
 
-Download `tablora-<version>.apk` from the [releases page](https://github.com/Bassiie/Tablora/releases), and upload it in the web UI under **Updates & apps > Apps**.
-Releases up to 0.9.9 do not have this file yet; build the app yourself for those.
+**Recommended:** choose **Use the app from GitHub**, at the end of the setup or under **Updates & apps > Apps**. The server then fetches the released app, and new versions after
+that. Those wait until you release them. This works from the first release after 0.9.9.
 
-Android only accepts updates that are signed with the same key. So choose once: the app from the releases page, or one that you build yourself. To switch later, you have to
-reset the tablets.
+Without internet on the server, download `tablora-<version>.apk` from the [releases page](https://github.com/Bassiie/Tablora/releases) and upload it on that same page.
+
+Would you rather **build the app yourself**, for example because you changed it? That stays possible; see below. Android only accepts updates that are signed with the same key, so
+choose once: to switch between the released app and your own, you have to reset the tablets.
 
 <details><summary>Check that the download is real</summary>
 

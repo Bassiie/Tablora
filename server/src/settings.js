@@ -22,11 +22,12 @@ const DEFAULTS = {
   tabletLogs: { days: 30 },
   attestation: { revocation: false },
   log: { days: 365 },
+  cooldown: { days: 0 },
   syslog: { enabled: false, host: '', port: 6514, protocol: 'tls', insecure: false, format: 'text', tablets: false },
 };
 /** What belongs to the whole server: only the main organization can change it. */
 export const SERVER = ['httpsUrl', 'httpUrl', 'names', 'trustProxy', 'proxies', 'httpsOnly', 'force2fa'];
-const GROUPS = ['session', 'unused', 'mqtt', 'smtp', 'webhook', 'oidc', 'backup', 'location', 'usage', 'tabletLogs', 'attestation', 'log', 'syslog'];
+const GROUPS = ['session', 'unused', 'mqtt', 'smtp', 'webhook', 'oidc', 'backup', 'location', 'usage', 'tabletLogs', 'attestation', 'log', 'cooldown', 'syslog'];
 const SECRETS = [['mqtt', 'password'], ['smtp', 'password'], ['webhook', 'token'], ['oidc', 'clientSecret'], ['backup', 'passphrase']];
 
 const text = (max) => (v) => typeof v === 'string' && v.length <= max && !/[\r\n]/.test(v);
@@ -94,6 +95,7 @@ const RULES = {
   tabletLogs: { days: [int(1, 3650), 'Keep the security log and network log of tablets for (days)'] },
   attestation: { revocation: [bool, 'Check for revoked keys'] },
   log: { days: [int(1, 3650), 'Keep the log for (days)'] },
+  cooldown: { days: [int(0, 365), 'Cooldown (days)'] }, // 0 is off
   syslog: {
     enabled: [bool, 'Forward the log'], host: [hostName, 'Address of the syslog server'], port: [int(1, 65535), 'Port'], protocol: [(v) => ['tls', 'tcp', 'udp'].includes(v), 'Connection'],
     insecure: [bool, 'Certificate check'], format: [(v) => ['text', 'json'].includes(v), 'Format'], tablets: [bool, 'Also the security log and network log of tablets'],

@@ -312,6 +312,62 @@ test('apps per profile: install, update and remove by itself, without endless re
   await s.stop();
 });
 
+test('cooldown: a new version is only installed by itself when it is old enough or released', async () => {
+  const s = await start();
+  const DAY = 24 * HOUR, now = Date.now(), pkg = 'nl.radio';
+  for (const days of [-1, 366, 1.5, '3']) assert.equal((await s.api('PATCH', 'settings', { cooldown: { days } })).status, 400, String(days));
+  s.release(pkg, 1, { publishedAt: now - 9 * DAY });
+  s.release(pkg, 2, { publishedAt: now - 2 * DAY });
+  s.release(pkg, 3, { publishedAt: now });
+  assert.equal(s.store.latest(pkg, true).versionCode, 3, 'off by default');
+  assert.equal((await s.api('PATCH', 'settings', { cooldown: { days: 3 } })).status, 200);
+  await s.api('PATCH', 'profiles/default', { name: 'Default', config: { requiredApps: [pkg] } });
+  const t = await s.tablet('Kitchen');
+  await until(() => t.info.packages[pkg] === 1, 'the version that is old enough');
+  await sleep(60);
+  assert.equal(t.got('install').length, 1);
+  const { cooldown, releases } = (await s.api('GET', 'overview')).body;
+  assert.deepEqual([cooldown, releases.map((r) => r.coolingUntil)], [3, [null, now + DAY, now + 3 * DAY]]);
+
+  // Time passes for version 2.
+  let changed = 0;
+  s.devices.on('change', () => changed++);
+  s.software.tick();
+  assert.equal(changed, 0);
+  s.store.data.releases[1].publishedAt -= DAY;
+  s.software.tick();
+  assert.ok(changed > 0, 'pages and other systems hear about it');
+  await until(() => t.info.packages[pkg] === 2, 'the end of the cooldown');
+  assert.equal((await s.api('PATCH', 'releases/nl.radio-3', { held: false })).status, 200);
+  await until(() => t.info.packages[pkg] === 3, 'released early');
+
+  // Held back is separate, by hand always works, and a shorter cooldown counts right away.
+  s.release(pkg, 4, { publishedAt: now - 9 * DAY, held: true });
+  s.release(pkg, 5, { publishedAt: now - 2 * DAY });
+  s.release(pkg, 6, { publishedAt: now });
+  assert.equal(s.store.latest(pkg, true).versionCode, 3);
+  assert.equal((await s.api('PATCH', 'settings', { cooldown: { days: 1 } })).status, 200);
+  await until(() => t.info.packages[pkg] === 5, 'the shorter cooldown');
+  assert.equal((await s.api('POST', `devices/${t.id}/install/nl.radio-6`)).status, 200);
+  await until(() => t.info.packages[pkg] === 6, 'by hand');
+  s.release(pkg, 7, { uploadedAt: now });
+  assert.deepEqual([s.store.latest(pkg, true).versionCode, s.store.cooling(s.store.latest(pkg))], [7, null], 'an upload does not wait');
+  await s.stop();
+});
+
+test('cooldown: after a finished rollout the version is for everyone', async () => {
+  const s = await start();
+  await s.api('PATCH', 'settings', { cooldown: { days: 30 } });
+  const r = s.release('nl.radio', 2, { publishedAt: Date.now() });
+  const t = await s.tablet('Kitchen', { packages: { 'nl.radio': 1 } });
+  assert.equal(s.store.latest('nl.radio', true), undefined);
+  assert.equal((await s.api('POST', 'rollouts', { releaseId: r.id, percents: [100], waitHours: 0 })).status, 200);
+  await until(() => t.info.packages['nl.radio'] === 2, 'rollout');
+  await until(() => { s.rollouts.tick(); return s.store.data.rollouts[0].status === 'done'; }, 'done');
+  assert.equal(s.store.latest('nl.radio', true), r);
+  await s.stop();
+});
+
 test('scheduled rollout: nothing before the start, then the tablets of that moment', async () => {
   const s = await start();
   const release = s.release('com.example.app', 2);
@@ -761,7 +817,7 @@ test('bulk actions: names, apps, folders and a limit on simultaneous work', asyn
   assert.equal(newNames(long, 9, 2).params.name.length, NAME_MAX + 1);
   assert.ok(newNames(long, 9, 2).error);
 
-  const releases = [['a.b', 1], ['a.b', 3], ['a.b', 4, true], ['nl.tablora.agent', 9], ['c.d', 2, true]].map(([pkg, versionCode, held]) => ({ package: pkg, versionCode, held }));
+  const releases = [['a.b', 1], ['a.b', 3], ['a.b', 4, true], ['nl.tablora.agent', 9], ['a.b', 5, false, Date.now() + HOUR], ['c.d', 2, true]].map(([pkg, versionCode, held, coolingUntil = null]) => ({ package: pkg, versionCode, held, coolingUntil }));
   assert.deepEqual(newestApps(releases, 'nl.tablora.agent').map((r) => [r.package, r.versionCode]), [['a.b', 3]]);
   assert.deepEqual(knownApps([{ info: { packages: { 'x.y': 1, 'a.b': 1, 'nl.tablora.agent': 1 } } }, { info: { packages: { 'a.b': 2 } } }, { info: {} }], 'nl.tablora.agent'), [['a.b', 2], ['x.y', 1]]);
   assert.deepEqual([filePath('/Download/ maps\\', 'a b.pdf'), filePath('', 'a.pdf')], ['Download/maps/a b.pdf', 'a.pdf']);

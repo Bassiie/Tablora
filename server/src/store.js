@@ -200,10 +200,18 @@ export class Store {
     return path.join(this.updateDir, update.id);
   }
 
-  /** Newest release of an app. `free` skips versions that are held back for a staged rollout. */
+  /** Until when a version from a source is too new to be installed by itself, or null. What somebody uploads has no `publishedAt` and never waits. Calculated, so a change of the setting also counts for what is already here. */
+  cooling(r, now = Date.now()) {
+    const days = this.data.system?.cooldown?.days;
+    if (!days || r.released || !r.publishedAt) return null;
+    const until = r.publishedAt + days * 86400_000;
+    return until > now ? until : null;
+  }
+
+  /** Newest release of an app. `free` skips versions that are held back for a staged rollout or still in the cooldown. */
   latest(pkg, free = false) {
     return this.data.releases
-      .filter((r) => r.package === pkg && !(free && r.held))
+      .filter((r) => r.package === pkg && !(free && (r.held || this.cooling(r))))
       .sort((a, b) => b.versionCode - a.versionCode)[0];
   }
 }

@@ -395,7 +395,7 @@ a new one for Tablora, so copy what you wrote down first.
 Tick tablets on the **Tablets** page and choose an action. You only see actions that you have permission for.
 
 - **Rename:** `{n}` becomes a number, in the order shown. You see the new names before you save them.
-- **Install app** offers the newest version of every uploaded app that is not held back. Installing and uninstalling wait for a tablet that
+- **Install app** offers the newest version of every uploaded app that is not held back or in the cooldown. Installing and uninstalling wait for a tablet that
   is offline. An app that is in a profile under Apps comes back after uninstalling.
 - **Send file** only works for tablets that are online, and overwrites a file with the same name. To keep a file on tablets, put it in a
   profile.
@@ -439,6 +439,18 @@ password, or PEM files, with an RSA or EC key.
 - **Private keys** go to the tablet over https only and are never shown again. The server stores them readable, unless the database is
   encrypted, and they are in the backups, so encrypt those too.
 
+## The MDM app: from GitHub or your own
+
+The app on the tablets is Tablora itself, the MDM app. Choose once where it comes from, because a tablet refuses an app with another signature until you reset it.
+
+- **From GitHub (recommended):** choose **Use the app from GitHub** under **Updates & apps > Apps**. The server looks for a new version every day, and after an update of the server.
+  It never takes an app that is newer than the server, and refuses one that is not signed with the key of Tablora.
+- **New versions are held back** until you release them or make a staged rollout; only the very first one is ready right away. Turn off **Hold back** to skip that. Tablets then update by
+  themselves if their profile says so.
+- **Your own build:** make your own key, build the app and upload it, as in the [README](../README.md#2-get-the-app). Tablora then does not fetch the app from GitHub. Do you already
+  have tablets with your own build? Nothing changes for them.
+- **No internet on the server?** Download the app from the [releases page](https://github.com/Bassiie/Tablora/releases) and upload it.
+
 ## Apps from an F-Droid repository or GitHub
 
 Under **Updates & apps > Apps > Automatic sources** the server fetches new versions of an app by itself, once a day. Only administrators can add a source.
@@ -449,6 +461,7 @@ Under **Updates & apps > Apps > Automatic sources** the server fetches new versi
   there are more, the page shows their names.
 - **Hold back:** is on by default. A new version then waits under **Available APKs** until an administrator releases it or makes a staged rollout. If you turn it off, tablets with the app in their
   profile install every new version by themselves, so whoever controls the source decides what runs on them.
+- **Hold back or cooldown?** Hold back waits for a person, whatever the age. For updates without a person but not right away, turn off **Hold back** and set a [cooldown](#cooldown-for-new-versions).
 - **What is checked:** everything goes over https, and the size and SHA-256 that the source gives have to match. The first version that arrives, or the newest one that you uploaded, decides which app it is and who signs it. Anything with another
   signature is refused, and Android would do the same. Tablora does not check the signature of the F-Droid index itself, so check the first version when it matters.
 - **Older versions** are never fetched, and a version that you delete does not come back. Nothing is deleted by itself, so remove old versions now and then.
@@ -526,6 +539,17 @@ in the list to install or delete that. Three ways to install it:
     that you set them with. An installation that has already begun is finished.
   - **Backup:** a scheduled rollout from a backup only stays if it is still scheduled on the server at that moment. Otherwise it is
     stopped and mentioned in the log, so an old plan never starts unexpectedly.
+
+### Cooldown for new versions
+
+Under **Updates & apps > Apps > Cooldown for new versions** you choose how many days old a version from an automatic source has to be before tablets install it by themselves, so that there is time to find out
+about a faulty or malicious one. It is off (0) by default, and also counts for the MDM app from GitHub. **What you upload yourself never waits.**
+
+- **Until then** the version has the label **In cooldown until** with the time. Tablets keep what they have, or get the newest version that is old enough.
+- **Release** makes that one version available right away. Installing by hand and staged rollouts do not wait for the cooldown either, and after a finished rollout the version is released.
+- **The age** counts from the date that F-Droid or GitHub gives, or without one from the moment of fetching. Whoever runs an F-Droid repository decides which date is in it.
+- **Held back** is separate: a version that is held back stays that way after the cooldown, until somebody releases it.
+- **A change** of the number of days also counts for versions that are already there, unless they were released. The very first version of the MDM app never waits, because without it no tablet can be added.
 
 ### Updating Android from a file
 
